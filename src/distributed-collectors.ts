@@ -1,3 +1,4 @@
+import { collectorRatePolicy, freezeRateNode, rateTrialStatus } from './collector-rate.ts';
 import { communityEnabled, contributorTrust } from './contributor.ts';
 import { configuredNodes } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
@@ -116,6 +117,7 @@ export async function reserveDomain(pool: Pool, node: string, domains: string[],
 }
 
 export async function recordCollectorRefusal(pool: Pool, config: RunConfig, domain: string, error: TrafficFetchError, now: Date) {
+  await freezeRateNode(pool, config, 'provider-refusal', now);
   const until = new Date(Math.max(now.getTime() + config.cooldownMinutes * 60000, error.retryAt?.getTime() ?? 0));
   await pool.query('UPDATE collector_claims SET affinity=1,until_at=? WHERE domain=? AND node_id=?', [until, domain, config.collectorNode]);
   if ([401, 429].includes(error.status)) {
@@ -150,6 +152,8 @@ export async function collectorPermit(pool: Pool, node: string, id: number, conf
   try {
     const [lock] = await rows<{ got: number }>(conn, "SELECT GET_LOCK('traffic-collector-allocator',10) AS got");
     if (lock.got !== 1) return null;
+    const rate = await collectorRatePolicy(pool, { ...config, collectorNode: node }, now);
+    config = { ...config, hourlyBudget: rate.hourlyBudget, minIntervalSeconds: rate.minIntervalSeconds };
     const [send] = await rows<{ domain: string; at: Date; permit_at: Date | null }>(
       pool,
       "SELECT domain,at,permit_at FROM sends WHERE id=? AND node_id=? AND outcome='pending'",
@@ -212,5 +216,6 @@ export async function distributedStatus(pool: Pool, config: RunConfig, now = new
     holds: await rows(pool, 'SELECT scope_id,reason,until_at,created_at FROM collector_holds WHERE cleared_at IS NULL'),
     groups: await rows(pool, 'SELECT node_id,group_id,hourly_limit FROM collector_groups'),
     upstreamQuotaScope: 'unconfirmed',
+    rateExperiment: await rateTrialStatus(pool, config),
   };
 }

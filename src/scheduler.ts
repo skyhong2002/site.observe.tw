@@ -44,6 +44,7 @@ export function runConfig(env: Record<string, string | undefined> = process.env)
   if (target && target !== 'auto' && !validCollectionMonth(target)) throw Error('Invalid TRAFFIC_TARGET_MONTH');
   return {
     distributedCollectors: env.TRAFFIC_DISTRIBUTED_COLLECTORS === '1',
+    rateTrial: /^[a-zA-Z0-9_-]{1,64}$/.test(env.TRAFFIC_COLLECTOR_RATE_TRIAL ?? '') ? env.TRAFFIC_COLLECTOR_RATE_TRIAL! : null,
     collectorNode: undefined as string | undefined,
     legacyDrain: false,
     /** Requests one run may send; 0 sends none. */
@@ -449,6 +450,14 @@ export async function runOnce(
           JSON.stringify({
             egressRoute: config.collectorNode && config.collectorNode !== 'local' ? `contributor:${config.collectorNode}` : 'direct',
             httpClient: 'node-fetch',
+            ...(current.rateExperiment?.tagRequests
+              ? {
+                  rateTrialId: current.rateExperiment.id,
+                  rateStage: current.rateExperiment.stage,
+                  rateHourlyLimit: current.hourly.limit,
+                  rateMinIntervalSeconds: current.minIntervalSeconds,
+                }
+              : {}),
           }),
           config.collectorNode ?? null,
         ],
@@ -552,7 +561,11 @@ export async function runOnce(
       let collectionOutcome = 'no-data';
       try {
         const traffic = parseDomainTraffic(data, domain, at);
+        const beforeCoverage = candidates.find((c) => c.domain === domain)?.collection;
         await save(pool, [traffic]);
+        const afterCoverage = config.collectionEnabled
+          ? (await loadCollection(pool, config, requestMonth, at)).entries.find((e) => e.domain === domain)
+          : undefined;
         await pool.query(
           `UPDATE sends SET outcome = ?, http_status = 200,
            response_meta=JSON_MERGE_PATCH(COALESCE(response_meta,'{}'),?) WHERE id = ?`,
@@ -560,6 +573,10 @@ export async function runOnce(
             'ok',
             JSON.stringify({
               targetMonthSaved: traffic.monthly.some((m) => m.month === requestMonth && m.visits > 0),
+              targetFieldsAdded:
+                beforeCoverage && afterCoverage ? beforeCoverage.missing.filter((f) => afterCoverage.fields[f]).length : null,
+              targetVisitsAdded: beforeCoverage && afterCoverage ? !beforeCoverage.fields.visits && afterCoverage.fields.visits : null,
+              targetBecameComplete: beforeCoverage && afterCoverage ? !beforeCoverage.complete && afterCoverage.complete : null,
               targetMonthComplete:
                 coverageFields(traffic.monthly.find((m) => m.month === requestMonth)?.visits ?? null, [
                   traffic.profiles[requestMonth] ?? null,

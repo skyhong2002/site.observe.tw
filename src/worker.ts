@@ -1,3 +1,4 @@
+import { advanceRateTrial } from './collector-rate.ts';
 import { communityEnabled, contributorTrust } from './contributor.ts';
 import { configuredNodes } from './contributor-jobs.ts';
 import { recoverContributorRefusals } from './contributor-recovery.ts';
@@ -82,6 +83,12 @@ const schedulePaced = async (idle = false) => {
     if (!config.minIntervalSeconds) return;
     let next: Date | null;
     if (config.distributedCollectors) {
+      if (config.rateTrial) {
+        const activeNodes = [];
+        for (const node of collectorIds()) if (await collectorEnabled(pool, node)) activeNodes.push(node);
+        // Starting/evaluating a trial is database-only; the normal pacing timer still owns requests.
+        await advanceRateTrial(pool, config, activeNodes);
+      }
       const status = await distributedStatus(pool, config);
       if (status?.mode === 'distributed') {
         const times = status.policies
@@ -121,6 +128,9 @@ const similarwebRun = async () => {
       const control = await advanceCollectorMode(pool, config);
       if (control.mode === 'legacy-drain')
         return runOnce(pool, { config: { ...config, legacyDrain: true }, request: contributors.request, save: contributors.save });
+      const activeNodes = [];
+      for (const node of collectorIds()) if (await collectorEnabled(pool, node)) activeNodes.push(node);
+      await advanceRateTrial(pool, config, activeNodes);
       const results = await Promise.allSettled(
         collectorIds().map(async (node) => {
           if (!(await collectorEnabled(pool, node))) return { sent: 0, ok: 0, failed: 0, due: 0 };
@@ -133,13 +143,7 @@ const similarwebRun = async () => {
           }
           const scoped = { ...config, collectorNode: node, budget: Math.min(1, config.budget) };
           if (await collectorGate(pool, scoped)) return { sent: 0, ok: 0, failed: 0, due: 0 };
-          const transport = contributorTransport(
-            pool,
-            node === 'local' ? [] : [node],
-            releaseRevision() ?? 'development',
-            fetch,
-            node,
-          );
+          const transport = contributorTransport(pool, node === 'local' ? [] : [node], releaseRevision() ?? 'development', fetch, node);
           return runOnce(pool, { config: scoped, request: transport.request, save: transport.save });
         }),
       );

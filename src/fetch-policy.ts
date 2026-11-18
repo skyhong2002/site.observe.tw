@@ -1,4 +1,5 @@
 import { collectionMonth } from './collection.ts';
+import { collectorRatePolicy } from './collector-rate.ts';
 import { type Pool, rows } from './db.ts';
 import { backoffState, recoveryAllowance } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
@@ -31,6 +32,8 @@ export async function coolingDown(pool: Pool, config: RunConfig, now = new Date(
 
 /** Local policy, not the provider's quota. A runner may supply its own queue's first-fetch count (including manual domains). */
 export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(), initialPending?: number) {
+  const rate = await collectorRatePolicy(pool, config, now);
+  config = { ...config, hourlyBudget: rate.hourlyBudget, minIntervalSeconds: rate.minIntervalSeconds };
   const { start, end } = utcWeek(now);
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const target = collectionMonth(config, now);
@@ -94,6 +97,7 @@ export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(
           : (holds.at(0)?.reason ?? null);
   return {
     reason,
+    rateExperiment: rate.experiment,
     resumeAt: disabled ? null : (holds[0]?.at.toISOString() ?? null),
     maxPerRun: reason
       ? 0
