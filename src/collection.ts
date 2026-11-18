@@ -1,9 +1,10 @@
 import { communityProfile, loadCommunity } from './contributor.ts';
 import { latestCruxRanks } from './crux.ts';
 import { type Pool, rows } from './db.ts';
+import { collectorControl } from './distributed-collectors.ts';
 import { loadManualMonths, manualProfile } from './manual.ts';
 import { monthView, shiftMonth } from './metrics.ts';
-import { baselineQueue, optimizedQueue, queueDecision } from './queue-plan.ts';
+import { baselineQueue, DISTRIBUTED_CYCLE, distributedQueue, optimizedQueue, queueDecision } from './queue-plan.ts';
 import type { RunConfig } from './scheduler.ts';
 import { type TrafficProfile, trafficChannels } from './similarweb.ts';
 
@@ -267,14 +268,16 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
     );
   let queue = baselineQueue(entries, Number(allocation?.n ?? 0));
   if (optimized) queue = optimizedQueue(entries, Number(allocation?.n ?? 0), now);
+  const distributed = config.distributedCollectors && (await collectorControl(pool)).mode === 'distributed';
+  if (distributed) queue = distributedQueue(entries, Number(allocation?.n ?? 0), now);
   const decisions = new Map(
     queue.map((e) => [
       e.domain,
       {
         ...queueDecision(e, now),
-        policy: optimized ? 'fair-v1' : 'baseline',
+        policy: distributed ? 'distributed-v2' : optimized ? 'fair-v1' : 'baseline',
         canary: config.queueCanary,
-        reservedCycle: ['missing', 'partial', 'missing', 'retry', 'refresh'],
+        reservedCycle: distributed ? DISTRIBUTED_CYCLE : ['missing', 'partial', 'missing', 'retry', 'refresh'],
       },
     ]),
   );

@@ -9,6 +9,7 @@ import {
   validCollectionMonth,
 } from './collection.ts';
 import { type Pool, rows } from './db.ts';
+import { collectorEnabled, collectorGate, recordCollectorRefusal, reserveDomain } from './distributed-collectors.ts';
 import { fetchPolicy, policyNote } from './fetch-policy.ts';
 import { finishRecovery, refuseProvider, reserveRecovery } from './provider-backoff.ts';
 import { fetchSummary, isRefusal, parseDomainTraffic, requestSimilarweb, responseMetadata, TrafficFetchError } from './similarweb.ts';
@@ -42,6 +43,9 @@ export function runConfig(env: Record<string, string | undefined> = process.env)
   const target = env.TRAFFIC_TARGET_MONTH;
   if (target && target !== 'auto' && !validCollectionMonth(target)) throw Error('Invalid TRAFFIC_TARGET_MONTH');
   return {
+    distributedCollectors: env.TRAFFIC_DISTRIBUTED_COLLECTORS === '1',
+    collectorNode: undefined as string | undefined,
+    legacyDrain: false,
     /** Requests one run may send; 0 sends none. */
     budget: num('TRAFFIC_RUN_BUDGET', 0),
     /** Optional local cap; auto uses response-driven backoff, 0 disables requests. */
@@ -341,14 +345,19 @@ export async function runOnce(
     save?: typeof saveTraffic;
   } = {},
 ) {
+  if (config.distributedCollectors && !config.collectorNode && !config.legacyDrain)
+    return { skipped: 'distributed scheduler owns dispatch' };
   if (config.budget <= 0) return { skipped: 'budget is 0' };
   const conn = await pool.getConnection();
+  const lockName = config.collectorNode ? `traffic-node:${config.collectorNode}` : 'traffic-similarweb';
+  let allocator = false;
+  let allocationTransaction = false;
   try {
-    const [[lock]] = (await conn.query("SELECT GET_LOCK('traffic-similarweb', 0) AS got")) as unknown as [[{ got: number }]];
+    const [[lock]] = (await conn.query('SELECT GET_LOCK(?, 0) AS got', [lockName])) as unknown as [[{ got: number }]];
     if (lock.got !== 1) return { skipped: 'another run holds the lock' };
     const started = now();
     if (config.collectionEnabled) await syncCollections(pool, config, started);
-    const candidates = await loadCandidates(pool, config, started);
+    let candidates = await loadCandidates(pool, config, started);
     const initial = new Set(candidates.filter((c) => !c.lastAttempt && c.nextAttempt <= started.getTime()).map((c) => c.domain));
     if (only?.length) {
       const attempted = new Set(
@@ -366,6 +375,8 @@ export async function runOnce(
             candidates.find((c) => c.domain === domain)?.collection?.automatic,
         )
       : dueDomains(candidates, started, catchUpQuota(await lastMonthShare(pool, started), config.budget));
+    const gate = config.collectorNode ? await collectorGate(pool, config, started) : null;
+    if (gate) return { skipped: gate.reason };
     const firstFetches = due.filter((domain) => initial.has(domain));
     const policy = await fetchPolicy(pool, config, started, firstFetches.length);
     const skipped = policyNote(policy);
@@ -393,35 +404,56 @@ export async function runOnce(
     let consecutive = 0;
     // Wall-clock time, whatever `now` says.
     const deadline = Date.now() + deadlineMs;
-    for (const [index, domain] of batch.entries()) {
+    for (const [index, proposedDomain] of batch.entries()) {
       if (Date.now() >= deadline) {
         tally.note = 'time limit reached';
         break;
       }
       if (index) await delay(pauseMs);
       const at = now();
+      let domain = proposedDomain;
+      let database = pool;
+      if (config.collectorNode) {
+        const [allocationLock] = await rows<{ got: number }>(conn, "SELECT GET_LOCK('traffic-collector-allocator',10) AS got");
+        if (allocationLock.got !== 1) break;
+        allocator = true;
+        await conn.beginTransaction();
+        allocationTransaction = true;
+        database = conn as unknown as Pool;
+        if (!(await collectorEnabled(database, config.collectorNode)) || (await collectorGate(database, config, at))) break;
+        candidates = await loadCandidates(database, config, at);
+        const fresh = only ? candidates.filter((c) => only.includes(c.domain)) : candidates;
+        const available = dueDomains(fresh, at, Infinity);
+        const reserved = await reserveDomain(database, config.collectorNode, available, at);
+        if (!reserved) break;
+        domain = reserved;
+      }
       const requestMonth = candidates.find((c) => c.domain === domain)?.collection?.month ?? targetMonth;
       // Recheck under the lock: an interval, week, or month can change mid-run.
-      const current = await fetchPolicy(pool, config, at, initial.has(domain) ? 1 : 0);
+      const current = await fetchPolicy(database, config, at, initial.has(domain) ? 1 : 0);
       const hold = policyNote(current);
       if (hold) {
         tally.note = hold;
         break;
       }
-      await upsertState(pool, domain, { last_attempt_at: at, next_attempt_at: new Date(at.getTime() + CLAIM) });
+      await upsertState(database, domain, { last_attempt_at: at, next_attempt_at: new Date(at.getTime() + CLAIM) });
       // Reserve before the network call. A crash/timeout still consumes allowance.
-      const [send] = (await pool.query(
-        'INSERT INTO sends (domain, at, outcome, target_month, recovery_probe, response_meta) VALUES (?, ?, ?, ?, ?, ?)',
+      const [send] = (await database.query(
+        'INSERT INTO sends (domain, at, outcome, target_month, recovery_probe, response_meta, node_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
         [
           domain,
           at,
           'pending',
           config.collectionEnabled ? requestMonth : null,
           current.recovery ? 1 : 0,
-          JSON.stringify({ egressRoute: 'direct', httpClient: 'node-fetch' }),
+          JSON.stringify({
+            egressRoute: config.collectorNode && config.collectorNode !== 'local' ? `contributor:${config.collectorNode}` : 'direct',
+            httpClient: 'node-fetch',
+          }),
+          config.collectorNode ?? null,
         ],
       )) as unknown as [{ insertId: number }];
-      await pool.query('UPDATE sends SET queue_decision = ? WHERE id = ?', [
+      await database.query('UPDATE sends SET queue_decision = ? WHERE id = ?', [
         JSON.stringify({
           policy: candidates.find((c) => c.domain === domain)?.collection?.decision ?? 'baseline',
           missing: candidates.find((c) => c.domain === domain)?.collection?.missing ?? [],
@@ -429,6 +461,20 @@ export async function runOnce(
         }),
         send.insertId,
       ]);
+      if (config.collectorNode)
+        await database.query('UPDATE collector_claims SET send_id=? WHERE domain=? AND node_id=?', [
+          send.insertId,
+          domain,
+          config.collectorNode,
+        ]);
+      if (allocationTransaction) {
+        await conn.commit();
+        allocationTransaction = false;
+      }
+      if (allocator) {
+        await conn.query("SELECT RELEASE_LOCK('traffic-collector-allocator')");
+        allocator = false;
+      }
       tally.sent++;
       if (current.recovery) await reserveRecovery(pool, config, at);
       let data: Record<string, unknown>;
@@ -449,6 +495,7 @@ export async function runOnce(
         const status = error instanceof TrafficFetchError ? error.status : null;
         const message = (error instanceof Error ? error.message : String(error)).slice(0, 255);
         if (isRefusal(error)) {
+          if (config.collectorNode) await recordCollectorRefusal(pool, config, domain, error, at);
           if (config.queueOptimization)
             await pool.query('UPDATE queue_canaries SET rolled_back_at = ?, reason = ? WHERE id = ? AND rolled_back_at IS NULL', [
               at,
@@ -474,7 +521,12 @@ export async function runOnce(
             adaptive?.until ??
             error.retryAt ??
             new Date(at.getTime() + (status === 429 ? config.quotaCooldownHours * 3_600_000 : config.cooldownMinutes * 60_000));
-          await upsertState(pool, domain, { refused_at: at, retry_after_at: retryAt, next_attempt_at: null, last_error: message });
+          await upsertState(pool, domain, {
+            refused_at: at,
+            retry_after_at: retryAt,
+            next_attempt_at: config.collectorNode ? retryAt : null,
+            last_error: message,
+          });
           tally.refused = true;
           tally.note = message;
           break;
@@ -542,6 +594,15 @@ export async function runOnce(
       if (current.recovery) await finishRecovery(pool, config, at, collectionOutcome !== 'no-data');
       if (config.collectionEnabled) await recordCollectionAttempt(pool, requestMonth, domain, at, collectionOutcome);
     }
+    if (config.collectorNode) {
+      await pool.query(`DELETE c FROM collector_claims c JOIN sends s ON s.id=c.send_id WHERE c.node_id=? AND s.outcome='ok'`, [
+        config.collectorNode,
+      ]);
+      await pool.query(
+        `UPDATE collector_claims c JOIN sends s ON s.id=c.send_id LEFT JOIN fetch_state f ON f.domain=c.domain SET c.until_at=GREATEST(c.until_at,COALESCE(f.next_attempt_at,c.until_at)) WHERE c.node_id=? AND s.outcome IN ('error','no-data')`,
+        [config.collectorNode],
+      );
+    }
     await pool.query('UPDATE runs SET finished_at = ?, sent = ?, ok = ?, failed = ?, refused = ?, note = ? WHERE id = ?', [
       now(),
       tally.sent,
@@ -553,7 +614,9 @@ export async function runOnce(
     ]);
     return tally;
   } finally {
-    await conn.query("SELECT RELEASE_LOCK('traffic-similarweb')").catch(() => undefined);
+    if (allocationTransaction) await conn.rollback().catch(() => undefined);
+    if (allocator) await conn.query("SELECT RELEASE_LOCK('traffic-collector-allocator')").catch(() => undefined);
+    await conn.query('SELECT RELEASE_LOCK(?)', [lockName]).catch(() => undefined);
     conn.release();
   }
 }

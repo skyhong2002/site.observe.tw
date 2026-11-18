@@ -49,3 +49,13 @@ docker compose exec contributor node -e "fetch('http://127.0.0.1:18151/health').
 裝置 ID 與 journal 在節點 `/state` volume；任務和原始回應在主站 `contributor_jobs`，來源在 `contributor_observations`。journal 保留供重播與診斷；停機歸檔前不要移除 volume。查詢 `/api/v1/contributors/<domain>?month=YYYYMM` 可核對節點來源與 canonical。
 
 停止：`docker compose down`（保留 volume）。撤銷：從主站 `TRAFFIC_CONTRIBUTOR_NODES` 與 `TRAFFIC_CONTRIBUTOR_NODE_KEYS` 移除該節點並重啟 web／worker。移除 trust 會停止採用該節點的既有資料；全域 `TRAFFIC_COMMUNITY_ENABLED=0` 同時停止派工與社群資料採用。
+
+
+## 分散排程 v2
+
+主站可啟用 `TRAFFIC_DISTRIBUTED_COLLECTORS=1` 與 `TRAFFIC_COLLECTOR_CANARY_NODES=local,sky-mini`。
+需 migration 0020，web、worker、所有參與節點均更新到同一版本。
+protocol 2 的節點領工後，在真正發送前取得五秒一次性的 start permit；重啟不重送同一 send。
+每節點獨立計帳／退避，中央跨來源去重；共用 scope、關聯拒絕與實驗到期仍可暫停較大範圍。
+初始會等待既有 legacy 恢復真正關閉，之後才逐步擴容；不能清 counter、忽略 Retry-After 或重新加入已退出的節點。
+完整限制、遷移與驗收見 [分散排程設計](../../docs/contributor-scheduling-design.md)。

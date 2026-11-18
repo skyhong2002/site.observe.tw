@@ -2,6 +2,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import type { FetchReply } from '../tools/contributor-fetch.ts';
 import { contributorTraffic, contributorTrust, saveContributorPayload, verifyContributorToken } from './contributor.ts';
 import { type Pool, rows } from './db.ts';
+import { collectorEnabled, collectorGate, distributedEnabled } from './distributed-collectors.ts';
+import { runConfig } from './scheduler.ts';
 import { parseDomainTraffic } from './similarweb.ts';
 
 const nodePattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -28,7 +30,7 @@ export const configuredNodes = () => {
   return nodes;
 };
 
-export async function claimContributorJob(pool: Pool, node: string, version: string, now = new Date()) {
+export async function claimContributorJob(pool: Pool, node: string, version: string, now = new Date(), protocol = 1) {
   if (!configuredNodes().includes(node) || !contributorTrust()[node]) return null;
   if (!/^[a-zA-Z0-9._+-]{1,64}$/.test(version)) throw Error('invalid node version');
   const conn = await pool.getConnection();
@@ -38,6 +40,19 @@ export async function claimContributorJob(pool: Pool, node: string, version: str
       'INSERT INTO contributor_nodes (source_node,source_version,last_seen_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE source_version=VALUES(source_version),last_seen_at=VALUES(last_seen_at)',
       [node, version, now],
     );
+    let requiresPermit = false;
+    if (distributedEnabled()) {
+      const [control] = await rows<{ mode: string }>(conn, 'SELECT mode FROM collector_control WHERE id=1');
+      requiresPermit = control.mode === 'distributed';
+      const gate = requiresPermit ? await collectorGate(pool, { ...runConfig(), collectorNode: node }, now) : null;
+      if (
+        requiresPermit &&
+        (protocol !== 2 || !(await collectorEnabled(pool, node)) || (gate && !gate.reason.startsWith('group-hourly-limit:')))
+      ) {
+        await conn.commit();
+        return null;
+      }
+    }
     const [job] = await rows<{ send_id: number; domain: string; expires_at: Date }>(
       conn,
       'SELECT send_id,domain,expires_at FROM contributor_jobs WHERE source_node=? AND claimed_at IS NULL AND completed_at IS NULL AND expires_at>? ORDER BY send_id LIMIT 1 FOR UPDATE',
@@ -45,7 +60,7 @@ export async function claimContributorJob(pool: Pool, node: string, version: str
     );
     if (job) await conn.query('UPDATE contributor_jobs SET claimed_at=? WHERE send_id=?', [now, job.send_id]);
     await conn.commit();
-    return job ? { domain: job.domain, requestId: String(job.send_id), expiresAt: job.expires_at.toISOString() } : null;
+    return job ? { domain: job.domain, requestId: String(job.send_id), expiresAt: job.expires_at.toISOString(), requiresPermit } : null;
   } catch (error) {
     await conn.rollback();
     throw error;

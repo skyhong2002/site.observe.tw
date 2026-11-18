@@ -40,7 +40,12 @@ export function queueDecision(e: QueueSite, now: Date) {
     since,
   };
 }
-export function optimizedQueue<T extends QueueSite>(entries: T[], ordinal: number, now: Date) {
+export function optimizedQueue<T extends QueueSite>(
+  entries: T[],
+  ordinal: number,
+  now: Date,
+  cycle: QueueLane[] = ['missing', 'partial', 'missing', 'retry', 'refresh'],
+) {
   const pending = entries.filter((e) => e.automatic);
   const compare = (a: T, b: T) => {
     const x = queueDecision(a, now),
@@ -58,7 +63,6 @@ export function optimizedQueue<T extends QueueSite>(entries: T[], ordinal: numbe
   ) as Record<QueueLane, T[]>;
   // Every lane has a reserved slot; empty lanes donate theirs. Persisted sends
   // supply ordinal, so one-request workers cannot restart the cycle each run.
-  const cycle: QueueLane[] = ['missing', 'partial', 'missing', 'retry', 'refresh'];
   const result: T[] = [];
   while (result.length < pending.length) {
     const desired = cycle[(ordinal + result.length) % cycle.length];
@@ -185,4 +189,30 @@ export function backtestQueue<T extends QueueSite>(entries: T[], budget: number,
       })),
     };
   });
+}
+
+export const DISTRIBUTED_CYCLE: QueueLane[] = [
+  'missing',
+  'partial',
+  'missing',
+  'partial',
+  'missing',
+  'retry',
+  'missing',
+  'partial',
+  'missing',
+  'missing',
+];
+export function distributedQueue<T extends QueueSite>(entries: T[], ordinal: number, now: Date) {
+  const pending = entries.filter((e) => !e.complete);
+  const pins = pending.filter((e) => e.priority === 1);
+  return [
+    ...optimizedQueue(pins, ordinal, now, DISTRIBUTED_CYCLE),
+    ...optimizedQueue(
+      pending.filter((e) => e.priority !== 1),
+      ordinal + pins.length,
+      now,
+      DISTRIBUTED_CYCLE,
+    ),
+  ];
 }

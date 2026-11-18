@@ -62,7 +62,17 @@ export async function runContributorAgent() {
   const finish = async (job: FetchJob) => {
     let result: Result;
     try {
-      result = { sourceVersion: version, reply: await fetchContributorJob(job, join(state, 'responses')) };
+      result = {
+        sourceVersion: version,
+        reply: await fetchContributorJob(job, join(state, 'responses'), (async (input: string, init: RequestInit) => {
+          if (job.expiresAt && Date.parse(job.expiresAt) <= Date.now()) throw Error('expired job');
+          if (job.requiresPermit) {
+            const permit = (await api(`/api/v1/contributors/jobs/${job.requestId}/permit`, {})) as { startBy: string };
+            if (!permit.startBy || Date.parse(permit.startBy) <= Date.now()) throw Error('expired permit');
+          }
+          return fetch(input, init);
+        }) as typeof fetch),
+      };
     } catch {
       result = { sourceVersion: version, error: 'fetch_failed' };
     }
@@ -80,7 +90,7 @@ export async function runContributorAgent() {
           await unlink(join(state, name));
           completed++;
         }
-        const { job } = (await api('/api/v1/contributors/jobs/claim', { sourceVersion: version })) as {
+        const { job } = (await api('/api/v1/contributors/jobs/claim', { sourceVersion: version, protocol: 2 })) as {
           job: (FetchJob & { expiresAt: string }) | null;
         };
         if (job) {
@@ -90,7 +100,7 @@ export async function runContributorAgent() {
             !/^[1-9]\d{0,15}$/.test(job.requestId)
           )
             throw Error('expired_or_invalid_job');
-          await atomic(join(state, `${job.requestId}.job.json`), { domain: job.domain, requestId: job.requestId });
+          await atomic(join(state, `${job.requestId}.job.json`), job);
           await finish(job);
           continue;
         }

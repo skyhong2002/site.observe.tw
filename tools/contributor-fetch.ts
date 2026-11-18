@@ -8,6 +8,8 @@ import { extensionHeaders, publicDomain, swContext } from '../src/similarweb.ts'
 export interface FetchJob {
   domain: string;
   requestId: string;
+  expiresAt?: string;
+  requiresPermit?: boolean;
 }
 export interface FetchReply {
   domain: string;

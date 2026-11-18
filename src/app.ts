@@ -40,6 +40,7 @@ import {
 } from './crowd.ts';
 import { loadCrux } from './crux.ts';
 import { type Pool, rows } from './db.ts';
+import { collectorPermit, distributedEnabled } from './distributed-collectors.ts';
 import { fetchPolicy } from './fetch-policy.ts';
 import { buildHistory, type History } from './history.ts';
 import { iconStore } from './icons.ts';
@@ -1264,7 +1265,7 @@ export function buildApp(
   // headers from the upstream provider.
   const uploads = new Map<string, { window: number; count: number }>();
   const contributorNode = (authorization?: string) => verifyNodeToken(authorization?.startsWith('Bearer ') ? authorization.slice(7) : null);
-  app.post<{ Body: { sourceVersion?: string } }>('/api/v1/contributors/jobs/claim', async (request, reply) => {
+  app.post<{ Body: { sourceVersion?: string; protocol?: number } }>('/api/v1/contributors/jobs/claim', async (request, reply) => {
     const node = contributorNode(request.headers.authorization);
     if (!node) return reply.code(401).send({ error: 'invalid_contributor_token' });
     if (!communityEnabled() || !configuredNodes().includes(node) || !contributorTrust()[node])
@@ -1272,7 +1273,20 @@ export function buildApp(
     const version = request.body?.sourceVersion;
     if (typeof version !== 'string' || !/^[a-zA-Z0-9._+-]{1,64}$/.test(version))
       return reply.code(400).send({ error: 'invalid_source_version' });
-    return { job: await claimContributorJob(pool, node, version), pollAfterSeconds: 5 };
+    return { job: await claimContributorJob(pool, node, version, new Date(), request.body.protocol), pollAfterSeconds: 5 };
+  });
+  app.post<{ Params: { id: string } }>('/api/v1/contributors/jobs/:id/permit', async (request, reply) => {
+    const node = contributorNode(request.headers.authorization);
+    if (!node) return reply.code(401).send({ error: 'invalid_contributor_token' });
+    if (
+      !distributedEnabled() ||
+      !configuredNodes().includes(node) ||
+      !contributorTrust()[node] ||
+      !/^[1-9]\d{0,15}$/.test(request.params.id)
+    )
+      return reply.code(403).send({ error: 'collector_disabled' });
+    const permit = await collectorPermit(pool, node, Number(request.params.id), config);
+    return permit ?? reply.code(409).send({ error: 'start_permit_denied' });
   });
   app.post<{ Params: { id: string }; Body: unknown }>(
     '/api/v1/contributors/jobs/:id/result',

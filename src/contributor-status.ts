@@ -1,6 +1,7 @@
 import { communityEnabled, contributorTrust } from './contributor.ts';
 import { configuredNodes } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
+import { collectorControl, collectorEnabled, distributedEnabled } from './distributed-collectors.ts';
 
 /** Public, read-only summaries. A heartbeat is independent of upstream success. */
 export async function contributorStatus(pool: Pool, now = new Date()) {
@@ -38,6 +39,14 @@ export async function contributorStatus(pool: Pool, now = new Date()) {
        FROM contributor_observations o JOIN (SELECT source_node,MAX(id) AS id FROM contributor_observations WHERE response_status BETWEEN 200 AND 299 GROUP BY source_node) recent ON o.id=recent.id`,
     ),
   ]);
+  const distributed = distributedEnabled() && (await collectorControl(pool)).mode === 'distributed';
+  const staged = new Set(
+    distributed
+      ? (await Promise.all(configuredNodes().map(async (n) => ((await collectorEnabled(pool, n)) ? n : null)))).filter(
+          (n): n is string => n !== null,
+        )
+      : configuredNodes(),
+  );
   const configured = configuredNodes();
   const trust = contributorTrust();
   const enabled = communityEnabled();
@@ -50,9 +59,17 @@ export async function contributorStatus(pool: Pool, now = new Date()) {
       const job = jobs.find((row) => row.source_node === id);
       const contribution = contributions.find((row) => row.source_node === id);
       const last = latest.find((row) => row.source_node === id);
-      const schedulingEnabled = enabled && configured.includes(id) && (trust[id] ?? 0) > 0;
+      const schedulingEnabled = enabled && configured.includes(id) && staged.has(id) && (trust[id] ?? 0) > 0;
       const online = !!heartbeat && now.getTime() - heartbeat.last_seen_at.getTime() < 60_000;
-      const state = !schedulingEnabled ? 'disabled' : !heartbeat ? 'unseen' : online ? 'online' : 'offline';
+      const state = !schedulingEnabled
+        ? distributed && enabled && (trust[id] ?? 0) > 0 && configured.includes(id)
+          ? 'standby'
+          : 'disabled'
+        : !heartbeat
+          ? 'unseen'
+          : online
+            ? 'online'
+            : 'offline';
       const counts = new Map(activity.filter((row) => row.source_node === id).map((row) => [row.outcome, Number(row.n)]));
       return {
         id,

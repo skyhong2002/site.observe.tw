@@ -1,11 +1,13 @@
 import { contributorTraffic, saveContributorPayload } from './contributor.ts';
 import { waitForContributor } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
+import { collectorPermit } from './distributed-collectors.ts';
+import { runConfig } from './scheduler.ts';
 import { publicDomain } from './similarweb.ts';
 import { saveTraffic } from './store.ts';
 
 /** Alternate local and configured contributors. Refusals keep the global cooldown. */
-export function contributorTransport(pool: Pool, nodes: string[], version: string, ordinary: typeof fetch = fetch) {
+export function contributorTransport(pool: Pool, nodes: string[], version: string, ordinary: typeof fetch = fetch, fixedNode?: string) {
   if (nodes.some((node) => !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(node)) || new Set(nodes).size !== nodes.length)
     throw Error('invalid contributor nodes');
   let selected: string | null = null;
@@ -15,7 +17,7 @@ export function contributorTransport(pool: Pool, nodes: string[], version: strin
   const request = (async (input: string, init: RequestInit = {}) => {
     selected = null;
     fetchedAt = null;
-    if (!nodes.length) return ordinary(input, init);
+    if (!nodes.length && !fixedNode) return ordinary(input, init);
     const url = new URL(input);
     const domain = url.searchParams.get('domain');
     if (
@@ -46,8 +48,19 @@ export function contributorTransport(pool: Pool, nodes: string[], version: strin
     ]);
     const active = nodes.filter((node) => online.some((entry) => entry.source_node === node));
     const rotation: Array<string | null> = [...active, null];
-    selected = rotation[(rotation.indexOf(previous?.node ?? null) + 1) % rotation.length];
-    if (!selected) return ordinary(input, init);
+    selected = fixedNode
+      ? fixedNode === 'local'
+        ? null
+        : fixedNode
+      : rotation[(rotation.indexOf(previous?.node ?? null) + 1) % rotation.length];
+    await pool.query('UPDATE sends SET node_id=? WHERE id=?', [selected ?? 'local', pending.id]);
+    if (!selected) {
+      if (fixedNode) {
+        const permit = await collectorPermit(pool, fixedNode, pending.id, runConfig());
+        if (!permit) throw Error('collector start permit denied');
+      }
+      return ordinary(input, init);
+    }
     await pool.query("UPDATE sends SET response_meta=JSON_MERGE_PATCH(COALESCE(response_meta,'{}'),?) WHERE id=?", [
       JSON.stringify({
         sourceNode: selected,

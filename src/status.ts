@@ -2,6 +2,7 @@ import { collectionMonth, loadCollection } from './collection.ts';
 import { contributorStatus } from './contributor-status.ts';
 import { cruxStatus, untrackedPopular } from './crux.ts';
 import { type Pool, rows } from './db.ts';
+import { distributedStatus } from './distributed-collectors.ts';
 import { egressExperimentStatus } from './egress-experiment.ts';
 import { type FetchPolicy, fetchPolicy } from './fetch-policy.ts';
 import { radarConfig } from './radar.ts';
@@ -152,11 +153,23 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     untrackedPopular(pool, 5000),
     contributorStatus(pool, now),
   ]);
-  const queue = fetchQueue(candidates, config, cooling, now, share, refused, policy);
+  const distributed = await distributedStatus(pool, config, now);
+  const activePolicies = distributed?.policies.filter((p) => p.enabled);
+  const usable = activePolicies?.filter((p) => !p.gate);
+  const effectivePolicy =
+    distributed?.mode === 'distributed'
+      ? (usable?.find((p) => !p.policy.reason)?.policy ??
+        usable?.sort((a, b) => (Date.parse(a.policy.resumeAt ?? '') || Infinity) - (Date.parse(b.policy.resumeAt ?? '') || Infinity))[0]
+          ?.policy ?? { ...policy, reason: 'disabled' as const, maxPerRun: 0, resumeAt: null })
+      : policy;
+  const queueCooling =
+    distributed?.mode === 'distributed' ? (effectivePolicy.coolingDownUntil ? new Date(effectivePolicy.coolingDownUntil) : null) : cooling;
+  const queue = fetchQueue(candidates, config, queueCooling, now, share, refused, effectivePolicy);
   const tech = techConfig();
   const sent24 = sends.reduce((n, s) => n + Number(s.n), 0);
   return {
     sourceCommit: releaseRevision(),
+    distributed,
     contributors,
     throughput: collection
       ? await loadThroughput(
@@ -217,12 +230,12 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     budget: config.budget,
     /** Hosts in Chrome's Taiwan top 5,000 (latest CrUX month) that no watched domain covers. */
     cruxUntracked: { month: untracked.month, top: 5000, hosts: untracked.hosts.slice(0, 300), total: untracked.hosts.length },
-    policy,
+    policy: effectivePolicy,
     egressExperiment,
     requests,
     collection: collection ? { month: collection.month, ...collection.summary } : null,
     priority: config.priority,
-    coolingDownUntil: cooling?.toISOString() ?? null,
+    coolingDownUntil: distributed?.mode === 'distributed' ? effectivePolicy.coolingDownUntil : (cooling?.toISOString() ?? null),
     refusedSince: refused?.toISOString() ?? null,
     lastMonth: { ...share, catchUpPerRun: catchUpQuota(share, config.budget) },
     watched: candidates.length,

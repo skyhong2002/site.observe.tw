@@ -150,3 +150,9 @@ bash tools/deploy-worker.sh <commit> --activate
 本 repository 的原始碼以 [MIT License](LICENSE) 授權。MIT 授權只涵蓋本 repository 的程式碼與文件，不授予 Similarweb、Google CrUX、Cloudflare Radar、試算表內容、網站內容、商標或其他第三方資料的權利。部署者必須自行確認 API 憑證、資料來源、網站抓取與公開服務符合適用的條款與法律。
 
 品牌素材與字型授權請另見 [`assets/brand/`](assets/brand/) 內的說明。
+
+
+## Contributor 分散排程
+
+每節點獨立計帳、限速與退避，中央去重派工與彙整。啟用前需 migration 0020、protocol 2 節點及既有恢復完成；
+以有期限的分階段試行驗證容量，不把節點數當成已確認上游額度。詳見 [設計與操作](docs/contributor-scheduling-design.md)。
