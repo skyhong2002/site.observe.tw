@@ -7,23 +7,32 @@ export interface ThroughputEvent {
   saved: boolean;
   complete: boolean;
   lane: string | null;
+  httpStatus?: number | null;
+  reason?: string | null;
+  quotaExceeded?: boolean;
+  exceeded?: boolean;
 }
 export function throughputReport(events: ThroughputEvent[], month: string, remaining: number, missingVisits: number, now = new Date()) {
   const since = (days: number) =>
     events.filter(
       (e) => e.targetMonth === month && Date.parse(e.at) >= now.getTime() - days * 86_400_000 && Date.parse(e.at) <= now.getTime(),
     );
+  const refused = (e: ThroughputEvent) =>
+    e.outcome === 'refused' ||
+    [401, 403, 429].includes(e.httpStatus ?? 0) ||
+    (e.httpStatus === 200 && (e.reason === 'quota-exceeded' || e.quotaExceeded === true || e.exceeded === true));
+  const usable = (e: ThroughputEvent) => e.outcome === 'ok' && e.saved && !refused(e) && e.reason !== 'no-data';
   const count = (days: number, field: 'saved' | 'complete') =>
     new Set(
       since(days)
-        .filter((e) => e.outcome === 'ok' && e[field])
+        .filter((e) => usable(e) && e[field])
         .map((e) => e.domain),
     ).size;
   const success24h = count(1, 'saved'),
     success7d = count(7, 'saved'),
     complete7d = count(7, 'complete');
   const eta = (left: number, successes: number) =>
-    !left ? now.toISOString() : successes ? new Date(now.getTime() + (left / (successes / 7)) * 86_400_000).toISOString() : null;
+    !left ? now.toISOString() : successes ? new Date(now.getTime() + (left / successes) * 86_400_000).toISOString() : null;
   const last = since(1);
   return {
     month,
@@ -33,12 +42,13 @@ export function throughputReport(events: ThroughputEvent[], month: string, remai
     complete24h: count(1, 'complete'),
     success7d,
     complete7d,
-    conditionalCompletionAt: eta(remaining, complete7d),
-    conditionalVisitsAt: eta(missingVisits, success7d),
+    conditionalCompletionAt: eta(remaining, success24h),
+    conditionalVisitsAt: eta(missingVisits, success24h),
+    etaWindowHours: 24,
     assumption:
-      'rolling 7-day distinct successful domains / 7 days; assumes unchanged throughput and no new domains; observations with unknown target outcome are excluded',
+      'remaining domains / rolling 24-hour distinct target-month saved successful domains per day; assumes unchanged throughput and one completed domain per success; unknown target outcomes, refusals and no-data are excluded',
     zeroSuccessMeansUnknown: true,
-    refused24h: last.filter((e) => e.outcome === 'refused').length,
+    refused24h: last.filter(refused).length,
     retryOccupancy24h: last.length ? last.filter((e) => e.lane === 'retry').length / last.length : null,
     lanes: Object.fromEntries(['missing', 'partial', 'retry', 'refresh'].map((lane) => [lane, last.filter((e) => e.lane === lane).length])),
     daily: Array.from({ length: 7 }, (_, i) => {
@@ -47,9 +57,9 @@ export function throughputReport(events: ThroughputEvent[], month: string, remai
       return {
         endingAt: new Date(end).toISOString(),
         requests: batch.length,
-        success: new Set(batch.filter((e) => e.outcome === 'ok' && e.saved).map((e) => e.domain)).size,
-        complete: new Set(batch.filter((e) => e.outcome === 'ok' && e.complete).map((e) => e.domain)).size,
-        refused: batch.filter((e) => e.outcome === 'refused').length,
+        success: new Set(batch.filter(usable).map((e) => e.domain)).size,
+        complete: new Set(batch.filter((e) => usable(e) && e.complete).map((e) => e.domain)).size,
+        refused: batch.filter(refused).length,
       };
     }),
     hourly: Array.from({ length: 24 }, (_, i) => {
@@ -58,8 +68,8 @@ export function throughputReport(events: ThroughputEvent[], month: string, remai
       return {
         endingAt: new Date(end).toISOString(),
         requests: batch.length,
-        success: new Set(batch.filter((e) => e.outcome === 'ok' && e.saved).map((e) => e.domain)).size,
-        refused: batch.filter((e) => e.outcome === 'refused').length,
+        success: new Set(batch.filter(usable).map((e) => e.domain)).size,
+        refused: batch.filter(refused).length,
       };
     }),
   };
@@ -70,24 +80,40 @@ export async function loadThroughput(pool: Pool, month: string, remaining: numbe
     at: Date;
     target_month: string | null;
     outcome: string;
-    response_meta: string | Record<string, unknown> | null;
-    queue_decision: string | Record<string, unknown> | null;
-  }>(pool, 'SELECT domain, at, target_month, outcome, response_meta, queue_decision FROM sends WHERE at >= ? AND at <= ?', [
-    new Date(now.getTime() - 7 * 86_400_000),
-    now,
-  ]);
+    http_status: number | null;
+    saved: string | null;
+    complete: string | null;
+    reason: string | null;
+    quota_exceeded: string | null;
+    exceeded: string | null;
+    lane: string | null;
+  }>(
+    pool,
+    `SELECT domain, at, target_month, outcome, http_status,
+    JSON_VALUE(response_meta,'$.targetMonthSaved') AS saved,
+    JSON_VALUE(response_meta,'$.targetMonthComplete') AS complete,
+    JSON_VALUE(response_meta,'$.reason') AS reason,
+    JSON_VALUE(response_meta,'$.quotaExceeded') AS quota_exceeded,
+    JSON_VALUE(response_meta,'$.exceeded') AS exceeded,
+    JSON_VALUE(queue_decision,'$.policy.lane') AS lane
+    FROM sends WHERE at >= ? AND at <= ?`,
+    [new Date(now.getTime() - 7 * 86_400_000), now],
+  );
+  const flag = (value: unknown) => value === true || value === 1 || value === 'true' || value === '1';
   return throughputReport(
     events.map((r) => {
-      const meta = typeof r.response_meta === 'string' ? JSON.parse(r.response_meta) : (r.response_meta ?? {});
-      const decision = typeof r.queue_decision === 'string' ? JSON.parse(r.queue_decision) : (r.queue_decision ?? {});
       return {
         domain: r.domain,
         at: r.at.toISOString(),
         targetMonth: r.target_month,
         outcome: r.outcome,
-        saved: meta.targetMonthSaved === true,
-        complete: meta.targetMonthComplete === true,
-        lane: (decision.policy as { lane?: string })?.lane ?? null,
+        saved: flag(r.saved),
+        complete: flag(r.complete),
+        lane: r.lane,
+        httpStatus: r.http_status,
+        reason: r.reason,
+        quotaExceeded: flag(r.quota_exceeded),
+        exceeded: flag(r.exceeded),
       };
     }),
     month,

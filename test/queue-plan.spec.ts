@@ -104,7 +104,43 @@ it('counts unique target-month successes, excludes unknown/old/future outcomes a
     now,
   );
   expect(report).toMatchObject({ success24h: 1, success7d: 1, complete7d: 1, refused24h: 1, retryOccupancy24h: 0.25 });
-  expect(report.conditionalCompletionAt).toBe('2027-01-26T12:00:00.000Z');
+  expect(report.conditionalCompletionAt).toBe('2026-11-27T12:00:00.000Z');
   expect(report.daily.at(-1)?.success).toBe(1);
   expect(throughputReport([], '202610', 10, 20, now)).toMatchObject({ conditionalCompletionAt: null, conditionalVisitsAt: null });
+});
+it('estimates from saved target-month domains in the last 24 hours without dividing short flag history by seven', () => {
+  const event = (domain: string, extra: Partial<ThroughputEvent> = {}): ThroughputEvent => ({
+    domain,
+    at: '2026-11-17T11:00:00Z',
+    targetMonth: '202610',
+    outcome: 'ok',
+    saved: true,
+    complete: false,
+    lane: 'missing',
+    ...extra,
+  });
+  const events = [
+    event('a.tw'),
+    event('a.tw'),
+    event('b.tw', { complete: true }),
+    event('older.tw', { at: '2026-11-15T11:00:00Z', complete: true }),
+    event('quota.tw', { httpStatus: 200, quotaExceeded: true }),
+    event('reason.tw', { httpStatus: 200, reason: 'quota-exceeded' }),
+    event('exceeded.tw', { httpStatus: 200, exceeded: true }),
+    event('refused.tw', { httpStatus: 403 }),
+    event('empty.tw', { reason: 'no-data' }),
+    event('unknown.tw', { saved: false, complete: true }),
+  ];
+  expect(throughputReport(events, '202610', 10, 6, now)).toMatchObject({
+    success24h: 2,
+    complete24h: 1,
+    success7d: 3,
+    complete7d: 2,
+    etaWindowHours: 24,
+    conditionalCompletionAt: '2026-11-22T12:00:00.000Z',
+    conditionalVisitsAt: '2026-11-20T12:00:00.000Z',
+    refused24h: 4,
+  });
+  expect(throughputReport([events[3]], '202610', 10, 6, now).conditionalCompletionAt).toBeNull();
+  expect(throughputReport([], '202610', 0, 0, now).conditionalCompletionAt).toBe(now.toISOString());
 });
