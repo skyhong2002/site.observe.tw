@@ -151,7 +151,7 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     recentRequestDiagnostics(pool),
     cruxStatus(pool),
     untrackedPopular(pool, 5000),
-    contributorStatus(pool, now),
+    contributorStatus(pool, now, config),
   ]);
   const distributed = await distributedStatus(pool, config, now);
   const activePolicies = distributed?.policies.filter((p) => p.enabled);

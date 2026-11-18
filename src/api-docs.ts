@@ -437,7 +437,7 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'contributors',
         type: 'object',
-        desc: '社群節點的唯讀摘要：generatedAt、onlineWindowSeconds（60）、nodes。每個節點包含 id、state（online／offline／unseen／disabled）、online、schedulingEnabled、lastSeenAt、lastRequest（網域、送出與回傳時間、outcome、httpStatus、expired）、last24h（requests、successfulRequests、refused、failed、pending）與 contribution（domains、observations、latest）。成功請求按已保存的 sends 計數，多個月份不重算請求；domains 按有成功觀察的網域去重。在線代表近期回報，不代表供應端成功或可跳過配額。',
+        desc: '資料收集節點的唯讀摘要：generatedAt、onlineWindowSeconds（社群節點60秒）、local（本機worker摘要）、nodes（社群節點，保留已停用節點歷史）。每個節點包含 id、state（online／offline／unseen／disabled／standby）、online、schedulingEnabled、lastSeenAt、lastRequest、last24h（requests、successfulRequests、refused、failed、pending）與 contribution（domains、latest；社群節點另有observations）。local只計sends.node_id=local的明確來源，心跳採worker最近3小時；成功請求排除quota與no-data，domains按成功網域去重。狀態頁隱藏disabled社群節點，但API保留歷史。在線代表近期回報，不代表供應端成功或可跳過限制。',
       },
       {
         name: 'cruxUntracked',

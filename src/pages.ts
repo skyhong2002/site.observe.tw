@@ -1541,7 +1541,10 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       <p class="status-caption">最新收到：流量 ${policy.latestMonth ? monthLabel(policy.latestMonth) : '尚無'} · 組成 ${policy.latestProfileMonth ? monthLabel(policy.latestProfileMonth) : '尚無'}</p></section>`
     : `<section class="status-panel"><h2>${icon('layers')}資料月份</h2><p>最新流量 ${policy.latestMonth ? monthLabel(policy.latestMonth) : '尚無資料'} · 組成 ${policy.latestProfileMonth ? monthLabel(policy.latestProfileMonth) : '尚無資料'}</p><a href="${collectionHref}">查看月份收集 ${icon('arrow')}</a></section>`;
 
-  const nodes = status.contributors.nodes;
+  const nodes = [
+    ...(status.contributors.local ? [status.contributors.local] : []),
+    ...status.contributors.nodes.filter((node) => node.state !== 'disabled'),
+  ];
   const nodeRows = nodes
     .map((node) => {
       const last = node.lastRequest;
@@ -1549,13 +1552,17 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       const state =
         node.state === 'disabled'
           ? '未啟用派工'
-          : node.state === 'unseen'
-            ? '尚未連線'
-            : node.state === 'offline'
-              ? '離線'
-              : last?.outcome === 'pending' && !last.expired
-                ? '執行任務中'
-                : '在線・等待派工';
+          : node.state === 'standby'
+            ? '待命'
+            : node.state === 'unseen'
+              ? '尚未連線'
+              : node.state === 'offline'
+                ? '離線'
+                : last?.outcome === 'pending' && !last.expired
+                  ? '執行任務中'
+                  : node.id === 'local'
+                    ? '正常・等待排程'
+                    : '在線・等待派工';
       const outcome = !last
         ? ''
         : last.expired
@@ -1571,12 +1578,12 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
                 : last.outcome === 'no-data'
                   ? '無有效資料'
                   : '錯誤';
-      return `<tr class="status-node" data-node="${html(node.id)}"><th scope="row" class="l">${html(node.id)}</th><td class="l"><span class="status-badge${node.state === 'offline' ? ' warning' : ''}">${icon(node.state === 'online' ? 'activity' : 'pause')}${state}</span></td><td class="l">${time(node.lastSeenAt)}</td><td class="l status-node-task">${last ? `<a href="/site/${html(last.domain)}/">${html(last.domain)}</a><small>${time(last.requestedAt)} · ${outcome}${last.httpStatus !== null ? ` · HTTP ${last.httpStatus}` : ''}</small>` : '<span class="muted">尚無任務</span>'}</td><td class="num">${node.last24h.successfulRequests}</td><td class="num">${node.contribution.domains}</td><td class="l status-node-source">${latest ? `<a href="/api/v1/contributors/${html(latest.domain)}?month=${latest.month}">${monthLabel(latest.month)} 來源紀錄 ${icon('arrow')}</a><small>${html(latest.domain)} · ${time(latest.fetchedAt)}</small>` : '<span class="muted">尚未收到有效資料</span>'}</td></tr>`;
+      return `<tr class="status-node" data-node="${html(node.id)}"><th scope="row" class="l">${node.id === 'local' ? '本機 local' : html(node.id)}</th><td class="l"><span class="status-badge${node.state === 'offline' ? ' warning' : ''}">${icon(node.state === 'online' ? 'activity' : 'pause')}${state}</span></td><td class="l">${time(node.lastSeenAt)}</td><td class="l status-node-task">${last ? `<a href="/site/${html(last.domain)}/">${html(last.domain)}</a><small>${time(last.requestedAt)} · ${outcome}${last.httpStatus !== null ? ` · HTTP ${last.httpStatus}` : ''}</small>` : '<span class="muted">尚無任務</span>'}</td><td class="num">${node.last24h.successfulRequests}</td><td class="num">${node.contribution.domains}</td><td class="l status-node-source">${latest ? `<a href="${node.id === 'local' ? `/site/${html(latest.domain)}/` : `/api/v1/contributors/${html(latest.domain)}?month=${latest.month}`}">${monthLabel(latest.month)} ${node.id === 'local' ? '網站資料' : '來源紀錄'} ${icon('arrow')}</a><small>${html(latest.domain)} · ${time(latest.fetchedAt)}</small>` : '<span class="muted">尚未收到有效資料</span>'}</td></tr>`;
     })
     .join('');
-  const contributors = `<section class="status-contributors" aria-labelledby="contributors-heading"><header class="status-heading"><h2 id="contributors-heading">${icon('layers')}社群貢獻節點</h2><span class="status-caption">${nodes.filter((node) => node.schedulingEnabled && node.online).length} / ${nodes.filter((node) => node.schedulingEnabled).length} 個派工節點在線</span></header>
-    ${table('<th class="l">節點</th><th class="l">狀態</th><th class="l">最近回報</th><th class="l">最近任務</th><th class="num">24h 成功請求</th><th class="num">已提供網站</th><th class="l">最新資料</th>', nodeRows, '尚未設定社群貢獻節點。', 7, 'status-contributors', { sortable: false, pin: false, className: 'status-table status-node-table' })}
-    <p class="status-caption">狀態以載入本頁時為準，${status.contributors.onlineWindowSeconds} 秒內有回報視為在線；等待配額或冷卻時仍可在線。節點與主站共用請求間隔、配額及退避。成功請求按已解析並保存的請求計數；同一次回應包含多個月份仍只算一次，提供網站按網域去重。</p></section>`;
+  const contributors = `<section class="status-contributors" aria-labelledby="contributors-heading"><header class="status-heading"><h2 id="contributors-heading">${icon('layers')}資料收集節點</h2><span class="status-caption">${nodes.filter((node) => node.schedulingEnabled && node.online).length} / ${nodes.filter((node) => node.schedulingEnabled).length} 個派工節點在線</span></header>
+    ${table('<th class="l">節點</th><th class="l">狀態</th><th class="l">最近回報</th><th class="l">最近任務</th><th class="num">24h 成功請求</th><th class="num">已提供網站</th><th class="l">最新資料</th>', nodeRows, '尚未設定資料收集節點。', 7, 'status-contributors', { sortable: false, pin: false, className: 'status-table status-node-table' })}
+    <p class="status-caption">狀態以載入本頁時為準。社群節點 ${status.contributors.onlineWindowSeconds} 秒內有回報視為在線；本機以 worker 最近 3 小時的心跳判斷健康。等待間隔、配額或冷卻不代表失聯。各來源遵守各自的請求限制及適用的共用退避。成功請求按已解析並保存的請求計數，同一次回應包含多個月份只算一次；提供網站按可確認來源的成功網域去重。</p></section>`;
 
   // Keep provider outcomes separate from DB-only scheduler checks. A reservation is not a confirmed request.
   const recent = [...status.requests].sort((a, b) => b.at.localeCompare(a.at) || b.sendId - a.sendId).slice(0, 12);

@@ -2,9 +2,11 @@ import { communityEnabled, contributorTrust } from './contributor.ts';
 import { configuredNodes } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
 import { collectorControl, collectorEnabled, distributedEnabled } from './distributed-collectors.ts';
+import { localCollectorStatus } from './local-collector-status.ts';
+import type { RunConfig } from './scheduler.ts';
 
 /** Public, read-only summaries. A heartbeat is independent of upstream success. */
-export async function contributorStatus(pool: Pool, now = new Date()) {
+export async function contributorStatus(pool: Pool, now = new Date(), config?: RunConfig) {
   const [heartbeats, jobs, activity, contributions, latest] = await Promise.all([
     rows<{ source_node: string; last_seen_at: Date }>(pool, 'SELECT source_node,last_seen_at FROM contributor_nodes'),
     rows<{
@@ -54,6 +56,7 @@ export async function contributorStatus(pool: Pool, now = new Date()) {
   return {
     generatedAt: now.toISOString(),
     onlineWindowSeconds: 60,
+    local: config ? await localCollectorStatus(pool, config, now) : null,
     nodes: [...ids].sort().map((id) => {
       const heartbeat = heartbeats.find((row) => row.source_node === id);
       const job = jobs.find((row) => row.source_node === id);

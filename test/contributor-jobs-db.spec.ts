@@ -8,6 +8,7 @@ import { recoverContributorRefusals } from '../src/contributor-recovery.ts';
 import { contributorStatus } from '../src/contributor-status.ts';
 import { contributorTransport } from '../src/contributor-transport.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
+import { localCollectorStatus } from '../src/local-collector-status.ts';
 import { statusPage } from '../src/pages.ts';
 import { recentRequestDiagnostics } from '../src/request-diagnostics.ts';
 import { previousMonth, runConfig, runOnce } from '../src/scheduler.ts';
@@ -130,11 +131,11 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     const page = statusPage(status);
     const $ = load(page);
     expect($('#status-contributors tbody tr[data-node="sky-mini"]')).toHaveLength(1);
-    expect($('#status-contributors tbody th[scope="row"]').text()).toBe('sky-mini');
+    expect($('#status-contributors tbody th[scope="row"]').text()).toBe('本機 localsky-mini');
     expect($('#status-contributors thead th')).toHaveLength(7);
-    expect($('#status-contributors tbody td')).toHaveLength(6);
+    expect($('#status-contributors tbody td')).toHaveLength(12);
     expect($('#status-contributors').attr('data-sortable')).toBeUndefined();
-    expect(page).toContain('社群貢獻節點');
+    expect(page).toContain('資料收集節點');
     expect(page).toContain('在線・等待派工');
     expect(page).toContain('class="l status-executor">sky-mini');
     expect(page).toContain(`/api/v1/contributors/a.tw?month=${month}`);
@@ -190,6 +191,53 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
       contribution: { latest: { selected: false } },
     });
     expect(await rows(pool, 'SELECT id FROM contributor_observations')).toHaveLength(4);
+  });
+  it('shows local worker activity and hides retired rows without removing their API history', async () => {
+    const at = new Date('2026-11-18T14:00:00Z');
+    const config = runConfig({ TRAFFIC_RUN_BUDGET: '1' });
+    expect(await localCollectorStatus(pool, config, at)).toMatchObject({ state: 'unseen', lastRequest: null });
+    await pool.query('INSERT INTO runs (started_at,budget) VALUES (?,0)', [new Date(at.getTime() - 3_600_000)]);
+    for (const [node, domain, outcome, meta] of [
+      ['local', 'local.tw', 'ok', { latestMonth: '202610' }],
+      ['local', 'local.tw', 'ok', { latestMonth: '202610' }],
+      ['local', 'quota.tw', 'ok', { quotaExceeded: true }],
+      ['local', 'empty.tw', 'no-data', {}],
+      [null, 'unknown.tw', 'ok', {}],
+      ['sky-mini', 'remote.tw', 'ok', {}],
+    ] as const) {
+      await pool.query('INSERT INTO sends (node_id,domain,at,outcome,http_status,response_meta) VALUES (?,?,?,?,200,?)', [
+        node,
+        domain,
+        at,
+        outcome,
+        JSON.stringify(meta),
+      ]);
+    }
+    const local = await localCollectorStatus(pool, config, at);
+    expect(local).toMatchObject({
+      state: 'online',
+      online: true,
+      schedulingEnabled: true,
+      lastRequest: { domain: 'empty.tw', outcome: 'no-data' },
+      last24h: { requests: 4, successfulRequests: 2, refused: 1, failed: 1 },
+      contribution: { domains: 1, latest: { domain: 'local.tw', month: '202610' } },
+    });
+    expect(await localCollectorStatus(pool, config, new Date(at.getTime() + 3 * 3_600_000))).toMatchObject({ state: 'offline' });
+    expect(await localCollectorStatus(pool, { ...config, hourlyBudget: 0 }, at)).toMatchObject({ state: 'disabled' });
+    await pool.query('INSERT INTO contributor_nodes (source_node,source_version,last_seen_at) VALUES (?,?,?)', ['skyhong-blog', 'old', at]);
+    const status = await serviceStatus(pool, config, at);
+    expect(status.contributors.nodes.find((n) => n.id === 'skyhong-blog')).toMatchObject({ state: 'disabled' });
+    const $ = load(statusPage(status));
+    expect($('#status-contributors tr[data-node="skyhong-blog"]')).toHaveLength(0);
+    expect($('#status-contributors tr[data-node="local"]')).toHaveLength(1);
+    expect($('#status-contributors tr[data-node="local"] th').text()).toBe('本機 local');
+    expect(
+      $('#status-contributors tr[data-node="local"] td.num')
+        .map((_, el) => $(el).text())
+        .get(),
+    ).toEqual(['2', '1']);
+    expect($('#status-contributors tr[data-node="local"] .status-node-source a').attr('href')).toBe('/site/local.tw/');
+    expect($('#status-contributors tr[data-node="sky-mini"]')).toHaveLength(1);
   });
   it('keeps expired reservations unconfirmed and does not publish unrecognised node metadata', async () => {
     const at = new Date();
