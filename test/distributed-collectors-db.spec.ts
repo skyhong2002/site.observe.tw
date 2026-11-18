@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reviewLegacyScope } from '../src/collector-scope-review.ts';
 import { claimContributorJob } from '../src/contributor-jobs.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
 import { advanceCollectorMode, collectorGate, collectorPermit, distributedStatus, reserveDomain } from '../src/distributed-collectors.ts';
@@ -122,6 +123,76 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     await finishRecovery(pool, base(), at, true);
     await finishRecovery(pool, base(), at, true);
     expect((await advanceCollectorMode(pool, base(), new Date(at.getTime() + 86400000))).mode).toBe('distributed');
+  });
+  const reviewedIncident = async () => {
+    vi.stubEnv('TRAFFIC_COLLECTOR_CANARY_NODES', 'local,node-a,node-b');
+    await pool.query("UPDATE collector_control SET mode='legacy-drain',activated_at=NULL,expires_at=NULL");
+    const first = new Date(at.getTime() - 6 * 3600000);
+    const last = new Date(at.getTime() - 5 * 3600000);
+    await pool.query(
+      `INSERT INTO similarweb_backoff(id,phase,refusals,successes,http_status,retry_source,next_attempt_at,last_refused_at,updated_at)
+      VALUES (1,'recovering',0,2,403,'local-recovery',?,?,?)`,
+      [new Date(at.getTime() + 3600000), last, last],
+    );
+    for (const [id, domain, time] of [
+      [101, 'refused-a.tw', first],
+      [102, 'refused-b.tw', last],
+    ] as const) {
+      await pool.query("INSERT INTO sends(id,domain,at,outcome,http_status,node_id) VALUES (?,?,?,'refused',403,'retired')", [
+        id,
+        domain,
+        time,
+      ]);
+      await pool.query(
+        "INSERT INTO contributor_jobs(send_id,source_node,domain,created_at,expires_at,completed_at) VALUES (?,'retired',?,?,?,?)",
+        [id, domain, time, time, time],
+      );
+    }
+    for (const [i, node] of ['local', 'node-a', 'node-b', 'local', 'node-a'].entries())
+      await pool.query("INSERT INTO sends(id,domain,at,outcome,http_status,recovery_probe,node_id) VALUES (?,?,?,'ok',200,1,?)", [
+        103 + i,
+        `saved-${i}.tw`,
+        new Date(at.getTime() - 4 * 3600000),
+        node,
+      ]);
+    return { retiredNode: 'retired', expectedLastRefusalId: 102, expectedLastSendId: 107, now: at };
+  };
+  it('previews an attributable retired-node incident without changing state', async () => {
+    const review = await reviewedIncident();
+    expect(await reviewLegacyScope(pool, base(), review)).toMatchObject({ applied: false, activeNodes: ['local', 'node-a', 'node-b'] });
+    expect((await rows<{ mode: string }>(pool, 'SELECT mode FROM collector_control'))[0].mode).toBe('legacy-drain');
+    expect(await rows(pool, 'SELECT node_id FROM collector_backoff')).toHaveLength(0);
+  });
+  it('scopes reviewed 403s without resetting history, usage, rejected-domain affinity or the retired node', async () => {
+    const review = await reviewedIncident();
+    const before = await rows(pool, 'SELECT * FROM similarweb_backoff');
+    expect(await reviewLegacyScope(pool, base(), { ...review, apply: true })).toHaveProperty('applied', true);
+    expect(await rows(pool, 'SELECT * FROM similarweb_backoff')).toEqual(before);
+    expect((await rows<{ n: number }>(pool, 'SELECT COUNT(*) AS n FROM sends WHERE recovery_probe=1'))[0].n).toBe(5);
+    expect(await backoffState(pool, config('retired'))).toMatchObject({ phase: 'open', successes: 0, http_status: 403 });
+    for (const node of ['local', 'node-a', 'node-b']) {
+      expect((await fetchPolicy(pool, config(node), at)).maxPerRun).toBe(1);
+      expect(await reserveDomain(pool, node, ['refused-a.tw', 'refused-b.tw'], at)).toBeNull();
+    }
+    expect((await distributedStatus(pool, base(), at))?.activeNodes).toEqual(['local', 'node-a', 'node-b']);
+    await expect(reviewLegacyScope(pool, base(), { ...review, apply: true })).rejects.toThrow('legacy drain required');
+  });
+  it.each([
+    ['unknown source', 'UPDATE sends SET node_id=NULL WHERE id=101'],
+    ['conflicting source', "UPDATE contributor_jobs SET source_node='node-a' WHERE send_id=101"],
+    ['quota refusal', 'UPDATE sends SET http_status=429 WHERE id=101'],
+    ['provider deadline', "UPDATE similarweb_backoff SET provider_retry_at='2026-11-21 00:00:00'"],
+    ['pending send', "UPDATE sends SET outcome='pending' WHERE id=107"],
+    ['missing success evidence', "UPDATE sends SET outcome='no-data' WHERE node_id='node-b'"],
+    ['shared hold', "INSERT INTO collector_holds VALUES ('all','review',NULL,'2026-11-20 00:00:00',NULL)"],
+    ['changed snapshot', "INSERT INTO sends(id,domain,at,outcome) VALUES (108,'new.tw','2026-11-20 00:00:00','ok')"],
+  ])('retains legacy drain on %s', async (_reason, sql) => {
+    const review = await reviewedIncident();
+    await pool.query(sql);
+    await expect(reviewLegacyScope(pool, base(), { ...review, apply: true })).rejects.toThrow('review:');
+    expect((await rows<{ mode: string }>(pool, 'SELECT mode FROM collector_control'))[0].mode).toBe('legacy-drain');
+    expect(await rows(pool, 'SELECT node_id FROM collector_backoff')).toHaveLength(0);
+    expect(await rows(pool, 'SELECT domain FROM collector_claims')).toHaveLength(0);
   });
   it('requires the new node protocol and a claimed job before granting a contributor start permit', async () => {
     vi.stubEnv('TRAFFIC_DISTRIBUTED_COLLECTORS', '1');

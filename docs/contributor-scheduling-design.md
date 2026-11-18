@@ -294,3 +294,19 @@ permit 5 秒有效且只核發一次。既有 journal、原始回應、outbox �
 部署前須備份資料庫與環境。若尚未進入 distributed，可停止 worker、回復舊 release／環境，保留 additive schema。
 一旦已擴容，回滾前須先停止新派工、drain 工作，將 node/group/global 有效 hold 保守合併到 legacy；
 未知截止的 hold 以抓取預算 0 保持禁止，不能直接回舊 release 讓它忽略節點拒絕。
+
+### 有來源證據的 legacy 分類修正
+
+`legacy-drain` 的自動遷移預設仍保守等待；操作者可依使用者明確指示，使用
+`tools/review-legacy-scope.ts` 檢視已退出來源造成的舊全站 403 狀態。預設只預覽，
+只有 `--apply` 才在單一交易中套用。必須先暫停 worker，提供明確的最後 send 與拒絕 ID。
+
+工具要求近期所有拒絕均由 sends.node_id 與 contributor_jobs 一致證實來自同一退出來源；
+未知來源、401/429、quota、Retry-After、既有 group/hold、pending、未完成工作或既有 node backoff
+都不能使用這條路徑。每個將啟用的來源還須有事件開始後實際保存的成功紀錄。
+
+分類修正保留原 similarweb_backoff 與全部 sends；rolling usage 仍按原 node_id 計算。
+退出來源寫入 open node backoff，successes=0，不能用其他來源的成功宣稱它已恢復；
+拒絕網域保留在原來源 affinity，不立即轉交其他節點。其餘已驗證的兩到三個來源
+可按明確 canary 設定進入 distributed，48h 從這次實際啟動開始計算。
+此為經來源證據及使用者指示修正本機限制範圍，不是確認上游額度獨立。
