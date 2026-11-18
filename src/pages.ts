@@ -1529,6 +1529,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     ? `<section class="status-panel status-collection" aria-labelledby="collection-heading"><header class="status-heading"><h2 id="collection-heading">${icon('layers')}${monthLabel(collection.month)} 收集進度</h2><a href="${collectionHref}">逐站明細 ${icon('arrow')}</a></header>
       <div class="status-progress-number"><strong>${collection.complete.toLocaleString('en-US')}</strong><span> / ${collection.total.toLocaleString('en-US')} 個完整</span><b>${collection.total ? Math.round((collection.complete / collection.total) * 100) : 0}%</b></div>
       <progress max="${collection.total || 1}" value="${collection.complete}" aria-label="${monthLabel(collection.month)} 完整網域">${collection.complete} / ${collection.total}</progress>
+      <div class="status-next status-completion"><span>${icon('clock')}預計完成時間（估算）</span><strong>${status.throughput?.conditionalCompletionAt ? tw(status.throughput.conditionalCompletionAt) : '無法估算'}</strong></div>
       <p><a href="/status/collection/?month=${collection.month}&state=all&source=none">查看本月尚未有資料的網站</a></p>
       <p class="status-caption">${collection.withVisits} 個有造訪量 · ${collection.partial} 個缺其他欄位 · ${collection.manualNeeded} 個需補登</p>
       <div class="status-priorities">${collection.priorities
@@ -1583,7 +1584,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     .join('');
   const contributors = `<section class="status-contributors" aria-labelledby="contributors-heading"><header class="status-heading"><h2 id="contributors-heading">${icon('layers')}資料收集節點</h2><span class="status-caption">${nodes.filter((node) => node.schedulingEnabled && node.online).length} / ${nodes.filter((node) => node.schedulingEnabled).length} 個派工節點在線</span></header>
     ${table('<th class="l">節點</th><th class="l">狀態</th><th class="l">最近回報</th><th class="l">最近任務</th><th class="num">24h 成功請求</th><th class="num">已提供網站</th><th class="l">最新資料</th>', nodeRows, '尚未設定資料收集節點。', 7, 'status-contributors', { sortable: false, pin: false, className: 'status-table status-node-table' })}
-    <p class="status-caption">狀態以載入本頁時為準。社群節點 ${status.contributors.onlineWindowSeconds} 秒內有回報視為在線；本機以 worker 最近 3 小時的心跳判斷健康。等待間隔、配額或冷卻不代表失聯。各來源遵守各自的請求限制及適用的共用退避。成功請求按已解析並保存的請求計數，同一次回應包含多個月份只算一次；提供網站按可確認來源的成功網域去重。</p></section>`;
+</section>`;
 
   // Keep provider outcomes separate from DB-only scheduler checks. A reservation is not a confirmed request.
   const recent = [...status.requests].sort((a, b) => b.at.localeCompare(a.at) || b.sendId - a.sendId).slice(0, 12);
@@ -1624,10 +1625,6 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       return `<tr><td class="l">${time(r.at)}</td>${siteCell(r.domain, r.domain)}<td class="l status-executor">${executor}</td><td class="l"><span class="status-result${refused || (!saved && r.outcome !== 'pending') ? ' down' : saved ? ' up' : ''}">${icon(saved ? 'check' : refused ? 'pause' : 'clock')}${outcome}</span>${r.httpStatus !== null ? `<span class="status-http">HTTP ${r.httpStatus}</span>` : ''}${r.quotaExceeded ? '<span class="status-http down">quota exceeded</span>' : ''}</td><td class="l status-months">${r.latestMonth ? monthLabel(r.latestMonth) : '—'}<span class="muted"> / </span>${r.latestProfileMonth ? monthLabel(r.latestProfileMonth) : '—'}</td><td class="l"><details class="status-request-detail"><summary aria-label="${html(r.domain)} ${html(tw(r.at))} 回應證據">詳情</summary><dl>${evidence}</dl>${!r.diagnosticsRecorded ? '<p>此筆未保存診斷標頭，無法事後補判。</p>' : ''}</details></td></tr>`;
     })
     .join('');
-  const flow = status.throughput;
-  const throughput = flow
-    ? `<section class="block"><h2>實際吞吐量與條件式完成時間</h2><p>尚缺 ${flow.remainingDomains} 個完整網域；24 小時成功 ${flow.success24h} 站，7 天成功 ${flow.success7d} 站、完整 ${flow.complete7d} 站。${flow.conditionalCompletionAt ? `若維持最近 7 天吞吐量，預計 ${tw(flow.conditionalCompletionAt)} 完成。` : '尚無足夠成功資料，完成時間未知。'}</p><p class="note">只計入已確認保存目標月份的成功，重送同站不重複計數。此為條件式估計，新增網域、供應端拒絕與資料品質會改變結果。</p></section>`
-    : '';
   const requests = `<section class="status-recent" aria-labelledby="requests-heading"><header class="status-heading"><h2 id="requests-heading">最近 Similarweb 請求 <small>最新在前 · 最多 12 筆</small></h2><a href="/api/v1/status">完整 JSON ${icon('arrow')}</a></header>
     ${table('<th class="l" aria-sort="descending">送出／預留時間 ↓</th><th class="l">網域</th><th class="l">執行節點</th><th class="l">結果</th><th class="l">流量 / 組成月份</th><th class="l">診斷</th>', requestRows, '尚無請求或預留紀錄；排程檢查不代表已向 Similarweb 送出。', 6, 'status-requests', { sortable: false, pin: false, className: 'status-table' })}
     <p class="status-caption">列出主站與社群節點的自動資料請求；人工補登見<a href="${collectionHref}">月份收集</a>。預留不代表已收到回應，HTTP 200 仍可能因額度訊息被拒絕。</p></section>`;
@@ -1662,7 +1659,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       title: '資料更新狀態',
       dek: '抓取狀態、月份進度與最近回應。查看本頁只讀取本站資料。',
     },
-    `<div class="status-dashboard"><div class="status-overview">${hero}${progress}</div>${contributors}${throughput}${requests}${others}${details}</div>`,
+    `<div class="status-dashboard"><div class="status-overview">${hero}${progress}</div>${contributors}${requests}${others}${details}</div>`,
     {
       nav: 'status',
       method: methodPart(
