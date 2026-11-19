@@ -37,6 +37,7 @@
     <nav class="chip-row" id="source-chips" aria-label="追蹤來源"></nav>
     <nav class="chip-row" id="topic-chips" aria-label="網站標籤">
       <div id="topic-strip">
+        <button type="button" class="chip-filter" id="all-topics" data-pick-topic="" aria-pressed="false">全部標籤</button>
         <fieldset class="topic-mode" id="topic-mode">
           <legend class="sr-only">標籤比對方式</legend>
           <label title="同時符合所有已選標籤"><input class="sr-only" type="radio" name="topic-mode" value="and" aria-label="AND（同時符合所有已選標籤）">AND</label>
@@ -376,13 +377,13 @@ const topicRow = document.getElementById('topic-chips');
 const topicStrip = document.getElementById('topic-strip');
 const topicMore = document.getElementById('topic-more');
 let topicButtons = [];
-const selectedTopic = (chip) => chip.dataset.pickTopic !== '' && chip.getAttribute('aria-pressed') === 'true';
+const selectedTopic = (chip) => chip.getAttribute('aria-pressed') === 'true';
 function updateTopicMore() {
   const open = topicRow.classList.contains('open');
   topicMore.hidden = !open;
   for (const chip of topicButtons) chip.hidden = false;
   if (open || !topicRow.clientWidth) return;
-  const extras = [...topicStrip.querySelectorAll('[data-pick-topic]')].filter((chip) => !selectedTopic(chip));
+  const extras = [...topicStrip.querySelectorAll('[data-pick-topic]:not(#all-topics)')].filter((chip) => !selectedTopic(chip));
   const lastSelected = extras[0]?.previousElementSibling;
   if (!lastSelected || extras.at(-1).offsetTop < lastSelected.offsetTop + lastSelected.offsetHeight) return;
 
@@ -393,7 +394,7 @@ function updateTopicMore() {
   if (firstOverflow >= 0) for (const chip of extras.slice(firstOverflow)) chip.hidden = true;
 }
 function arrangeTopicChips() {
-  const priority = (chip) => selectedTopic(chip) ? Number(chip.classList.contains('excluded')) : chip.dataset.pickTopic === '' ? 2 : 3;
+  const priority = (chip) => selectedTopic(chip) ? Number(chip.classList.contains('excluded')) : 2;
   const ordered = topicRow.classList.contains('open') ? topicButtons : [...topicButtons].sort((a, b) => priority(a) - priority(b));
   topicStrip.append(...ordered);
   updateTopicMore();
@@ -409,6 +410,7 @@ topicMore.addEventListener('click', () => {
 const DEFAULT_EXCLUDE = ['非台灣'];
 const excludesDefault = () => state.exclude.length === DEFAULT_EXCLUDE.length && DEFAULT_EXCLUDE.every((t) => state.exclude.includes(t));
 function renderChips(topics, sources) {
+  const allTopics = document.getElementById('all-topics');
   const topicMode = document.getElementById('topic-mode');
   const chip = (kind, value, text, { count = null, on = false, excluded = false, hint = '' } = {}) =>
     `<button type="button" class="chip-filter${excluded ? ' excluded' : ''}" data-pick-${kind}="${esc(value)}" aria-pressed="${on || excluded}" aria-label="${esc(text)}：${excluded ? '已排除' : on ? '已包含' : '未選取'}"${hint ? ` title="${hint}"` : ''}>${excluded ? '−' : ''}${esc(text)}${count != null ? ` <span>${count.toLocaleString('zh-TW')}</span>` : ''}</button>`;
@@ -416,12 +418,13 @@ function renderChips(topics, sources) {
   document.getElementById('source-chips').innerHTML = `${chip('source', '', '全部來源', { on: !state.source })}${state.data.sources
     .map((o) => chip('source', o.source, SOURCE_LABEL[o.source] ?? o.source, { count: sources.get(o.source) ?? 0, on: state.source === o.source, hint: state.source === o.source ? '再按一次取消' : '' }))
     .join('')}`;
+  allTopics.setAttribute('aria-pressed', String(!state.active.length && !state.exclude.length));
   topicMode.querySelector(`input[value="${state.topicMode}"]`).checked = true;
   for (const button of topicButtons) button.remove();
-  topicStrip.insertAdjacentHTML('beforeend', `${chip('topic', '', '全部標籤', { on: !state.active.length && !state.exclude.length })}${topics
+  topicStrip.insertAdjacentHTML('beforeend', topics
     .map((t) => chip('topic', t.value, t.text, { count: t.count, on: state.active.includes(t.value), excluded: state.exclude.includes(t.value), hint: tagHint(t.value) }))
-    .join('')}`);
-  topicButtons = [...topicStrip.querySelectorAll('[data-pick-topic]')];
+    .join(''));
+  topicButtons = [...topicStrip.querySelectorAll('[data-pick-topic]:not(#all-topics)')];
   document.getElementById('chips').hidden = false;
   arrangeTopicChips();
 }

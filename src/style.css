@@ -1167,9 +1167,8 @@ td .tags:focus-visible {
   font-weight: 500;
 }
 .change-compare {
-  display: block;
+  margin-inline-start: 6px;
   font-size: 10px;
-  line-height: 14px;
 }
 .unit {
   margin-left: 1px;
@@ -3544,6 +3543,9 @@ a.tag:hover,
   }
   .report-page:not(.show-all-columns) .ranking-table th:nth-child(4) {
     width: 70px;
+  }
+  .report-page:not(.show-all-columns) .ranking-table .change-cell:has(.change-compare) {
+    width: 136px;
   }
   .report-page:not(.show-all-columns) .ranking-table .table-lead-box {
     width: 100%;

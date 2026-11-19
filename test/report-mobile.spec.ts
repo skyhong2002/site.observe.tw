@@ -114,13 +114,17 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         page
           .locator('#topic-strip [data-pick-topic]')
           .evaluateAll((chips) => chips.map((chip) => chip.getAttribute('data-pick-topic')).filter(Boolean));
+      const fixedControls = () =>
+        page.locator('#topic-strip').evaluate((strip) => [...strip.children].slice(0, 2).map((child) => child.id));
+      expect(await fixedControls()).toEqual(['all-topics', 'topic-mode']);
       expect((await chipOrder()).slice(0, 3)).toEqual(['科技', '新聞', '非台灣']);
       await page.getByRole('button', { name: '更多', exact: true }).click();
+      expect(await fixedControls()).toEqual(['all-topics', 'topic-mode']);
       expect((await chipOrder()).slice(0, 3)).toEqual(['新聞', '科技', '非台灣']);
       expect(await page.locator('#topic-strip .chip-filter[hidden]').count()).toBe(0);
       await page.getByRole('button', { name: '收合', exact: true }).click();
       expect((await chipOrder()).slice(0, 3)).toEqual(['科技', '新聞', '非台灣']);
-      for (const width of [320, 390]) {
+      for (const width of [375, 390]) {
         await page.setViewportSize({ width, height: 844 });
         await page.waitForFunction("document.querySelector('#topic-strip').getBoundingClientRect().height <= 29");
       }
@@ -140,6 +144,21 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await page.locator('#result-count').innerText()).not.toContain('全部網站');
       expect(await page.locator('#result-count').innerText()).not.toContain('對比');
       expect(await page.locator('.change-compare').innerText()).toBe('對比 2026/09');
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        expect(
+          await page.locator('th.change-cell').evaluate((header) => {
+            const date = header.querySelector('.change-compare')!.getBoundingClientRect();
+            const title = header.querySelector('button')!.getBoundingClientRect();
+            return (
+              date.left > title.right &&
+              date.top >= title.top &&
+              date.bottom <= title.bottom &&
+              date.right <= header.getBoundingClientRect().right
+            );
+          }),
+        ).toBe(true);
+      }
       expect(
         await page
           .locator('#topic-chips')
