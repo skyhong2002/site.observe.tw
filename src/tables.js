@@ -20,7 +20,7 @@
       }
       const { scroller, shell, head, hint } = entry;
       const max = scroller.scrollWidth - scroller.clientWidth;
-      hint.hidden = max <= 1;
+      if (hint) hint.hidden = max <= 1;
       // Only compact when enough overflow remains after the 152 → 88px shrink.
       // Include the width already removed so the decision stays stable while
       // animating. Otherwise a barely overflowing table alternates sizes and
@@ -72,11 +72,14 @@
       const scroller = table.parentElement;
       const shell = document.createElement('div');
       shell.className = 'table-frame';
-      const hint = document.createElement('p');
-      hint.className = 'table-scroll-hint';
-      hint.textContent = '左右捲動查看其餘欄位';
-      hint.hidden = true;
-      scroller.before(hint);
+      let hint = null;
+      if (!table.hasAttribute('data-hide-scroll-hint')) {
+        hint = document.createElement('p');
+        hint.className = 'table-scroll-hint';
+        hint.textContent = '左右捲動查看其餘欄位';
+        hint.hidden = true;
+        scroller.before(hint);
+      }
       scroller.before(shell);
       shell.append(scroller);
       scroller.tabIndex = 0;

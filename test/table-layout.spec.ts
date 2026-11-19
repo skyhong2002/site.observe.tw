@@ -22,6 +22,7 @@ const entries: Collection['entries'] = Array.from({ length: 121 }, (_, i) => ({
   cruxRank: null,
   rareTags: [],
   queueScore: 0,
+  expeditedAt: null,
   ...coverage,
   complete: false,
   status: 'retry-wait',

@@ -8,6 +8,7 @@ import {
   loadCollection,
   publicCollection,
   recordCollectionAttempt,
+  setCollectionExpedite,
   setCollectionPriority,
   syncCollections,
 } from '../src/collection.ts';
@@ -380,20 +381,26 @@ describe.skipIf(!url)('monthly collection database', () => {
     await watch('a.tw');
     const origin = 'https://traffic.example';
     const cookie = 'traffic_session=collection-editor';
-    await pool.query('INSERT INTO sessions (token_hash,email,created_at,expires_at) VALUES (?,?,NOW(),DATE_ADD(NOW(),INTERVAL 1 DAY))', [
-      createHash('sha256').update('collection-editor').digest('hex'),
-      'editor@example.com',
-    ]);
+    const readerCookie = 'traffic_session=collection-reader';
+    await pool.query(
+      'INSERT INTO sessions (token_hash,email,created_at,expires_at) VALUES (?,?,NOW(),DATE_ADD(NOW(),INTERVAL 1 DAY)),(?,?,NOW(),DATE_ADD(NOW(),INTERVAL 1 DAY))',
+      [
+        createHash('sha256').update('collection-editor').digest('hex'),
+        'editor@example.com',
+        createHash('sha256').update('collection-reader').digest('hex'),
+        'reader@example.com',
+      ],
+    );
     const app = buildApp(pool, {
       config: config(),
       login: { clientId: 'id', clientSecret: 'secret', origin, admins: new Set(['editor@example.com']) },
       logger: false,
     });
-    const post = (url: string, payload: Record<string, string>) =>
+    const post = (url: string, payload: Record<string, string>, session = cookie) =>
       app.inject({
         method: 'POST',
         url,
-        headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded' },
+        headers: { cookie: session, origin, 'content-type': 'application/x-www-form-urlencoded' },
         payload: new URLSearchParams(payload).toString(),
       });
     try {
@@ -431,9 +438,62 @@ describe.skipIf(!url)('monthly collection database', () => {
       expect(await rows(pool, 'SELECT * FROM sends')).toEqual([]);
       expect((await post('/status/collection/priority', { domain: 'a.tw', priority: '0' })).statusCode).toBe(303);
       expect(await rows(pool, 'SELECT * FROM collection_priorities')).toEqual([]);
+
+      const month = collectionMonth(config());
+      const queueChange = { domain: 'a.tw', month, expedite: 'add' };
+      expect((await post('/status/collection/priority', queueChange, readerCookie)).statusCode).toBe(403);
+      expect((await loadCollection(pool, config(), month)).entries[0].expeditedAt).toBeNull();
+      expect((await post('/status/collection/priority', { ...queueChange, month: '202501' })).statusCode).toBe(400);
+      expect((await post('/status/collection/priority', { ...queueChange, domain: 'unknown.tw' })).statusCode).toBe(409);
+      const queued = await post('/status/collection/priority', queueChange);
+      expect(queued.statusCode).toBe(303);
+      const queuedPath = queued.headers.location!;
+      const editorPage = await app.inject({ url: queuedPath, headers: { cookie } });
+      expect(editorPage.body).toContain('已將 a.tw 加入優先抓取');
+      expect(editorPage.body).toContain('aria-label="a.tw 取消插隊"');
+      expect((await app.inject(queuedPath)).body).not.toContain('name="expedite"');
+      expect((await app.inject({ url: queuedPath, headers: { cookie: readerCookie } })).body).not.toContain('name="expedite"');
+      expect((await loadCollection(pool, config(), month)).queue[0].domain).toBe('a.tw');
+      expect((await post('/status/collection/priority', { ...queueChange, expedite: 'remove' }, readerCookie)).statusCode).toBe(403);
+      expect((await loadCollection(pool, config(), month)).entries[0].expeditedAt).not.toBeNull();
+      expect((await post('/status/collection/priority', { ...queueChange, expedite: 'remove' })).statusCode).toBe(303);
+      expect((await loadCollection(pool, config(), month)).entries[0].expeditedAt).toBeNull();
+      expect(await rows(pool, 'SELECT * FROM sends')).toEqual([]);
     } finally {
       await app.close();
     }
+  });
+  it('dispatches one expedited month ahead of permanent priorities while preserving retry waits', async () => {
+    await watch('a.tw', 'b.tw', 'waiting.tw');
+    await save('published.tw');
+    await setCollectionPriority(pool, 'a.tw', 1, 'editor@example.com');
+    await pool.query("UPDATE collector_control SET mode='distributed', activated_at=?, expires_at=?, promoted_at=?", [
+      at,
+      new Date(at.getTime() + DAY),
+      at,
+    ]);
+    const distributed = { ...config(), distributedCollectors: true, collectorNode: 'local', budget: 1 };
+    const earlier = new Date(at.getTime() - DAY);
+    const expedited = new Date(at.getTime() - DAY / 2);
+    await setCollectionExpedite(pool, '202610', 'waiting.tw', true, expedited);
+    await recordCollectionAttempt(pool, '202610', 'waiting.tw', earlier, 'response');
+    await setCollectionExpedite(pool, '202610', 'b.tw', true, expedited);
+    await setCollectionExpedite(pool, '202610', 'b.tw', true, at);
+    await recordCollectionAttempt(pool, '202610', 'b.tw', expedited, 'refused');
+    const before = await loadCollection(pool, distributed, '202610', at);
+    expect(before.entries.find((e) => e.domain === 'waiting.tw')).toMatchObject({
+      status: 'retry-wait',
+      expeditedAt: expedited.toISOString(),
+    });
+    expect(before.queue.map((e) => e.domain)).toEqual(['b.tw', 'a.tw']);
+    expect(before.queue[0].expeditedAt).toBe(expedited.toISOString());
+
+    const { request, sent } = fetcher();
+    expect(await runOnce(pool, { config: distributed, request, now: () => at })).toMatchObject({ sent: 1, ok: 1 });
+    expect(sent).toEqual(['b.tw']);
+    const after = await loadCollection(pool, distributed, '202610', at);
+    expect(after.entries.find((e) => e.domain === 'b.tw')).toMatchObject({ priorityOverride: 0, expeditedAt: null });
+    expect(after.queue.map((e) => e.domain)).toEqual(['a.tw']);
   });
   it('retries missing data with a durable delay and a monthly attempt budget, but does not penalize refusals', async () => {
     await watch('retry.tw');

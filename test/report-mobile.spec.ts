@@ -31,7 +31,8 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       filterTopics: [
         { topic: '新聞', sites: 4 },
         { topic: '非台灣', sites: 1 },
-        { topic: '科技', sites: 1 },
+        { topic: '科技', sites: 2 },
+        ...['影音', '職場', '地方新聞', '教育', '投資與理財'].map((topic) => ({ topic, sites: 1 })),
       ],
       sources: [{ source: 'manual', domains: 5 }],
       radar: {},
@@ -42,7 +43,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           {
             name: `測試網站 ${i}`,
             group: null,
-            topics: i === 4 ? ['非台灣', '科技'] : ['新聞'],
+            topics: i === 4 ? ['非台灣', '科技'] : i === 0 ? ['新聞', '科技'] : ['新聞'],
             src: ['sheet'],
             m: { 202609: [10 - i, 1, 0, 1, 0, 1, 0, null, 0], 202610: [10 - i, 1, 0, 1, 3, 1, 0, null, 0] },
           },
@@ -57,6 +58,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.waitForSelector('.ranking-table tbody tr:nth-child(3)');
       expect(errors).toEqual([]);
       expect(await page.locator('#to').inputValue()).toBe('202609');
+      expect(await page.locator('.change-compare').count()).toBe(0);
       expect(await page.locator('.mobile-filter-drawer').evaluate((el: unknown) => (el as { open: boolean }).open)).toBe(false);
       const third = await page.locator('.ranking-table tbody tr:nth-child(3)').boundingBox();
       expect(third!.y + third!.height).toBeLessThanOrEqual(844);
@@ -83,13 +85,50 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       const csv = new URL((await page.locator('#csv').getAttribute('href'))!, address);
       expect(csv.searchParams.get('topicMode')).toBe('or');
       expect(csv.searchParams.get('topic')?.split(',')).toEqual(['新聞', '科技']);
+      const mode = page.getByRole('group', { name: '標籤比對方式' });
+      const and = mode.getByRole('radio', { name: /^AND/ });
+      const or = mode.getByRole('radio', { name: /^OR/ });
+      expect(await or.isChecked()).toBe(true);
+      const filtered = page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return url.pathname === '/api/v1/history' && url.searchParams.get('topicMode') === 'and';
+      });
+      await mode.getByText('AND', { exact: true }).click();
+      await filtered;
+      await waitForFilter('科技', '已包含', 1);
+      expect(await page.locator('.ranking-table tbody tr').getAttribute('data-site')).toBe('site0.tw');
+      const andCsv = new URL((await page.locator('#csv').getAttribute('href'))!, address);
+      expect(andCsv.searchParams.get('topicMode')).toBe('and');
+      expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('topicMode')).toBe('and');
+      await page.reload();
+      await waitForFilter('科技', '已包含', 1);
+      await page.locator('.mobile-filter-drawer summary').click();
+      expect(await and.isChecked()).toBe(true);
+      await and.focus();
+      await page.keyboard.press('ArrowRight');
+      expect(await or.isChecked()).toBe(true);
+      await waitForFilter('科技', '已包含', 5);
       await tag.click();
       await waitForFilter('新聞', '已排除', 1);
+      const chipOrder = () =>
+        page
+          .locator('#topic-strip [data-pick-topic]')
+          .evaluateAll((chips) => chips.map((chip) => chip.getAttribute('data-pick-topic')).filter(Boolean));
+      expect((await chipOrder()).slice(0, 3)).toEqual(['科技', '新聞', '非台灣']);
+      await page.getByRole('button', { name: '更多', exact: true }).click();
+      expect((await chipOrder()).slice(0, 3)).toEqual(['新聞', '科技', '非台灣']);
+      expect(await page.locator('#topic-strip .chip-filter[hidden]').count()).toBe(0);
+      await page.getByRole('button', { name: '收合', exact: true }).click();
+      expect((await chipOrder()).slice(0, 3)).toEqual(['科技', '新聞', '非台灣']);
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForFunction("document.querySelector('#topic-strip').getBoundingClientRect().height <= 29");
+      }
       await tag.click();
-      await waitForFilter('新聞', '未選取', 1);
+      await waitForFilter('新聞', '未選取', 2);
       expect(await tag.getAttribute('aria-pressed')).toBe('false');
       await tech.click();
-      await waitForFilter('科技', '已排除', 4);
+      await waitForFilter('科技', '已排除', 3);
       await tech.click();
       await waitForFilter('科技', '未選取', 5);
       expect(await tech.getAttribute('aria-pressed')).toBe('false');
@@ -99,6 +138,23 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await page.locator('#chips .chip-note').count()).toBe(0);
       expect(await page.locator('#result-count').innerText()).toContain('已收錄 4 個網站');
       expect(await page.locator('#result-count').innerText()).not.toContain('全部網站');
+      expect(await page.locator('#result-count').innerText()).not.toContain('對比');
+      expect(await page.locator('.change-compare').innerText()).toBe('對比 2026/09');
+      expect(
+        await page
+          .locator('#topic-chips')
+          .evaluate((chips) =>
+            ['#more-columns', '#result-count', '#coverage-note'].every((id) =>
+              Boolean(chips.ownerDocument.querySelector(id)!.compareDocumentPosition(chips) & chips.DOCUMENT_POSITION_FOLLOWING),
+            ),
+          ),
+      ).toBe(true);
+      const allColumns = page.getByRole('checkbox', { name: '顯示所有欄位' });
+      await allColumns.check();
+      const table = page.locator('.ranking-table');
+      expect(await table.evaluate((el) => el.parentElement!.scrollWidth > el.parentElement!.clientWidth)).toBe(true);
+      expect(await page.locator('.table-scroll-hint').count()).toBe(0);
+      await allColumns.uncheck();
       expect(await page.locator('#coverage-summary').innerText()).toBe('資料收集中');
       expect(await page.locator('#coverage-detail').isVisible()).toBe(false);
       await page.locator('#coverage-summary').focus();
@@ -114,6 +170,23 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.waitForFunction("document.querySelector('.mobile-filter-drawer').open");
       expect(await page.locator('.mobile-filter-drawer').evaluate((el: unknown) => (el as { open: boolean }).open)).toBe(true);
+      await page.setViewportSize({ width: 320, height: 844 });
+      const topic = '新聞,科技,影音,職場,地方新聞,投資與理財';
+      await page.goto(`${address}/#${new URLSearchParams({ topic })}`);
+      await page.waitForFunction("!document.querySelector('.mobile-filter-drawer').open");
+      await page.locator('.mobile-filter-drawer summary').click();
+      const selected = page.locator('#topic-strip button[aria-pressed="true"]');
+      await selected.nth(6).waitFor();
+      expect(await selected.count()).toBe(7);
+      expect(await selected.evaluateAll((chips) => chips.every((chip) => chip.getClientRects().length > 0))).toBe(true);
+      const selectionLines = await selected.evaluateAll((chips) => new Set(chips.map((chip) => chip.getBoundingClientRect().top)).size);
+      expect(selectionLines).toBeGreaterThan(1);
+      const lastSelectedBottom = await selected.evaluateAll((chips) =>
+        Math.max(...chips.map((chip) => chip.getBoundingClientRect().bottom)),
+      );
+      expect(await page.locator('#topic-strip').evaluate((strip) => strip.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+        lastSelectedBottom,
+      );
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

@@ -4,10 +4,12 @@ import { apiDocsPage, apiIndex, openApi } from './api-docs.ts';
 import { authenticate, serviceTokens } from './auth.ts';
 import { BRAND_HEAD, registerBrand } from './brand.ts';
 import {
+  canExpedite,
   collectionMonth,
   collectionMonths,
   loadCollection,
   publicCollection,
+  setCollectionExpedite,
   setCollectionPriority,
   syncCollections,
   validCollectionMonth,
@@ -264,7 +266,7 @@ export function buildApp(
     const list = only ? all.filter((s) => only.has(s.domain)) : all;
     // Tag chips count before exclusion, so an excluded tag stays on the page to bring back.
     const topics = topicList(list);
-    // Multi-tag API requests default to AND; the homepage explicitly requests OR.
+    // Multi-tag API requests default to AND; the homepage sends its selected mode.
     const wanted = [
       ...new Set(
         String(query.topic ?? '')
@@ -969,9 +971,10 @@ export function buildApp(
     return statusPage(await serviceStatus(pool, config));
   });
   app.get<{
-    Querystring: CollectionReportQuery & { saved?: string };
+    Querystring: CollectionReportQuery & { saved?: string; expedite?: string };
   }>('/status/collection/', async (request, reply) => {
-    const month = request.query.month ?? collectionMonth(config);
+    const currentMonth = collectionMonth(config);
+    const month = request.query.month ?? currentMonth;
     if (!validCollectionMonth(month)) return reply.code(400).send({ error: 'invalid month' });
     const [collection, months, editor, policy] = await Promise.all([
       loadCollection(pool, config, month),
@@ -1004,12 +1007,17 @@ export function buildApp(
       validCollectionSource(request.query.source),
       policy,
       validCollectionSort(request.query.sort),
+      {
+        enabled: config.collectionEnabled && month === currentMonth,
+        notice: request.query.expedite === 'add' || request.query.expedite === 'remove' ? request.query.expedite : undefined,
+      },
     );
   });
   app.post<{
     Body: {
       domain?: string;
       priority?: string;
+      expedite?: string;
       month?: string;
       state?: string;
       filterPriority?: string;
@@ -1021,15 +1029,29 @@ export function buildApp(
     const editor = await editorPost(request, reply);
     if (!editor) return reply;
     const domain = publicDomain(request.body?.domain);
-    const priority = Number(request.body?.priority);
-    if (!domain || request.body?.priority === undefined || !Number.isInteger(priority) || priority < 0 || priority > 4)
-      return reply.code(400).send({ error: 'invalid priority' });
-    try {
-      await setCollectionPriority(pool, domain, priority, editor.email);
-    } catch {
-      return reply.code(400).send({ error: 'unknown domain' });
+    const currentMonth = collectionMonth(config);
+    const month = validCollectionMonth(request.body?.month) ? request.body.month : currentMonth;
+    const expedite = request.body?.expedite;
+    if (!domain) return reply.code(400).send({ error: 'invalid domain' });
+    if (expedite !== undefined) {
+      if (!config.collectionEnabled || request.body?.month !== currentMonth || (expedite !== 'add' && expedite !== 'remove'))
+        return reply.code(400).send({ error: 'invalid expedite request' });
+      if (expedite === 'add') {
+        const entry = (await loadCollection(pool, config, month)).entries.find((e) => e.domain === domain);
+        if (!entry || !canExpedite(entry)) return reply.code(409).send({ error: 'domain is not eligible for collection' });
+      }
+      await setCollectionExpedite(pool, month, domain, expedite === 'add', new Date());
+      request.log.info({ by: editor.email, month, domain, expedite }, 'collection expedite updated');
+    } else {
+      const priority = Number(request.body?.priority);
+      if (request.body?.priority === undefined || !Number.isInteger(priority) || priority < 0 || priority > 4)
+        return reply.code(400).send({ error: 'invalid priority' });
+      try {
+        await setCollectionPriority(pool, domain, priority, editor.email);
+      } catch {
+        return reply.code(400).send({ error: 'unknown domain' });
+      }
     }
-    const month = validCollectionMonth(request.body?.month) ? request.body.month : collectionMonth(config);
     const state = ['all', 'missing', 'pending', 'retry', 'retry-wait', 'manual-needed', 'complete'].includes(request.body?.state ?? '')
       ? request.body.state!
       : 'all';
@@ -1038,7 +1060,7 @@ export function buildApp(
     const source = validCollectionSource(request.body?.source);
     const sort = validCollectionSort(request.body?.sort);
     return reply.redirect(
-      `/status/collection/?${new URLSearchParams({ month, state, priority: String(filterPriority), source, sort, page: String(page), saved: domain })}`,
+      `/status/collection/?${new URLSearchParams({ month, state, priority: String(filterPriority), source, sort, page: String(page), saved: domain, ...(expedite ? { view: 'collection', expedite } : {}) })}`,
       303,
     );
   });

@@ -40,6 +40,7 @@ const entries: Collection['entries'] = ['empty.tw', 'partial.tw', 'ready.tw', 'o
   cruxRank: null,
   rareTags: [],
   queueScore: 0,
+  expeditedAt: null,
   ...coverageFields(null, []),
   complete: false,
   status: 'pending',
