@@ -73,9 +73,9 @@ async function event(
 export async function freezeRateNode(pool: Pick<Pool, 'query'>, config: RunConfig, reason: string, now = new Date()) {
   if (!config.rateTrial || !config.collectorNode) return;
   const [state] = await rows<NodeState>(pool, stateSql + ' AND node_id=?', [config.rateTrial, config.collectorNode]);
-  if (state?.phase !== 'observing') return;
+  if (!state || !['observing', 'reduced'].includes(state.phase)) return;
   const [update] = await pool.query(
-    "UPDATE collector_rate_nodes SET phase='frozen',stage=0,reason=?,ended_at=? WHERE trial_id=? AND node_id=? AND phase='observing'",
+    "UPDATE collector_rate_nodes SET phase='frozen',stage=0,reason=?,ended_at=? WHERE trial_id=? AND node_id=? AND phase IN ('observing','reduced')",
     [reason, now, config.rateTrial, config.collectorNode],
   );
   if ((update as { affectedRows: number }).affectedRows)
@@ -131,9 +131,11 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
     }
     const states = await rows<NodeState>(conn, stateSql, [config.rateTrial]);
     for (const state of states) {
-      if (state.phase !== 'observing') continue;
+      if (!['observing', 'reduced'].includes(state.phase)) continue;
       const samples = await rows<Sample>(conn, sampleSql, [state.node_id, trial.started_at]);
       const tagged = samples.filter((s) => s.trial === trial.trial_id);
+      // An explicit reduction acknowledges only the incident before its saved cursor.
+      const assessed = state.phase === 'reduced' ? samples.filter((s) => s.id > state.stage_start_send_id) : samples;
       const cohort = tagged.filter((s) => s.id > state.stage_start_send_id && Number(s.stage) === state.stage);
       const completed = cohort.filter((s) => s.outcome !== 'pending');
       const usefulDomains = new Set(completed.filter(useful).map((s) => s.domain)).size;
@@ -151,10 +153,10 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
         trialRequests: tagged.length,
       };
       let reason: string | null = null;
-      if (samples.some(refused)) reason = 'provider-refusal';
+      if (assessed.some(refused)) reason = 'provider-refusal';
       else if (
-        samples.filter((s) => s.outcome !== 'pending').slice(-3).length === 3 &&
-        samples
+        assessed.filter((s) => s.outcome !== 'pending').slice(-3).length === 3 &&
+        assessed
           .filter((s) => s.outcome !== 'pending')
           .slice(-3)
           .every((s) => s.outcome === 'error')
@@ -179,7 +181,7 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
         await event(conn, trial.trial_id, state.node_id, now, state.stage, 0, 'freeze', reason, metrics);
         continue;
       }
-      if (state.stage >= RATE_STAGES.length - 1 || !nodes.includes(state.node_id)) continue;
+      if (state.phase === 'reduced' || state.stage >= RATE_STAGES.length - 1 || !nodes.includes(state.node_id)) continue;
       const [backoff] = await rows<{ phase: string }>(conn, 'SELECT phase FROM collector_backoff WHERE node_id=?', [state.node_id]);
       const [hold] = await rows<{ n: number }>(conn, 'SELECT COUNT(*) AS n FROM collector_holds WHERE cleared_at IS NULL');
       const [pending] = await rows<{ n: number }>(conn, "SELECT COUNT(*) AS n FROM sends WHERE node_id=? AND outcome='pending'", [
@@ -249,15 +251,17 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
   if (!state) return baseline;
   const samples = await rows<Sample>(pool, sampleSql, [config.collectorNode, trial.started_at]);
   const count = samples.filter((s) => s.trial === trial.trial_id).length;
+  const reduced = state.phase === 'reduced';
+  const assessed = reduced ? samples.filter((s) => s.id > state.stage_start_send_id) : samples;
   const [backoff] = await rows<{ phase: string }>(pool, 'SELECT phase FROM collector_backoff WHERE node_id=?', [config.collectorNode]);
-  const eligible =
+  const withinTrial =
     config.hourlyBudget === state.baseline_hourly &&
     config.minIntervalSeconds === state.baseline_spacing &&
-    state.phase === 'observing' &&
+    ['observing', 'reduced'].includes(state.phase) &&
     now < trial.expires_at &&
     count < state.request_limit &&
-    !samples.some(refused) &&
-    (!backoff || backoff.phase === 'closed');
+    !assessed.some(refused);
+  const eligible = withinTrial && (!backoff || backoff.phase === 'closed');
   const stage = eligible ? Math.max(0, Math.min(RATE_STAGES.length - 1, state.stage)) : 0;
   const setting = RATE_STAGES[stage];
   const cohort = samples.filter((s) => s.trial === trial.trial_id && s.id > state.stage_start_send_id && Number(s.stage) === state.stage);
@@ -269,9 +273,19 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
     minIntervalSeconds: stage ? setting.spacing : Math.max(config.minIntervalSeconds, state.baseline_spacing),
     experiment: {
       id: trial.trial_id,
-      phase: eligible ? 'observing' : state.phase === 'observing' ? 'baseline-only' : state.phase,
+      phase: eligible
+        ? reduced
+          ? 'reduced'
+          : 'observing'
+        : withinTrial && reduced
+          ? 'recovery-required'
+          : state.phase === 'observing'
+            ? 'baseline-only'
+            : state.phase,
       stage,
       storedStage: state.stage,
+      plannedStage: reduced ? state.stage : null,
+      promotionFrozen: reduced,
       startedAt: trial.started_at,
       expiresAt: trial.expires_at,
       stageStartedAt: state.stage_started_at,
@@ -288,14 +302,15 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
         elapsedHours,
         usefulPerHour: elapsedHours ? usefulDomains / elapsedHours : 0,
       },
-      earliestPromotionAt: new Date(state.stage_started_at.getTime() + RATE_STAGES[stage].hours * HOUR),
+      earliestPromotionAt: reduced ? null : new Date(state.stage_started_at.getTime() + RATE_STAGES[stage].hours * HOUR),
       requestLimit: state.request_limit,
       requests: count,
       remaining: Math.max(0, state.request_limit - count),
-      tagRequests: eligible,
+      // Recovery still consumes the original, finite trial budget after operator reduction.
+      tagRequests: reduced ? withinTrial : eligible,
       maxHourly: 6,
       minimumSpacingSeconds: 650,
-      nextStage: stage < RATE_STAGES.length - 1 ? RATE_STAGES[stage + 1] : null,
+      nextStage: !reduced && stage < RATE_STAGES.length - 1 ? RATE_STAGES[stage + 1] : null,
       advanceRequirements: RATE_STAGES[stage],
       upstreamQuotaScope: 'unconfirmed',
     },

@@ -1,9 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { advanceRateTrial, collectorRatePolicy, freezeRateNode, rateTrialStatus } from '../src/collector-rate.ts';
+import { reduceRateAfter429 } from '../src/collector-rate-reduction.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
 import { collectorGate, collectorPermit, recordCollectorRefusal } from '../src/distributed-collectors.ts';
 import { fetchPolicy } from '../src/fetch-policy.ts';
-import { backoffState, refuseProvider } from '../src/provider-backoff.ts';
+import { backoffState, finishRecovery, refuseProvider } from '../src/provider-backoff.ts';
 import { runConfig, runOnce } from '../src/scheduler.ts';
 import { TrafficFetchError } from '../src/similarweb.ts';
 
@@ -213,5 +214,91 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
     expect(Number(send.added)).toBeGreaterThan(0);
     expect(send.visits).toBe('1');
     expect(send.trial).toBe('rate-test');
+  });
+  const frozen429 = async () => {
+    await pool.query("UPDATE collector_rate_nodes SET stage=3 WHERE node_id='local'");
+    await sample('local', 3, 1, later(0.5));
+    await sample('local', 3, 1, later(1), { outcome: 'refused', http: 429 });
+    const error = new TrafficFetchError(429, 'refused', later(10));
+    await recordCollectorRefusal(pool, config(), 'blocked.tw', error, later(1));
+    await refuseProvider(pool, config(), error, later(1));
+    await pool.query("INSERT INTO collector_holds VALUES ('all','correlated-node-refusals-review',NULL,?,NULL)", [later(1)]);
+    const [last] = await rows<{ id: number }>(pool, 'SELECT MAX(id) AS id FROM sends');
+    return { refusals: [{ node: 'local', sendId: last.id }], expectedLastSendId: last.id, now: later(2) };
+  };
+  it('prepares one-stage reduction without releasing Retry-After, shared holds, history, usage or expiry', async () => {
+    const review = await frozen429();
+    const backoff = await backoffState(pool, config());
+    const holds = await rows(pool, 'SELECT scope_id,reason,until_at,created_at,cleared_at FROM collector_holds');
+    const expires = (await rateTrialStatus(pool, base()))?.expires_at;
+    expect(await reduceRateAfter429(pool, base(), review)).toMatchObject({
+      applied: false,
+      reductions: [{ fromStage: 3, toStage: 2, hourly: 4, spacing: 1000, requests: 2 }],
+    });
+    expect((await collectorRatePolicy(pool, config(), later(2))).experiment).toHaveProperty('phase', 'frozen');
+    await reduceRateAfter429(pool, base(), { ...review, apply: true });
+    expect(await backoffState(pool, config())).toEqual(backoff);
+    expect(await rows(pool, 'SELECT scope_id,reason,until_at,created_at,cleared_at FROM collector_holds')).toEqual(holds);
+    expect((await rateTrialStatus(pool, base()))?.expires_at).toEqual(expires);
+    expect(await fetchPolicy(pool, config(), later(2))).toMatchObject({
+      reason: 'provider-cooldown',
+      coolingDownUntil: later(10).toISOString(),
+      hourly: { limit: 2 },
+      rateExperiment: { phase: 'recovery-required', plannedStage: 2, promotionFrozen: true, requests: 2, tagRequests: true },
+    });
+    expect(Date.parse((await fetchPolicy(pool, config(), later(2))).resumeAt!)).toBeGreaterThanOrEqual(later(10).getTime());
+    expect(await collectorGate(pool, config(), later(11))).toMatchObject({ reason: 'correlated-node-refusals-review', resumeAt: null });
+    for (const time of [10, 10.25, 10.5]) await finishRecovery(pool, config(), later(time), true);
+    expect(await collectorRatePolicy(pool, config(), later(11))).toMatchObject({
+      hourlyBudget: 4,
+      minIntervalSeconds: 1000,
+      experiment: { phase: 'reduced', nextStage: null, requests: 2 },
+    });
+    expect(await collectorGate(pool, config(), later(11))).toMatchObject({ reason: 'correlated-node-refusals-review' });
+    await sample('local', 2, 20, later(12));
+    await advanceRateTrial(pool, base(), ['local', 'node-a'], later(20));
+    expect(await collectorRatePolicy(pool, config(), later(20))).toMatchObject({
+      hourlyBudget: 4,
+      experiment: { phase: 'reduced', promotionFrozen: true, requests: 22 },
+    });
+    expect((await rows<{ n: number }>(pool, 'SELECT COUNT(*) AS n FROM sends'))[0].n).toBe(22);
+  });
+  it('falls back to baseline on any new refusal after an explicit reduction', async () => {
+    const review = await frozen429();
+    await reduceRateAfter429(pool, base(), { ...review, apply: true });
+    for (const time of [10, 10.25, 10.5]) await finishRecovery(pool, config(), later(time), true);
+    await sample('local', 2, 1, later(11), { outcome: 'refused', http: 429 });
+    expect((await collectorRatePolicy(pool, config(), later(11))).hourlyBudget).toBe(2);
+    await freezeRateNode(pool, config(), 'provider-refusal', later(11));
+    expect((await collectorRatePolicy(pool, config(), later(11))).experiment).toMatchObject({
+      phase: 'frozen',
+      stage: 0,
+      tagRequests: false,
+    });
+  });
+  it('counts recovery/no-data against the original budget and cannot extend a reduced trial', async () => {
+    const review = await frozen429();
+    await pool.query("UPDATE collector_rate_nodes SET request_limit=3 WHERE node_id='local'");
+    await reduceRateAfter429(pool, base(), { ...review, apply: true });
+    await sample('local', 0, 1, later(3), { outcome: 'no-data' });
+    expect(await collectorRatePolicy(pool, config(), later(3))).toMatchObject({
+      hourlyBudget: 2,
+      experiment: { requests: 3, remaining: 0, tagRequests: false },
+    });
+    await advanceRateTrial(pool, base(), ['local'], later(3));
+    expect((await collectorRatePolicy(pool, config(), later(3))).experiment).toHaveProperty('reason', 'trial-request-budget');
+    expect((await collectorRatePolicy(pool, config(), later(49))).hourlyBudget).toBe(2);
+    expect((await rateTrialStatus(pool, base()))?.expires_at).toEqual(later(48));
+  });
+  it('rejects changed snapshots or an unconfirmed incident without changing a frozen node', async () => {
+    const review = await frozen429();
+    await expect(
+      reduceRateAfter429(pool, base(), { ...review, expectedLastSendId: review.expectedLastSendId + 1, apply: true }),
+    ).rejects.toThrow('snapshot changed');
+    await expect(
+      reduceRateAfter429(pool, base(), { ...review, refusals: [{ node: 'node-a', sendId: review.expectedLastSendId }], apply: true }),
+    ).rejects.toThrow('confirmed trial HTTP429');
+    expect((await collectorRatePolicy(pool, config(), later(2))).experiment).toHaveProperty('phase', 'frozen');
+    expect(await rows(pool, "SELECT id FROM collector_rate_events WHERE action='reduce'")).toHaveLength(0);
   });
 });
