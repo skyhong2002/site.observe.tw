@@ -90,7 +90,7 @@ export async function reduceRateAfter429(
     if (review.apply)
       for (const r of reductions) {
         await conn.query(
-          "UPDATE collector_rate_nodes SET phase='reduced',stage=?,stage_started_at=?,stage_start_send_id=?,previous_useful_per_hour=NULL,reason='operator-429-step-down',ended_at=NULL WHERE trial_id=? AND node_id=?",
+          "UPDATE collector_rate_nodes SET phase='reduced',stage=?,stage_started_at=?,stage_start_send_id=?,previous_useful_per_hour=NULL,reason='operator-429-step-down',ended_at=NULL,observation_paused_at=NULL,observation_paused_ms=0 WHERE trial_id=? AND node_id=?",
           [r.toStage, now, last.id, trial.trial_id, r.node],
         );
         await conn.query(

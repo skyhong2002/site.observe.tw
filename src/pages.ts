@@ -1542,10 +1542,15 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     0,
   );
   const nextAt = policy.resumeAt ?? status.queue[0]?.expectedAt ?? null;
+  const distributed = status.distributed?.mode === 'distributed';
+  const sourceSchedules = status.distributed?.policies.filter((p) => p.enabled).map((p) => p.schedule) ?? [];
+  const automatic = sourceSchedules.filter((s) => s.automaticRestart);
+  const distributedLabel = automatic.length ? '各節點獨立排程' : '派工限制待檢視';
+  const earliestSource = automatic.map((s) => s.restartAt!).sort()[0];
   const hero = `<section class="status-panel status-current" aria-labelledby="sw-heading">
-    <header class="status-heading"><h2 id="sw-heading">${icon('activity')}Similarweb 流量</h2><span class="status-badge${policy.reason === 'provider-cooldown' && recovery?.source !== 'local-recovery' ? ' warning' : ''}">${icon(policy.reason === 'disabled' ? 'pause' : policy.reason || isRecovery ? 'clock' : 'activity')}${stateLabel}</span></header>
-    <p class="status-explanation">${policyMessage}</p>
-    <div class="status-next"><span>${icon('clock')}下次最早可送出</span><strong>${policy.reason === 'disabled' ? '已暫停' : nextAt ? tw(nextAt) : status.due ? '由排程安排' : '目前無待抓網域'}</strong></div>
+    <header class="status-heading"><h2 id="sw-heading">${icon('activity')}Similarweb 流量</h2><span class="status-badge${policy.reason === 'provider-cooldown' && recovery?.source !== 'local-recovery' ? ' warning' : ''}">${icon(policy.reason === 'disabled' ? 'pause' : policy.reason || isRecovery ? 'clock' : 'activity')}${distributed ? distributedLabel : stateLabel}</span></header>
+    <p class="status-explanation">${distributed ? '各來源依自己的頻率、退避與恢復驗證執行；重新開始時間見各節點。' : policyMessage}</p>
+    <div class="status-next"><span>${icon('clock')}下次最早可送出</span><strong>${distributed ? (earliestSource ? tw(earliestSource) : '待檢視，尚無確定重啟時間') : policy.reason === 'disabled' ? '已暫停' : nextAt ? tw(nextAt) : status.due ? '由排程安排' : '目前無待抓網域'}</strong></div>
     <p class="status-caption">最近請求／預留 ${time(activity.similarweb.lastRequestAt)} · 時間為台北時間</p>
     <dl class="status-counts"><div><dt>24h 已存</dt><dd>${saved24}</dd></div><div><dt>拒絕</dt><dd${refused24 ? ' class="down"' : ''}>${refused24}</dd></div><div><dt title="錯誤或未取得有效資料，不含拒絕">其他失敗</dt><dd>${errors24}</dd></div><div><dt title="已預留，但尚未確認有效回應">待確認</dt><dd>${pending24}</dd></div></dl>
   </section>`;
@@ -1570,45 +1575,82 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     ...(status.contributors.local ? [status.contributors.local] : []),
     ...status.contributors.nodes.filter((node) => node.state !== 'disabled'),
   ];
+  const nodeTime = (at: string) => tw(at) + ':' + String(new Date(at).getUTCSeconds()).padStart(2, '0');
   const nodeRows = nodes
-    .map((node) => {
-      const last = node.lastRequest;
-      const latest = node.contribution.latest;
-      const state =
-        node.state === 'disabled'
-          ? '未啟用派工'
-          : node.state === 'standby'
-            ? '待命'
-            : node.state === 'unseen'
-              ? '尚未連線'
-              : node.state === 'offline'
-                ? '離線'
-                : last?.outcome === 'pending' && !last.expired
-                  ? '執行任務中'
-                  : node.id === 'local'
-                    ? '正常・等待排程'
-                    : '在線・等待派工';
-      const outcome = !last
-        ? ''
-        : last.expired
-          ? '逾時・待確認'
-          : last.outcome === 'ok'
-            ? '已存資料'
-            : last.outcome === 'refused'
-              ? '拒絕'
-              : last.outcome === 'pending'
-                ? last.claimedAt
-                  ? '抓取中'
-                  : '等待領取'
-                : last.outcome === 'no-data'
-                  ? '無有效資料'
-                  : '錯誤';
-      return `<tr class="status-node" data-node="${html(node.id)}"><th scope="row" class="l">${node.id === 'local' ? '本機 local' : html(node.id)}</th><td class="l"><span class="status-badge${node.state === 'offline' ? ' warning' : ''}">${icon(node.state === 'online' ? 'activity' : 'pause')}${state}</span></td><td class="l">${time(node.lastSeenAt)}</td><td class="l status-node-task">${last ? `<a href="/site/${html(last.domain)}/">${html(last.domain)}</a><small>${time(last.requestedAt)} · ${outcome}${last.httpStatus !== null ? ` · HTTP ${last.httpStatus}` : ''}</small>` : '<span class="muted">尚無任務</span>'}</td><td class="num">${node.last24h.successfulRequests}</td><td class="num">${node.contribution.domains}</td><td class="l status-node-source">${latest ? `<a href="${node.id === 'local' ? `/site/${html(latest.domain)}/` : `/api/v1/contributors/${html(latest.domain)}?month=${latest.month}`}">${monthLabel(latest.month)} ${node.id === 'local' ? '網站資料' : '來源紀錄'} ${icon('arrow')}</a><small>${html(latest.domain)} · ${time(latest.fetchedAt)}</small>` : '<span class="muted">尚未收到有效資料</span>'}</td></tr>`;
+    .map((node, index) => {
+      const scoped = status.distributed?.policies.find((p) => p.node === node.id),
+        p = scoped?.policy,
+        s = scoped?.schedule;
+      const last = node.lastRequest,
+        latest = node.contribution.latest;
+      const pending = last?.outcome === 'pending' && !last.expired;
+      const start = !node.online
+        ? '節點離線，待連線'
+        : s?.reviewRequired
+          ? '待檢視，尚無重啟時間'
+          : s?.reason === 'distributed-canary-expired'
+            ? '試行到期，待檢視'
+            : s?.restartAt
+              ? nodeTime(s.restartAt)
+              : s?.reason === 'disabled'
+                ? '未啟用'
+                : '由排程安排';
+      const interval = p?.minIntervalSeconds ?? policy.minIntervalSeconds,
+        hourly = p?.hourly.limit ?? policy.hourly.limit;
+      const rate = p?.rateExperiment as
+        | {
+            stage?: number;
+            phase?: string;
+            reason?: string;
+            remaining?: number;
+            progress?: { elapsedHours?: number; pausedHours?: number; observationPaused?: boolean };
+          }
+        | null
+        | undefined;
+      const detailId = 'node-detail-' + index;
+      const outcome =
+        last?.outcome === 'ok'
+          ? '已存資料'
+          : last?.outcome === 'refused'
+            ? '拒絕'
+            : last?.outcome === 'pending'
+              ? '待確認'
+              : last?.outcome === 'no-data'
+                ? '無有效資料'
+                : '錯誤';
+      return `<tbody data-node-group="${html(node.id)}"><tr class="status-node ns-row" data-node="${html(node.id)}"><th scope="row" class="ns-node"><span class="ns-name"><i class="ns-dot"></i>${node.id === 'local' ? '本機 local' : html(node.id)}</span><small class="ns-small">${node.online ? '在線' : '離線'}</small></th>
+    <td><span class="ns-number">${hourly} 次 / 小時</span><small class="ns-small">至少間隔 ${Math.floor(interval / 60)} 分 ${interval % 60} 秒</small></td>
+    <td><span class="${s?.reviewRequired ? 'ns-warning' : 'ns-number'}">${pending ? '任務執行中' : start}</span><small class="ns-small">${s?.automaticRestart ? '最早允許，自動依此節點排程' : s?.notBeforeAt ? '最早等待至 ' + tw(s.notBeforeAt) : '重新開始時間待確認'}</small></td>
+    <td class="ns-domain">${pending ? html(last.domain) : '<span class="ns-muted">尚未派工</span>'}<small class="ns-small">${pending ? '已預留任務' : '尚無已預留任務'}</small></td>
+    <td class="num ns-total">${node.last24h.successfulRequests}</td><td class="ns-more"><button class="ns-expand" type="button" aria-label="展開 ${html(node.id)} 詳細資訊" aria-controls="${detailId}" aria-expanded="false">＋</button></td></tr>
+    <tr id="${detailId}" class="ns-detail" hidden><td colspan="6"><div class="ns-detail-grid"><div>最近實際任務<b>${last ? '<a href="/site/' + html(last.domain) + '/">' + html(last.domain) + '</a>' : '尚無任務'}</b>${last ? time(last.requestedAt) + ' · ' + outcome + ' · HTTP ' + last.httpStatus : ''}<br>最近回報 ${time(node.lastSeenAt)}</div>
+    <div>此節點試行<b>${rate ? 'stage ' + rate.stage + ' · ' + html(rate.phase) : '基準速率'}</b>${rate ? '試行剩餘 ' + rate.remaining + ' / 120 筆' : ''}${rate?.progress ? '<br>有效觀察 ' + rate.progress.elapsedHours?.toFixed(1) + 'h · 暫停 ' + rate.progress.pausedHours?.toFixed(1) + 'h' : ''}${p?.recovery ? '<br>恢復驗證 ' + p.recovery.successes + ' / ' + p.recovery.requiredSuccesses + ' · 24h 探查 ' + p.recovery.used + ' / ' + p.recovery.limit : ''}</div>
+    <div class="status-node-source">24h 成功 / 拒絕<b>${node.last24h.successfulRequests} / ${node.last24h.refused}</b>已提供 ${node.contribution.domains} 站${latest ? '<br><a href="' + (node.id === 'local' ? '/site/' + html(latest.domain) + '/' : '/api/v1/contributors/' + html(latest.domain) + '?month=' + latest.month) + '">' + monthLabel(latest.month) + ' · ' + html(latest.domain) + '</a>' : ''}</div></div></td></tr></tbody>`;
     })
     .join('');
-  const contributors = `<section class="status-contributors" aria-labelledby="contributors-heading"><header class="status-heading"><h2 id="contributors-heading">${icon('layers')}資料收集節點</h2><span class="status-caption">${nodes.filter((node) => node.schedulingEnabled && node.online).length} / ${nodes.filter((node) => node.schedulingEnabled).length} 個派工節點在線</span></header>
-    ${table('<th class="l">節點</th><th class="l">狀態</th><th class="l">最近回報</th><th class="l">最近任務</th><th class="num">24h 成功請求</th><th class="num">已提供網站</th><th class="l">最新資料</th>', nodeRows, '尚未設定資料收集節點。', 7, 'status-contributors', { sortable: false, pin: false, className: 'status-table status-node-table' })}
-</section>`;
+  const held = status.distributed?.policies.filter((p) => p.enabled && p.schedule.reviewRequired) ?? [];
+  const contributors = `<section class="status-contributors" aria-labelledby="contributors-heading"><header class="status-heading"><h2 id="contributors-heading">${icon('layers')}資料收集節點</h2><span class="status-caption">${nodes.filter((n) => n.schedulingEnabled && n.online).length} / ${nodes.filter((n) => n.schedulingEnabled).length} 個節點在線</span><div class="ns-tools"><input type="search" aria-label="搜尋節點" placeholder="搜尋節點" data-node-search></div></header>
+  ${
+    held.length
+      ? '<div class="ns-alert">受影響節點 ' +
+        held.map((p) => html(p.node)).join('、') +
+        ' · 重新開始：尚無確定時間，須檢視現有限制。' +
+        (held.some((p) => p.gate?.resumeAt)
+          ? '最低等待至 ' +
+            tw(
+              held
+                .map((p) => p.gate?.resumeAt)
+                .filter((d): d is string => !!d)
+                .sort()
+                .at(-1)!,
+            )
+          : '') +
+        '</div>'
+      : ''
+  }
+  <div class="ns-box"><table id="status-contributors" class="ns-table" data-pin="none"><thead><tr><th>節點 / 連線</th><th>目前頻率上限</th><th>最早重新開始 · 台北時間</th><th>下一個網域</th><th>24h 成功</th><th aria-label="詳細資訊"></th></tr></thead>${nodeRows}</table></div>
+  <p class="ns-foot"><span>各節點獨立計時；最早允許時間不是逐站預約。已預留才顯示網域。</span></p></section>
+  <script>(()=>{const section=document.querySelector('.status-contributors');section?.addEventListener('click',e=>{const b=e.target.closest('.ns-expand');if(!b)return;const detail=document.getElementById(b.getAttribute('aria-controls'));detail.hidden=!detail.hidden;b.setAttribute('aria-expanded',String(!detail.hidden));b.textContent=detail.hidden?'＋':'−';});section?.querySelector('[data-node-search]')?.addEventListener('input',e=>{const term=e.target.value.toLowerCase();section.querySelectorAll('[data-node-group]').forEach(g=>{g.hidden=!g.dataset.nodeGroup.toLowerCase().includes(term)});});})();</script>`;
 
   // Keep provider outcomes separate from DB-only scheduler checks. A reservation is not a confirmed request.
   const recent = [...status.requests].sort((a, b) => b.at.localeCompare(a.at) || b.sendId - a.sendId).slice(0, 12);
@@ -1671,7 +1713,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     )
     .join('');
   const details = `<details class="status-diagnostics"><summary>排程與診斷 <span>本機限速、恢復探查、最近排程檢查</span></summary><div class="status-diagnostics-body">
-    <h3>本機限速</h3><p>全站共用每小時 ${policy.hourly.limit} 筆，至少間隔 ${policy.minIntervalSeconds} 秒；目前計入 ${policy.hourly.used} 筆。本週已計入 ${policy.weekly.used} 筆${policy.weekly.limit === null ? '，伺服器週額度未確認' : `，本機每週上限 ${policy.weekly.limit} 筆`}。近 24 小時共 ${requests24} 筆請求／預留紀錄。</p>
+    <h3>本機限速</h3><p>${distributed ? '各節點的頻率、使用量與退避分別計算；明確共用範圍的限制仍適用。以下是相容摘要：' : '全站共用'}每小時 ${policy.hourly.limit} 筆，至少間隔 ${policy.minIntervalSeconds} 秒；目前計入 ${policy.hourly.used} 筆。本週已計入 ${policy.weekly.used} 筆${policy.weekly.limit === null ? '，伺服器週額度未確認' : `，本機每週上限 ${policy.weekly.limit} 筆`}。近 24 小時共 ${requests24} 筆請求／預留紀錄。</p>
     <p>最新流量：${policy.latestMonth ? monthLabel(policy.latestMonth) : '尚無資料'}；最新組成：${policy.latestProfileMonth ? monthLabel(policy.latestProfileMonth) : '尚無資料'}。${policy.waitingForMonth ? `新網域先抓目前可用的月份；新月份依既有 ${policy.probeIntervalHours} 小時探查間隔確認。` : ''}追蹤 ${status.watched} 個網域，${status.due} 個到期；逐站安排見<a href="${collectionHref}">月份收集</a>。</p>
     ${recovery ? `<h3>恢復探查</h3><p>狀態 ${html(recovery.phase)} · 連續有效回應 ${recovery.successes} / ${recovery.requiredSuccesses} · 連續拒絕 ${recovery.refusals} 次。滾動 24 小時已用 ${recovery.used} / ${recovery.limit} 次，恢復觀察至少間隔 ${recovery.intervalMinutes} 分鐘。${recovery.budgetResumesAt ? `探查名額最早恢復：${tw(recovery.budgetResumesAt)}。` : ''}${recovery.providerRetryAt ? `上游 Retry-After：${tw(recovery.providerRetryAt)}。` : ''}</p>` : ''}
     <h3>最近排程紀錄</h3><p class="status-caption">只讀本站的檢查不消耗 Similarweb 額度，也不能視為抓取成功。</p>${table('<th class="l">時間 ↓</th><th class="l">活動</th><th class="num">請求／預留</th><th class="num">成功 / 錯誤</th><th class="l">備註</th>', runs, '尚無排程紀錄。', 5, '', { sortable: false, pin: false, className: 'status-table' })}

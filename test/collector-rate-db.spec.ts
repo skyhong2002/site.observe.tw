@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { reviewIndependentPacing } from '../src/collector-pacing-review.ts';
 import { advanceRateTrial, collectorRatePolicy, freezeRateNode, rateTrialStatus } from '../src/collector-rate.ts';
 import { reduceRateAfter429 } from '../src/collector-rate-reduction.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
@@ -84,6 +85,27 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
       experiment: { stage: 1 },
     });
     expect((await collectorRatePolicy(pool, config('node-a'), later(4))).hourlyBudget).toBe(2);
+  });
+  it('does not let an unrelated group pause this source or block its promotion', async () => {
+    await sample('local', 0, 6, later(1));
+    await pool.query("INSERT INTO collector_groups VALUES ('node-a','other',2)");
+    await pool.query("INSERT INTO collector_holds VALUES ('group:other','shared-provider-refusal',NULL,?,NULL)", [later(1)]);
+    await advanceRateTrial(pool, base(), ['local', 'node-a'], later(4));
+    expect((await collectorRatePolicy(pool, config(), later(4))).hourlyBudget).toBe(3);
+  });
+  it('excludes blocked time from this source observation without extending the trial deadline', async () => {
+    await sample('local', 0, 6, later(1));
+    await pool.query("INSERT INTO collector_holds VALUES ('all','review',NULL,?,NULL)", [later(1)]);
+    await advanceRateTrial(pool, base(), ['local', 'node-a'], later(3));
+    expect((await collectorRatePolicy(pool, config(), later(3))).experiment).toMatchObject({
+      progress: { observationPaused: true, elapsedHours: 1, pausedHours: 2 },
+    });
+    await pool.query('UPDATE collector_holds SET cleared_at=?', [later(5)]);
+    await advanceRateTrial(pool, base(), ['local', 'node-a'], later(5));
+    expect((await collectorRatePolicy(pool, config(), later(5))).hourlyBudget).toBe(2);
+    await advanceRateTrial(pool, base(), ['local', 'node-a'], later(8));
+    expect((await collectorRatePolicy(pool, config(), later(8))).hourlyBudget).toBe(3);
+    expect((await rateTrialStatus(pool, base()))?.expires_at).toEqual(later(48));
   });
   it('does not use duplicate domains, no-data or old missing instrumentation as useful samples', async () => {
     await sample('local', 0, 8, later(1), { domain: 'one.tw' });
@@ -226,6 +248,51 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
     const [last] = await rows<{ id: number }>(pool, 'SELECT MAX(id) AS id FROM sends');
     return { refusals: [{ node: 'local', sendId: last.id }], expectedLastSendId: last.id, now: later(2) };
   };
+  it('reviews only the exact old correlation hold and preserves node backoff, usage, expiry and refusal history', async () => {
+    await frozen429();
+    await sample('node-a', 0, 1, later(1), { outcome: 'refused', http: 429 });
+    await refuseProvider(pool, config('node-a'), new TrafficFetchError(429, 'refused', later(10)), later(1));
+    const [last] = await rows<{ id: number }>(pool, 'SELECT MAX(id) AS id FROM sends');
+    const before = await rows(pool, 'SELECT node_id,phase,provider_retry_at,next_attempt_at FROM collector_backoff');
+    const beforePolicy = await fetchPolicy(pool, config(), later(2));
+    const args = { expectedLastSendId: last.id, expectedHoldAt: later(1).toISOString(), now: later(2) };
+    expect((await reviewIndependentPacing(pool, base(), args)).applied).toBe(false);
+    expect(await collectorGate(pool, config(), later(2))).not.toBeNull();
+    await reviewIndependentPacing(pool, base(), { ...args, apply: true });
+    expect(await collectorGate(pool, config(), later(2))).toBeNull();
+    expect(await rows(pool, 'SELECT node_id,phase,provider_retry_at,next_attempt_at FROM collector_backoff')).toEqual(before);
+    expect((await rows<{ n: number }>(pool, 'SELECT COUNT(*) AS n FROM sends'))[0].n).toBe(last.id);
+    expect((await rateTrialStatus(pool, base()))?.expires_at).toEqual(later(48));
+    expect((await fetchPolicy(pool, config(), later(2))).resumeAt).toBe(beforePolicy.resumeAt);
+  });
+  it('corrects an output freeze caused only by blocked time without resetting its samples or budget', async () => {
+    await frozen429();
+    await sample('node-a', 0, 1, later(1), { outcome: 'refused', http: 429 });
+    await refuseProvider(pool, config('node-a'), new TrafficFetchError(429, 'refused', later(10)), later(1));
+    await pool.query(
+      `INSERT INTO collector_rate_nodes(trial_id,node_id,phase,stage,stage_started_at,stage_start_send_id,baseline_hourly,baseline_spacing,previous_useful_per_hour,reason,ended_at) VALUES ('rate-test','node-b','frozen',0,?,0,2,2000,2,'effective-output-declined',?)`,
+      [at, later(2)],
+    );
+    await sample('node-b', 1, 6, later(0.5));
+    await pool.query(
+      "INSERT INTO collector_rate_events(trial_id,node_id,at,from_stage,to_stage,action,reason) VALUES ('rate-test','node-b',?,1,0,'freeze','effective-output-declined')",
+      [later(2)],
+    );
+    const [last] = await rows<{ id: number }>(pool, 'SELECT MAX(id) AS id FROM sends');
+    const result = await reviewIndependentPacing(pool, base(), {
+      expectedLastSendId: last.id,
+      expectedHoldAt: later(1).toISOString(),
+      now: later(3),
+      apply: true,
+    });
+    expect(result.corrections).toContainEqual({ node: 'node-b', pausedAt: later(1), restoreStage: 1 });
+    expect((await collectorRatePolicy(pool, config('node-b'), later(3))).experiment).toMatchObject({
+      phase: 'observing',
+      stage: 1,
+      remaining: 114,
+      progress: { elapsedHours: 1, pausedHours: 2 },
+    });
+  });
   it('prepares one-stage reduction without releasing Retry-After, shared holds, history, usage or expiry', async () => {
     const review = await frozen429();
     const backoff = await backoffState(pool, config());

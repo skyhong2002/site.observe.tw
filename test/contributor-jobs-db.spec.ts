@@ -131,12 +131,12 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     const page = statusPage(status);
     const $ = load(page);
     expect($('#status-contributors tbody tr[data-node="sky-mini"]')).toHaveLength(1);
-    expect($('#status-contributors tbody th[scope="row"]').text()).toBe('本機 localsky-mini');
-    expect($('#status-contributors thead th')).toHaveLength(7);
+    expect($('#status-contributors tbody th[scope="row"] .ns-name').text()).toBe('本機 localsky-mini');
+    expect($('#status-contributors thead th')).toHaveLength(6);
     expect($('#status-contributors tbody td')).toHaveLength(12);
     expect($('#status-contributors').attr('data-sortable')).toBeUndefined();
     expect(page).toContain('資料收集節點');
-    expect(page).toContain('在線・等待派工');
+    expect(page).toContain('尚未派工');
     expect(page).toContain('class="l status-executor">sky-mini');
     expect(page).toContain(`/api/v1/contributors/a.tw?month=${month}`);
     expect(page).not.toContain(token);
@@ -230,13 +230,13 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     const $ = load(statusPage(status));
     expect($('#status-contributors tr[data-node="skyhong-blog"]')).toHaveLength(0);
     expect($('#status-contributors tr[data-node="local"]')).toHaveLength(1);
-    expect($('#status-contributors tr[data-node="local"] th').text()).toBe('本機 local');
+    expect($('#status-contributors tr[data-node="local"] th .ns-name').text()).toBe('本機 local');
     expect(
       $('#status-contributors tr[data-node="local"] td.num')
         .map((_, el) => $(el).text())
         .get(),
-    ).toEqual(['2', '1']);
-    expect($('#status-contributors tr[data-node="local"] .status-node-source a').attr('href')).toBe('/site/local.tw/');
+    ).toEqual(['2']);
+    expect($('#status-contributors tbody[data-node-group="local"] .status-node-source a').attr('href')).toBe('/site/local.tw/');
     expect($('#status-contributors tr[data-node="sky-mini"]')).toHaveLength(1);
   });
   it('keeps expired reservations unconfirmed and does not publish unrecognised node metadata', async () => {

@@ -21,6 +21,8 @@ type NodeState = {
   previous_useful_per_hour: number | null;
   reason: string | null;
   ended_at: Date | null;
+  observation_paused_at: Date | null;
+  observation_paused_ms: number;
 };
 type Sample = {
   id: number;
@@ -45,7 +47,42 @@ const refused = (s: Sample) =>
   truth(s.exceeded);
 const useful = (s: Sample) => s.outcome === 'ok' && !refused(s) && (Number(s.added ?? 0) > 0 || truth(s.complete));
 const stateSql =
-  'SELECT node_id,phase,stage,stage_started_at,stage_start_send_id,baseline_hourly,baseline_spacing,request_limit,previous_useful_per_hour,reason,ended_at FROM collector_rate_nodes WHERE trial_id=?';
+  'SELECT node_id,phase,stage,stage_started_at,stage_start_send_id,baseline_hourly,baseline_spacing,request_limit,previous_useful_per_hour,reason,ended_at,observation_paused_at,observation_paused_ms FROM collector_rate_nodes WHERE trial_id=?';
+
+/** Only restrictions applying to this source pause its observation clock. */
+async function observationBlock(pool: Pick<Pool, 'query'>, node: string, now: Date) {
+  const holds = await rows<{ created_at: Date }>(
+    pool,
+    `SELECT created_at FROM collector_holds WHERE cleared_at IS NULL AND
+    (scope_id='all' OR scope_id IN (SELECT CONCAT('group:',group_id) FROM collector_groups WHERE node_id=?))`,
+    [node],
+  );
+  const [backoff] = await rows<{ phase: string; updated_at: Date }>(
+    pool,
+    'SELECT phase,updated_at FROM collector_backoff WHERE node_id=?',
+    [node],
+  );
+  const online =
+    node === 'local' ||
+    (
+      await rows(pool, 'SELECT source_node FROM contributor_nodes WHERE source_node=? AND last_seen_at>?', [
+        node,
+        new Date(now.getTime() - 60000),
+      ])
+    ).length > 0;
+  const starts = [...holds.map((h) => h.created_at), ...(backoff && backoff.phase !== 'closed' ? [backoff.updated_at] : [])];
+  return { blocked: starts.length > 0 || !online, since: starts.length ? new Date(Math.min(...starts.map((d) => d.getTime()))) : now };
+}
+
+const observationHours = (state: NodeState, now: Date) =>
+  Math.max(
+    0,
+    (now.getTime() -
+      state.stage_started_at.getTime() -
+      Number(state.observation_paused_ms) -
+      (state.observation_paused_at ? now.getTime() - state.observation_paused_at.getTime() : 0)) /
+      HOUR,
+  );
 const sampleSql = `SELECT id,domain,at,outcome,http_status,
  JSON_VALUE(response_meta,'$.rateTrialId') AS trial,JSON_VALUE(response_meta,'$.rateStage') AS stage,
  JSON_VALUE(response_meta,'$.targetFieldsAdded') AS added,JSON_VALUE(response_meta,'$.targetBecameComplete') AS complete,
@@ -132,6 +169,23 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
     const states = await rows<NodeState>(conn, stateSql, [config.rateTrial]);
     for (const state of states) {
       if (!['observing', 'reduced'].includes(state.phase)) continue;
+      const block = await observationBlock(conn, state.node_id, now);
+      if (block.blocked && !state.observation_paused_at) {
+        state.observation_paused_at = new Date(Math.max(state.stage_started_at.getTime(), Math.min(now.getTime(), block.since.getTime())));
+        await conn.query('UPDATE collector_rate_nodes SET observation_paused_at=? WHERE trial_id=? AND node_id=?', [
+          state.observation_paused_at,
+          trial.trial_id,
+          state.node_id,
+        ]);
+      } else if (!block.blocked && state.observation_paused_at) {
+        state.observation_paused_ms =
+          Number(state.observation_paused_ms) + Math.max(0, now.getTime() - state.observation_paused_at.getTime());
+        state.observation_paused_at = null;
+        await conn.query(
+          'UPDATE collector_rate_nodes SET observation_paused_ms=?,observation_paused_at=NULL WHERE trial_id=? AND node_id=?',
+          [state.observation_paused_ms, trial.trial_id, state.node_id],
+        );
+      }
       const samples = await rows<Sample>(conn, sampleSql, [state.node_id, trial.started_at]);
       const tagged = samples.filter((s) => s.trial === trial.trial_id);
       // An explicit reduction acknowledges only the incident before its saved cursor.
@@ -139,7 +193,7 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
       const cohort = tagged.filter((s) => s.id > state.stage_start_send_id && Number(s.stage) === state.stage);
       const completed = cohort.filter((s) => s.outcome !== 'pending');
       const usefulDomains = new Set(completed.filter(useful).map((s) => s.domain)).size;
-      const elapsed = (now.getTime() - state.stage_started_at.getTime()) / HOUR;
+      const elapsed = observationHours(state, now);
       const effectiveYield = completed.length ? usefulDomains / completed.length : 0;
       const usefulPerHour = elapsed > 0 ? usefulDomains / elapsed : 0;
       const metrics = {
@@ -166,6 +220,7 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
       else if (tagged.length >= state.request_limit) reason = 'trial-request-budget';
       else if (
         state.stage > 0 &&
+        !block.blocked &&
         elapsed >= RATE_STAGES[state.stage].hours &&
         completed.length >= 6 &&
         (effectiveYield < 0.5 || usefulPerHour < Number(state.previous_useful_per_hour ?? 0) * 0.9)
@@ -182,19 +237,9 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
         continue;
       }
       if (state.phase === 'reduced' || state.stage >= RATE_STAGES.length - 1 || !nodes.includes(state.node_id)) continue;
-      const [backoff] = await rows<{ phase: string }>(conn, 'SELECT phase FROM collector_backoff WHERE node_id=?', [state.node_id]);
-      const [hold] = await rows<{ n: number }>(conn, 'SELECT COUNT(*) AS n FROM collector_holds WHERE cleared_at IS NULL');
       const [pending] = await rows<{ n: number }>(conn, "SELECT COUNT(*) AS n FROM sends WHERE node_id=? AND outcome='pending'", [
         state.node_id,
       ]);
-      const online =
-        state.node_id === 'local' ||
-        (
-          await rows(conn, 'SELECT source_node FROM contributor_nodes WHERE source_node=? AND last_seen_at>?', [
-            state.node_id,
-            new Date(now.getTime() - 60000),
-          ])
-        ).length > 0;
       const stage = RATE_STAGES[state.stage];
       if (
         elapsed < stage.hours ||
@@ -202,14 +247,12 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
         effectiveYield < 0.8 ||
         completed.filter((s) => s.outcome === 'error').length / Math.max(1, completed.length) > 0.1 ||
         Number(pending.n) > 0 ||
-        Number(hold.n) > 0 ||
-        (backoff && backoff.phase !== 'closed') ||
-        !online
+        block.blocked
       )
         continue;
       const [last] = await rows<{ id: number }>(conn, 'SELECT COALESCE(MAX(id),0) AS id FROM sends');
       const [promoted] = await conn.query(
-        "UPDATE collector_rate_nodes SET stage=stage+1,stage_started_at=?,stage_start_send_id=?,previous_useful_per_hour=?,reason=NULL WHERE trial_id=? AND node_id=? AND phase='observing' AND stage=?",
+        "UPDATE collector_rate_nodes SET stage=stage+1,stage_started_at=?,stage_start_send_id=?,previous_useful_per_hour=?,reason=NULL,observation_paused_at=NULL,observation_paused_ms=0 WHERE trial_id=? AND node_id=? AND phase='observing' AND stage=?",
         [now, last.id, usefulPerHour, trial.trial_id, state.node_id, state.stage],
       );
       if (!(promoted as { affectedRows: number }).affectedRows) continue;
@@ -267,7 +310,7 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
   const cohort = samples.filter((s) => s.trial === trial.trial_id && s.id > state.stage_start_send_id && Number(s.stage) === state.stage);
   const completed = cohort.filter((s) => s.outcome !== 'pending');
   const usefulDomains = new Set(completed.filter(useful).map((s) => s.domain)).size;
-  const elapsedHours = Math.max(0, (now.getTime() - state.stage_started_at.getTime()) / HOUR);
+  const elapsedHours = observationHours(state, now);
   return {
     hourlyBudget: stage ? setting.hourly : Math.min(config.hourlyBudget, state.baseline_hourly),
     minIntervalSeconds: stage ? setting.spacing : Math.max(config.minIntervalSeconds, state.baseline_spacing),
@@ -292,6 +335,11 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
       stageStartSendId: state.stage_start_send_id,
       reason: state.reason,
       progress: {
+        observationPaused: !!state.observation_paused_at,
+        pausedHours:
+          (Number(state.observation_paused_ms) +
+            (state.observation_paused_at ? Math.max(0, now.getTime() - state.observation_paused_at.getTime()) : 0)) /
+          HOUR,
         attempts: cohort.length,
         completed: completed.length,
         pending: cohort.length - completed.length,
@@ -302,7 +350,10 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
         elapsedHours,
         usefulPerHour: elapsedHours ? usefulDomains / elapsedHours : 0,
       },
-      earliestPromotionAt: reduced ? null : new Date(state.stage_started_at.getTime() + RATE_STAGES[stage].hours * HOUR),
+      earliestPromotionAt:
+        reduced || state.observation_paused_at
+          ? null
+          : new Date(state.stage_started_at.getTime() + Number(state.observation_paused_ms) + RATE_STAGES[stage].hours * HOUR),
       requestLimit: state.request_limit,
       requests: count,
       remaining: Math.max(0, state.request_limit - count),

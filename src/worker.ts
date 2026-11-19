@@ -1,11 +1,13 @@
+import { CollectorClocks } from './collector-clocks.ts';
 import { advanceRateTrial } from './collector-rate.ts';
+import { collectorSchedule } from './collector-schedule.ts';
 import { communityEnabled, contributorTrust } from './contributor.ts';
 import { configuredNodes } from './contributor-jobs.ts';
 import { recoverContributorRefusals } from './contributor-recovery.ts';
 import { contributorTransport } from './contributor-transport.ts';
 import { cruxConfig, runCrux } from './crux.ts';
 import { createPool } from './db.ts';
-import { advanceCollectorMode, collectorEnabled, collectorGate, collectorIds, distributedStatus } from './distributed-collectors.ts';
+import { advanceCollectorMode, collectorControl, collectorEnabled, collectorGate, collectorIds } from './distributed-collectors.ts';
 import { experimentalRequest } from './egress-experiment.ts';
 import { fetchPolicy } from './fetch-policy.ts';
 import { runRadar } from './radar.ts';
@@ -59,20 +61,69 @@ const log = <T>(job: string, work: Promise<T>) =>
           activity: sent ? 'upstream-fetch' : 'schedule-check',
           destination: !sent
             ? 'local-database'
-            : job === 'similarweb'
+            : job.startsWith('similarweb')
               ? 'data.similarweb.com'
               : job === 'radar'
                 ? 'api.cloudflare.com'
                 : job === 'crux'
                   ? 'bigquery.googleapis.com'
                   : 'website-homepages',
-          usesSimilarwebQuota: job === 'similarweb' && sent > 0,
+          usesSimilarwebQuota: job.startsWith('similarweb') && sent > 0,
           result,
         }),
       );
       return result;
     })
     .catch((error) => console.error(JSON.stringify({ at: new Date().toISOString(), job, error: String(error?.stack ?? error) })));
+
+type NodeResult = { sent: number; ok: number; failed: number; due: number };
+const nodeClocks = new CollectorClocks<NodeResult>(
+  async (node) => {
+    const work = async (): Promise<NodeResult> => {
+      const config = runConfig();
+      if (!(await collectorEnabled(pool, node))) return { sent: 0, ok: 0, failed: 0, due: 0 };
+      if (node !== 'local') {
+        const [heartbeat] = await pool.query(
+          'SELECT source_node FROM contributor_nodes WHERE source_node=? AND last_seen_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 60 SECOND)',
+          [node],
+        );
+        if (!(heartbeat as unknown[]).length) return { sent: 0, ok: 0, failed: 0, due: 0 };
+      }
+      const scoped = { ...config, collectorNode: node, budget: Math.min(1, config.budget) };
+      if (await collectorGate(pool, scoped)) return { sent: 0, ok: 0, failed: 0, due: 0 };
+      const transport = contributorTransport(pool, node === 'local' ? [] : [node], releaseRevision() ?? 'development', fetch, node);
+      const r = await runOnce(pool, { config: scoped, request: transport.request, save: transport.save });
+      return {
+        sent: 'sent' in r ? (r.sent ?? 0) : 0,
+        ok: 'ok' in r ? (r.ok ?? 0) : 0,
+        failed: 'failed' in r ? (r.failed ?? 0) : 0,
+        due: 'due' in r ? (r.due ?? 0) : 0,
+      };
+    };
+    return (await log('similarweb:' + node, work())) ?? { sent: 0, ok: 0, failed: 0, due: 0 };
+  },
+  async (node, result) => {
+    await advanceRateTrial(pool, runConfig(), collectorIds());
+    await scheduleNode(node, result?.due === 0);
+  },
+);
+
+const scheduleNode = async (node: string, idle = false) => {
+  if (stopping) return;
+  const config = { ...runConfig(), collectorNode: node };
+  const now = new Date();
+  const [policy, gate, enabled, control] = await Promise.all([
+    fetchPolicy(pool, config, now),
+    collectorGate(pool, config, now),
+    collectorEnabled(pool, node),
+    collectorControl(pool),
+  ]);
+  const schedule = collectorSchedule(policy, gate, enabled, control.expires_at, now);
+  const next = schedule.restartAt
+    ? new Date(Math.max(now.getTime() + 1000, Date.parse(schedule.restartAt), idle ? nextRun(now).getTime() : 0))
+    : null;
+  nodeClocks.schedule(node, next);
+};
 
 const schedulePaced = async (idle = false) => {
   const generation = ++pacedGeneration;
@@ -89,16 +140,9 @@ const schedulePaced = async (idle = false) => {
         // Starting/evaluating a trial is database-only; the normal pacing timer still owns requests.
         await advanceRateTrial(pool, config, activeNodes);
       }
-      const status = await distributedStatus(pool, config);
-      if (status?.mode === 'distributed') {
-        const times = status.policies
-          .filter((p) => p.enabled && (!p.gate || p.gate.resumeAt))
-          .flatMap((p) => {
-            if (p.gate?.resumeAt) return [Date.parse(p.gate.resumeAt)];
-            if ((idle && !p.policy.reason) || (p.policy.reason && !p.policy.resumeAt)) return [];
-            return [Math.max(Date.now() + 1000, p.policy.resumeAt ? Date.parse(p.policy.resumeAt) : Date.now() + 1000)];
-          });
-        next = times.length ? new Date(Math.max(Date.now() + 1000, Math.min(...times))) : null;
+      if ((await collectorControl(pool)).mode === 'distributed') {
+        await Promise.all(collectorIds().map((node) => scheduleNode(node)));
+        return;
       } else next = nextPacedRun(config, await fetchPolicy(pool, config));
     } else next = nextPacedRun(config, await fetchPolicy(pool, config));
     if (!next || stopping || generation !== pacedGeneration) return;
@@ -131,22 +175,7 @@ const similarwebRun = async () => {
       const activeNodes = [];
       for (const node of collectorIds()) if (await collectorEnabled(pool, node)) activeNodes.push(node);
       await advanceRateTrial(pool, config, activeNodes);
-      const results = await Promise.allSettled(
-        collectorIds().map(async (node) => {
-          if (!(await collectorEnabled(pool, node))) return { sent: 0, ok: 0, failed: 0, due: 0 };
-          if (node !== 'local') {
-            const [heartbeat] = await pool.query(
-              'SELECT source_node FROM contributor_nodes WHERE source_node=? AND last_seen_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 60 SECOND)',
-              [node],
-            );
-            if (!(heartbeat as unknown[]).length) return { sent: 0, ok: 0, failed: 0, due: 0 };
-          }
-          const scoped = { ...config, collectorNode: node, budget: Math.min(1, config.budget) };
-          if (await collectorGate(pool, scoped)) return { sent: 0, ok: 0, failed: 0, due: 0 };
-          const transport = contributorTransport(pool, node === 'local' ? [] : [node], releaseRevision() ?? 'development', fetch, node);
-          return runOnce(pool, { config: scoped, request: transport.request, save: transport.save });
-        }),
-      );
+      const results = await Promise.allSettled(collectorIds().map((node) => nodeClocks.run(node)));
       let sent = 0,
         ok = 0,
         failed = 0,
@@ -200,6 +229,7 @@ const stop = async () => {
   clearTimeout(timer);
   clearTimeout(pacedTimer);
   pacedGeneration++;
+  await nodeClocks.stop();
   await running;
   await pacedRunning;
   await pool.end();

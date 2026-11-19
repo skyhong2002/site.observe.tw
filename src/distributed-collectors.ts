@@ -1,4 +1,5 @@
 import { collectorRatePolicy, freezeRateNode, rateTrialStatus } from './collector-rate.ts';
+import { collectorSchedule } from './collector-schedule.ts';
 import { communityEnabled, contributorTrust } from './contributor.ts';
 import { configuredNodes } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
@@ -133,17 +134,8 @@ export async function recordCollectorRefusal(pool: Pool, config: RunConfig, doma
         ],
       );
   }
-  const control = await collectorControl(pool);
-  const recent = await rows<{ node_id: string }>(
-    pool,
-    "SELECT DISTINCT node_id FROM sends WHERE outcome='refused' AND at>=? AND node_id IN (?)",
-    [new Date(Math.max(now.getTime() - 3600000, control.activated_at?.getTime() ?? 0)), collectorIds()],
-  );
-  if (new Set([...recent.map((r) => r.node_id), config.collectorNode]).size >= 2)
-    await pool.query(
-      "INSERT INTO collector_holds(scope_id,reason,until_at,created_at) VALUES ('all','correlated-node-refusals-review',NULL,?) ON DUPLICATE KEY UPDATE reason=VALUES(reason),until_at=NULL,created_at=VALUES(created_at),cleared_at=NULL",
-      [now],
-    );
+  // Temporal correlation alone does not establish a shared quota. Each refusal
+  // retains its node backoff and domain affinity; known groups above still hold.
 }
 
 /** Claim is not permission to send: new agents obtain a five-second permit immediately before HTTP. */
@@ -203,7 +195,15 @@ export async function distributedStatus(pool: Pool, config: RunConfig, now = new
     const scoped = { ...config, collectorNode: node };
     const policy = await fetchPolicy(pool, scoped, now);
     const gate = await collectorGate(pool, scoped, now);
-    policies.push({ node, enabled: active.includes(node), scope: 'node', policy, gate });
+    const enabled = active.includes(node);
+    policies.push({
+      node,
+      enabled,
+      scope: 'node',
+      policy,
+      gate,
+      schedule: collectorSchedule(policy, gate, enabled, control.expires_at, now),
+    });
   }
   return {
     version: 'distributed-v2',

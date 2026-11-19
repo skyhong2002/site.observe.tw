@@ -93,11 +93,14 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect((await fetchPolicy(pool, config('node-a'), at)).hourly.remaining).toBe(0);
     expect((await fetchPolicy(pool, config('local'), at)).hourly.remaining).toBe(2);
   });
-  it('holds all nodes on correlated refusals, without claiming their root cause', async () => {
+  it('keeps temporally correlated refusals node-scoped when no shared group is established', async () => {
     const request = (async () => new Response('', { status: 403 })) as typeof fetch;
     await runOnce(pool, { config: config('node-a'), request, now: () => at });
     await runOnce(pool, { config: config('local'), request, now: () => at });
-    expect(await collectorGate(pool, config('local'), at)).toMatchObject({ reason: 'correlated-node-refusals-review', resumeAt: null });
+    expect(await collectorGate(pool, config('local'), at)).toBeNull();
+    expect(await collectorGate(pool, config('node-b'), at)).toBeNull();
+    expect((await backoffState(pool, config('local')))?.phase).toBe('open');
+    expect((await backoffState(pool, config('node-a')))?.phase).toBe('open');
   });
   it('blocks the known shared group while leaving unrelated nodes alone', async () => {
     await pool.query("INSERT INTO collector_groups VALUES ('node-a','shared',2),('local','shared',2)");
