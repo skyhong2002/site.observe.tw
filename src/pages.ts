@@ -1575,7 +1575,10 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     ...(status.contributors.local ? [status.contributors.local] : []),
     ...status.contributors.nodes.filter((node) => node.state !== 'disabled'),
   ];
-  const nodeTime = (at: string) => tw(at) + ':' + String(new Date(at).getUTCSeconds()).padStart(2, '0');
+  const nodeTime = (at: string) => {
+    const rounded = new Date(Math.ceil(Date.parse(at) / 1000) * 1000);
+    return tw(rounded.toISOString()) + ':' + String(rounded.getUTCSeconds()).padStart(2, '0');
+  };
   const nodeRows = nodes
     .map((node, index) => {
       const scoped = status.distributed?.policies.find((p) => p.node === node.id),
@@ -1620,7 +1623,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
                 : '錯誤';
       return `<tbody data-node-group="${html(node.id)}"><tr class="status-node ns-row" data-node="${html(node.id)}"><th scope="row" class="ns-node"><span class="ns-name"><i class="ns-dot"></i>${node.id === 'local' ? '本機 local' : html(node.id)}</span><small class="ns-small">${node.online ? '在線' : '離線'}</small></th>
     <td><span class="ns-number">${hourly} 次 / 小時</span><small class="ns-small">至少間隔 ${Math.floor(interval / 60)} 分 ${interval % 60} 秒</small></td>
-    <td><span class="${s?.reviewRequired ? 'ns-warning' : 'ns-number'}">${pending ? '任務執行中' : start}</span><small class="ns-small">${s?.automaticRestart ? '最早允許，自動依此節點排程' : s?.notBeforeAt ? '最早等待至 ' + tw(s.notBeforeAt) : '重新開始時間待確認'}</small></td>
+    <td><span class="${s?.reviewRequired ? 'ns-warning' : 'ns-number'}">${pending ? '任務執行中' : start}</span><small class="ns-small">${s?.automaticRestart ? (p?.reason === 'provider-cooldown' ? '拒絕後冷卻 · 到時自動恢復驗證' : p?.reason === 'request-spacing' ? '正常間隔 · 自動排程' : '最早允許，自動依此節點排程') : s?.notBeforeAt ? '最早等待至 ' + nodeTime(s.notBeforeAt) : '重新開始時間待確認'}</small></td>
     <td class="ns-domain">${pending ? html(last.domain) : '<span class="ns-muted">尚未派工</span>'}<small class="ns-small">${pending ? '已預留任務' : '尚無已預留任務'}</small></td>
     <td class="num ns-total">${node.last24h.successfulRequests}</td><td class="ns-more"><button class="ns-expand" type="button" aria-label="展開 ${html(node.id)} 詳細資訊" aria-controls="${detailId}" aria-expanded="false">＋</button></td></tr>
     <tr id="${detailId}" class="ns-detail" hidden><td colspan="6"><div class="ns-detail-grid"><div>最近實際任務<b>${last ? '<a href="/site/' + html(last.domain) + '/">' + html(last.domain) + '</a>' : '尚無任務'}</b>${last ? time(last.requestedAt) + ' · ' + outcome + ' · HTTP ' + last.httpStatus : ''}<br>最近回報 ${time(node.lastSeenAt)}</div>
