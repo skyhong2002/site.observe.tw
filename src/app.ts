@@ -696,14 +696,19 @@ export function buildApp(
       names,
     });
   });
-  app.get<{ Params: { domain: string }; Querystring: { tags?: string } }>('/site/:domain/', async (request, reply) => {
+  app.get<{ Params: { domain: string }; Querystring: { tags?: string; expedite?: string } }>('/site/:domain/', async (request, reply) => {
     const domain = publicDomain(request.params.domain);
     const site = domain ? await siteData(pool, domain) : null;
     reply.type('text/html; charset=utf-8');
     if (!site) return reply.code(404).send(notFoundPage(request.params.domain));
     const user = await editors.currentUser(request);
     const editor = user && editors.isEditor(user.email);
-    const tech = (await loadTech(pool, [site.domain])).get(site.domain) ?? null;
+    const [tech, collection] = await Promise.all([
+      loadTech(pool, [site.domain]),
+      editor && config.collectionEnabled ? loadCollection(pool, config) : null,
+    ]);
+    const entry = collection?.entries.find((e) => e.domain === site.domain);
+    const notice = request.query.expedite;
     return sitePage(
       publicTraffic(site),
       !!editor,
@@ -716,7 +721,15 @@ export function buildApp(
           : {},
         message: typeof request.query.tags === 'string' ? request.query.tags : undefined,
       },
-      techSection(site.domain, tech, (await loadManualTech(pool, [site.domain])).get(site.domain) ?? []),
+      techSection(site.domain, tech.get(site.domain) ?? null, (await loadManualTech(pool, [site.domain])).get(site.domain) ?? []),
+      editor
+        ? {
+            month: collection?.month,
+            action: entry?.expeditedAt ? 'remove' : entry && canExpedite(entry) ? 'add' : undefined,
+            nextAttemptAt: entry?.nextAttemptAt,
+            notice: notice === 'add' || notice === 'remove' || notice === 'unavailable' ? notice : undefined,
+          }
+        : undefined,
     );
   });
   // Votes, added tags and admin overrides from the site page's tag block; back to the block afterwards.
@@ -1032,6 +1045,7 @@ export function buildApp(
       q?: string;
       view?: string;
       unupdated?: string;
+      returnTo?: string;
     };
   }>('/status/collection/priority', async (request, reply) => {
     const editor = await editorPost(request, reply);
@@ -1042,14 +1056,21 @@ export function buildApp(
     const expedite = request.body?.expedite;
     if (!domain) return reply.code(400).send({ error: 'invalid domain' });
     if (expedite !== undefined) {
+      const siteReturn = request.body?.returnTo === 'site' ? `/site/${encodeURIComponent(domain)}/` : null;
       if (!config.collectionEnabled || request.body?.month !== currentMonth || (expedite !== 'add' && expedite !== 'remove'))
-        return reply.code(400).send({ error: 'invalid expedite request' });
+        return siteReturn
+          ? reply.redirect(`${siteReturn}?expedite=unavailable`, 303)
+          : reply.code(400).send({ error: 'invalid expedite request' });
       if (expedite === 'add') {
         const entry = (await loadCollection(pool, config, month)).entries.find((e) => e.domain === domain);
-        if (!entry || !canExpedite(entry)) return reply.code(409).send({ error: 'domain is not eligible for collection' });
+        if (!entry || !canExpedite(entry))
+          return siteReturn
+            ? reply.redirect(`${siteReturn}?expedite=unavailable`, 303)
+            : reply.code(409).send({ error: 'domain is not eligible for collection' });
       }
       await setCollectionExpedite(pool, month, domain, expedite === 'add', new Date());
       request.log.info({ by: editor.email, month, domain, expedite }, 'collection expedite updated');
+      if (siteReturn) return reply.redirect(`${siteReturn}?expedite=${expedite}`, 303);
     } else {
       const priority = Number(request.body?.priority);
       if (request.body?.priority === undefined || !Number.isInteger(priority) || priority < 0 || priority > 4)

@@ -474,6 +474,33 @@ describe.skipIf(!url)('monthly collection database', () => {
       expect((await loadCollection(pool, config(), month)).entries[0].expeditedAt).not.toBeNull();
       expect((await post('/status/collection/priority', { ...queueChange, expedite: 'remove' })).statusCode).toBe(303);
       expect((await loadCollection(pool, config(), month)).entries[0].expeditedAt).toBeNull();
+      await recordCollectionAttempt(pool, month, 'a.tw', new Date(), 'response');
+      const sitePath = '/site/a.tw/';
+      const siteInput = { domain: 'a.tw', month, expedite: 'add', returnTo: 'site' };
+      const sitePage = await app.inject({ url: sitePath, headers: { cookie } });
+      expect(sitePage.body).toContain('name="returnTo" value="site"');
+      expect(sitePage.body).toContain('name="expedite" value="add"');
+      expect((await app.inject({ url: sitePath, headers: { cookie: readerCookie } })).body).not.toContain('name="expedite"');
+      expect((await post('/status/collection/priority', siteInput, readerCookie)).statusCode).toBe(403);
+
+      const siteQueued = await post('/status/collection/priority', siteInput);
+      expect(siteQueued.statusCode).toBe(303);
+      expect(siteQueued.headers.location).toBe(`${sitePath}?expedite=add`);
+      const siteQueuedPage = await app.inject({ url: siteQueued.headers.location!, headers: { cookie } });
+      expect(siteQueuedPage.body).toContain('已加入優先抓取。最早可重試時間為');
+      expect(siteQueuedPage.body).toContain('name="expedite" value="remove"');
+      const queuedEntry = (await loadCollection(pool, config(), month)).entries.find((e) => e.domain === 'a.tw')!;
+      expect(queuedEntry.expeditedAt).not.toBeNull();
+      expect(queuedEntry.status).toBe('retry-wait');
+
+      const siteCancelled = await post('/status/collection/priority', { ...siteInput, expedite: 'remove' });
+      expect(siteCancelled.headers.location).toBe(`${sitePath}?expedite=remove`);
+      expect((await app.inject({ url: siteCancelled.headers.location!, headers: { cookie } })).body).toContain('已取消插隊。');
+      await save('z.tw', month);
+      const completePage = await app.inject({ url: '/site/z.tw/', headers: { cookie } });
+      expect(completePage.body).not.toContain('name="expedite"');
+      const stale = await post('/status/collection/priority', { ...siteInput, domain: 'z.tw' });
+      expect(stale.headers.location).toBe('/site/z.tw/?expedite=unavailable');
       expect(await rows(pool, 'SELECT * FROM sends')).toEqual([]);
     } finally {
       await app.close();

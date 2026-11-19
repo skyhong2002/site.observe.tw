@@ -1296,7 +1296,13 @@ export function desktopChannelsSection(profiles: TrafficProfile[]) {
 }
 
 /** `tech` is the 網站技術 block (tech-pages.ts techSection). */
-export function sitePage(site: SitePage, canEdit = false, viewer?: TagViewer, tech = '') {
+export function sitePage(
+  site: SitePage,
+  canEdit = false,
+  viewer?: TagViewer,
+  tech = '',
+  expedite?: { month?: string; action?: 'add' | 'remove'; nextAttemptAt?: string | null; notice?: 'add' | 'remove' | 'unavailable' },
+) {
   const ordered = [...site.months].sort((a, b) => a.month.localeCompare(b.month));
   const visitsAt = (m: SitePage['months'][number]) => m.similarweb ?? m.manual ?? m.community ?? m.sheet;
   const originOf = (m: SitePage['months'][number]) =>
@@ -1361,15 +1367,27 @@ export function sitePage(site: SitePage, canEdit = false, viewer?: TagViewer, te
     ? site.watchers.map((w) => `${requesterLabel(w.requester)}・${KIND_LABEL[w.kind] ?? html(w.kind)}`).join('、')
     : '沒有服務追蹤這個網域。';
   const breakdowns = platformBreakdownsSection(site.manualProfiles ?? site.profiles);
+  const expediteButton =
+    canEdit && expedite?.month && expedite.action
+      ? `<form class="inline site-expedite" method="post" action="/status/collection/priority"><input type="hidden" name="domain" value="${html(site.domain)}"><input type="hidden" name="month" value="${html(expedite.month)}"><input type="hidden" name="returnTo" value="site"><button class="quiet" type="submit" name="expedite" value="${expedite.action}" title="${monthLabel(expedite.month)} Similarweb 收集">${expedite.action === 'add' ? '插隊' : '取消插隊'}</button></form>`
+      : '';
+  const expediteNotice =
+    canEdit && expedite?.notice
+      ? {
+          add: `已加入優先抓取。${expedite.nextAttemptAt ? `最早可重試時間為 ${tw(expedite.nextAttemptAt)}。` : ''}`,
+          remove: '已取消插隊。',
+          unavailable: '這個網站目前無法插隊。',
+        }[expedite.notice]
+      : '';
   return layout(
     site.name,
     {
       title: site.name,
       dek: `${favicon(site.domain, site.name)}<a href="https://${html(site.domain)}/" rel="noopener">${displayHtml(site.domain)} ↗</a>${topics.length ? tagLinks(topics, (topic) => `/#topic=${encodeURIComponent(topic)}&hl=${encodeURIComponent(site.domain)}`) : ''}`,
-      actions: `${canEdit ? '' : `<a href="/auth/google?next=${encodeURIComponent(`/site/${site.domain}/`)}">登入編輯</a>`}<a href="/api/v1/sites/${html(site.domain)}">JSON</a>`,
+      actions: `${expediteButton}${canEdit ? '' : `<a href="/auth/google?next=${encodeURIComponent(`/site/${site.domain}/`)}">登入編輯</a>`}<a href="/api/v1/sites/${html(site.domain)}">JSON</a>`,
       tabs: siteTabs(site.domain, 'overview', canEdit),
     },
-    `${stats}
+    `${expediteNotice ? `<p class="flash" role="status">${expediteNotice}</p>` : ''}${stats}
 ${viewer ? tagPanel(site.domain, site.tags, viewer) : ''}
 ${section('每月造訪', `<div class="chart-box">${visitsChart}</div>`)}
 ${

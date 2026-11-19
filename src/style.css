@@ -467,6 +467,9 @@ main.wrap {
   font-size: 14px;
   white-space: nowrap;
 }
+.page-actions:has(.site-expedite) {
+  align-items: center;
+}
 .toolbar {
   display: flex;
   flex-wrap: wrap;
