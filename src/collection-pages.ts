@@ -1,7 +1,9 @@
 import { type Collection, type CollectionEntry, canExpedite, FIELD_LABELS, PRIORITY_LABELS } from './collection.ts';
 import { cruxLabel } from './crux.ts';
+import { displayDomainText } from './domain-display.ts';
 import type { FetchPolicy } from './fetch-policy.ts';
-import { CHANNELS, favicon, html, layout, section, table, tw } from './pages.ts';
+import { CHANNELS, domainSearch, favicon, html, layout, section, table, tw, unupdatedFilter } from './pages.ts';
+import { publicDomain } from './similarweb.ts';
 
 const STATUS: Record<string, string> = {
   complete: '已完成',
@@ -27,6 +29,7 @@ const SORTS = [
   ['crux', 'Chrome 台灣熱門度：高到低'],
 ];
 export const validCollectionSort = (value = '') => (SORTS.some(([key]) => value === key) ? value : 'updated-desc');
+export const collectionSearchText = (value: unknown) => (typeof value === 'string' ? value.trim().slice(0, 500) : '');
 const updatedAt = (e: CollectionEntry) =>
   [e.automaticVisitsAt, e.automaticProfileAt, e.manualUpdatedAt, e.communityProvenance?.fetchedAt].filter(Boolean).sort().at(-1) ?? null;
 /** Display ordering only: never change the worker's priority queue. Missing timestamps always go last. */
@@ -133,25 +136,39 @@ export function collectionPage(
   source = 'all',
   policy?: FetchPolicy,
   sort = 'updated-desc',
-  expedite: { enabled: boolean; notice?: 'add' | 'remove' } = { enabled: false },
+  {
+    expedite = { enabled: false },
+    search = '',
+    unupdated = false,
+  }: { expedite?: { enabled: boolean; notice?: 'add' | 'remove' }; search?: string; unupdated?: boolean } = {},
 ) {
   const { month, summary } = collection;
   source = validCollectionSource(source);
   sort = validCollectionSort(sort);
+  const text = search.toLocaleLowerCase();
+  const domain = publicDomain(search);
   const filtered = sortCollectionEntries(
     collection.entries.filter(
       (e) =>
         (filter === 'all' || (filter === 'missing' ? !e.complete : e.status === filter)) &&
         (!priority || e.priority === priority) &&
-        matchesSource(e, source),
+        matchesSource(e, source) &&
+        (!unupdated || !updatedAt(e)) &&
+        (!text ||
+          (domain !== null && e.domain.includes(domain)) ||
+          e.domain.includes(text) ||
+          displayDomainText(`${e.name} ${e.domain}`).toLocaleLowerCase().includes(text)),
     ),
     sort,
   );
   const count = 100;
   const totalPages = Math.max(1, Math.ceil(filtered.length / count));
   const at = Math.min(Math.max(1, Math.floor(page) || 1), totalPages);
+  const searchParams: Record<string, string> = search ? { q: search } : {};
+  if (unupdated) searchParams.unupdated = '1';
+  const explicitView: Record<string, string> = source === 'none' ? { view: 'collection' } : {};
   const query = (p: number, order = sort) =>
-    `/status/collection/?${new URLSearchParams({ month, state: filter, priority: String(priority), source, sort: order, page: String(p) })}`;
+    `/status/collection/?${new URLSearchParams({ month, state: filter, priority: String(priority), source, sort: order, page: String(p), ...explicitView, ...searchParams })}`;
   const timeHeader = (key: string, label: string) => {
     const active = sort.startsWith(`${key}-`);
     const ascending = sort === `${key}-asc`;
@@ -162,7 +179,7 @@ export function collectionPage(
   const rows = filtered
     .slice((at - 1) * count, at * count)
     .map((e) => {
-      const fields = `<input type="hidden" name="domain" value="${html(e.domain)}"><input type="hidden" name="month" value="${month}"><input type="hidden" name="state" value="${html(filter)}"><input type="hidden" name="filterPriority" value="${priority}"><input type="hidden" name="source" value="${source}"><input type="hidden" name="sort" value="${sort}"><input type="hidden" name="page" value="${at}">`;
+      const fields = `<input type="hidden" name="domain" value="${html(e.domain)}"><input type="hidden" name="month" value="${month}"><input type="hidden" name="state" value="${html(filter)}"><input type="hidden" name="filterPriority" value="${priority}"><input type="hidden" name="source" value="${source}"><input type="hidden" name="sort" value="${sort}"><input type="hidden" name="page" value="${at}">${search ? `<input type="hidden" name="q" value="${html(search)}">` : ''}${unupdated ? '<input type="hidden" name="unupdated" value="1">' : ''}${source === 'none' ? '<input type="hidden" name="view" value="collection">' : ''}`;
       const expediteLabel = e.expeditedAt ? '取消插隊' : '插隊';
       const expediteButton =
         editor && expedite.enabled && (e.expeditedAt || canExpedite(e))
@@ -182,7 +199,8 @@ export function collectionPage(
     })
     .join('');
   const orderControl = `<label class="select-field"><span>排序</span><select name="sort">${SORTS.map(([value, label]) => `<option value="${value}"${sort === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`;
-  const controls = `<form class="toolbar-form" method="get"><label class="select-field"><span>月份</span><select name="month">${months.map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${m.slice(0, 4)}/${m.slice(4)}</option>`).join('')}</select></label><label class="select-field"><span>狀態</span><select name="state">${[['missing', '尚未完成'], ['all', '全部'], ...Object.entries(STATUS)].map(([value, label]) => `<option value="${value}"${filter === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label><label class="select-field"><span>來源</span><select name="source">${SOURCES.map(([value, label]) => `<option value="${value}"${source === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label><label class="select-field"><span>優先級</span><select name="priority">${['全部', ...PRIORITY_LABELS.slice(1)].map((label, i) => `<option value="${i}"${priority === i ? ' selected' : ''}>${label}</option>`).join('')}</select></label>${orderControl}<button type="submit">查看</button></form>`;
+  const otherFilters = `<label class="select-field"><span>月份</span><select name="month">${months.map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${m.slice(0, 4)}/${m.slice(4)}</option>`).join('')}</select></label><label class="select-field"><span>狀態</span><select name="state">${[['missing', '尚未完成'], ['all', '全部'], ...Object.entries(STATUS)].map(([value, label]) => `<option value="${value}"${filter === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label><label class="select-field"><span>來源</span><select name="source">${SOURCES.map(([value, label]) => `<option value="${value}"${source === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label><label class="select-field"><span>優先級</span><select name="priority">${['全部', ...PRIORITY_LABELS.slice(1)].map((label, i) => `<option value="${i}"${priority === i ? ' selected' : ''}>${label}</option>`).join('')}</select></label>${orderControl}`;
+  const controls = `<form class="toolbar-form" method="get"><input type="hidden" name="view" value="collection">${domainSearch(search)}${unupdatedFilter(unupdated, true)}<details class="collection-filter-options"><summary>更多篩選</summary><div class="toolbar">${otherFilters}<button type="submit">套用</button></div></details></form>`;
   const sources = `<nav class="collection-source-counts" aria-label="當月資料來源">${[
     ['all', '全部'],
     ['automatic', '含自動資料'],
@@ -192,7 +210,7 @@ export function collectionPage(
   ]
     .map(
       ([value, label]) =>
-        `<a href="/status/collection/?month=${month}&state=all&source=${value}&sort=${sort}">${label} <strong>${collection.entries.filter((e) => matchesSource(e, value)).length}</strong></a>`,
+        `<a href="${html(`/status/collection/?${new URLSearchParams({ month, state: 'all', source: value, sort, ...(unupdated ? { view: 'collection' } : {}), ...searchParams })}`)}">${label} <strong>${collection.entries.filter((e) => matchesSource(e, value)).length}</strong></a>`,
     )
     .join('')}</nav>`;
   const priorities = `<details class="collection-overview"><summary>重要網域進度：${summary.priorities.map((p) => `${p.label} ${p.complete} / ${p.total}`).join(' · ')}</summary>${table('<th class="l">優先級</th><th class="num">完整</th><th class="num">追蹤</th>', summary.priorities.map((p) => `<tr><td class="l" data-v="${p.priority}">${p.label}</td><td class="num">${p.complete}</td><td class="num">${p.total}</td></tr>`).join(''), '', 3, 'collection-summary', { pin: false })}</details>`;

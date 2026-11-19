@@ -440,7 +440,20 @@ describe.skipIf(!url)('monthly collection database', () => {
       expect(await rows(pool, 'SELECT * FROM collection_priorities')).toEqual([]);
 
       const month = collectionMonth(config());
-      const queueChange = { domain: 'a.tw', month, expedite: 'add' };
+      await watch('z.tw');
+      await save('z.tw', month, 100, null);
+      const watchPage = await app.inject({ url: '/watch/', headers: { cookie } });
+      expect(watchPage.body).toContain('action="/status/collection/"');
+      expect(watchPage.body).toContain('搜尋收集進度');
+      const q = 'https://www.a.tw/news/';
+      const search = await app.inject({ url: `/status/collection/?${new URLSearchParams({ q })}`, headers: { cookie } });
+      expect(search.body).toContain('aria-label="a.tw 插隊"');
+      expect(search.body).not.toContain('/site/z.tw/');
+      expect(search.body).toContain(`type="hidden" name="q" value="${q}"`);
+      const waiting = await app.inject({ url: `/status/collection/?month=${month}&unupdated=1`, headers: { cookie } });
+      expect(waiting.body).toContain('aria-label="a.tw 插隊"');
+      expect(waiting.body).not.toContain('/site/z.tw/');
+      const queueChange = { domain: 'a.tw', month, expedite: 'add', q, unupdated: '1' };
       expect((await post('/status/collection/priority', queueChange, readerCookie)).statusCode).toBe(403);
       expect((await loadCollection(pool, config(), month)).entries[0].expeditedAt).toBeNull();
       expect((await post('/status/collection/priority', { ...queueChange, month: '202501' })).statusCode).toBe(400);
@@ -448,9 +461,12 @@ describe.skipIf(!url)('monthly collection database', () => {
       const queued = await post('/status/collection/priority', queueChange);
       expect(queued.statusCode).toBe(303);
       const queuedPath = queued.headers.location!;
+      expect(new URL(queuedPath, origin).searchParams.get('q')).toBe(q);
+      expect(new URL(queuedPath, origin).searchParams.get('unupdated')).toBe('1');
       const editorPage = await app.inject({ url: queuedPath, headers: { cookie } });
       expect(editorPage.body).toContain('已將 a.tw 加入優先抓取');
       expect(editorPage.body).toContain('aria-label="a.tw 取消插隊"');
+      expect(editorPage.body).not.toContain('/site/z.tw/');
       expect((await app.inject(queuedPath)).body).not.toContain('name="expedite"');
       expect((await app.inject({ url: queuedPath, headers: { cookie: readerCookie } })).body).not.toContain('name="expedite"');
       expect((await loadCollection(pool, config(), month)).queue[0].domain).toBe('a.tw');

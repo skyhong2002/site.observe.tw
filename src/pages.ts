@@ -380,9 +380,15 @@ export const toggle = (label: string, options: Array<[string, string, boolean, s
 /** What one click on a tag chip does: off → only this tag → leave it out → off. */
 export const TAG_CHIP_NOTE = '按一下只看該標籤，再按一下排除，第三下取消';
 
+const searchIcon =
+  '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>';
 /** A search box that hides the rows of one table that do not match. */
 const tableSearch = (target: string, label: string) =>
-  `<label class="search-field"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input type="search" data-table-filter="${target}" aria-label="${label}" placeholder="${label}" autocomplete="off"></label>`;
+  `<label class="search-field">${searchIcon}<input type="search" data-table-filter="${target}" aria-label="${label}" placeholder="${label}" autocomplete="off"></label>`;
+export const domainSearch = (value = '', button = '搜尋') =>
+  `<div class="domain-search"><label class="search-field">${searchIcon}<input type="search" name="q" value="${html(value)}" aria-label="搜尋網站名稱或網域" placeholder="搜尋網站名稱或網域" autocomplete="off" maxlength="500"></label><button type="submit">${html(button)}</button></div>`;
+export const unupdatedFilter = (checked = false, submitOnChange = false) =>
+  `<label class="unupdated-filter" title="所選月份的「最新更新」欄為空白"><input type="checkbox" name="unupdated" value="1"${checked ? ' checked' : ''}${submitOnChange ? ' onchange="this.form.requestSubmit()"' : ''}> 尚未更新</label>`;
 const tagLinks = (topics: string[], href: (t: string) => string) =>
   `<span class="tags" title="${html(topics.join('、'))}">${topics.map((t) => `<a class="tag" href="${href(t)}">${html(t)}</a>`).join('')}</span>`;
 /** Name and domain on one line; the domain is left out when it is the name. */
@@ -1810,6 +1816,7 @@ ${sortCell('l', w.lastSuccessAt?.toISOString() ?? null, state(w))}${sortCell('l'
     {
       title: '追蹤網域',
       dek: '加入網站並定期更新流量資料',
+      toolbar: `<form class="toolbar-form" method="get" action="/status/collection/">${domainSearch('', '搜尋收集進度')}${unupdatedFilter()}</form>`,
     },
     `${flash ? `<p class="flash">${displayHtml(flash)}</p>` : ''}${form}
 <section class="block"><h2>手動追蹤<small>${manual.length} 個</small></h2>${table(head, manual.map((w) => rowHtml(w, !!editor)).join(''), '還沒有手動加入的網域。', cols)}</section>

@@ -14,7 +14,7 @@ import {
   syncCollections,
   validCollectionMonth,
 } from './collection.ts';
-import { collectionPage, validCollectionSort, validCollectionSource } from './collection-pages.ts';
+import { collectionPage, collectionSearchText, validCollectionSort, validCollectionSource } from './collection-pages.ts';
 import { type CollectionReportQuery, collectionReportPage, loadCollectionReport } from './collection-report.ts';
 import {
   communityEnabled,
@@ -971,10 +971,11 @@ export function buildApp(
     return statusPage(await serviceStatus(pool, config));
   });
   app.get<{
-    Querystring: CollectionReportQuery & { saved?: string; expedite?: string };
+    Querystring: CollectionReportQuery & { saved?: string; expedite?: string; unupdated?: string };
   }>('/status/collection/', async (request, reply) => {
     const currentMonth = collectionMonth(config);
     const month = request.query.month ?? currentMonth;
+    const search = collectionSearchText(request.query.q);
     if (!validCollectionMonth(month)) return reply.code(400).send({ error: 'invalid month' });
     const [collection, months, editor, policy] = await Promise.all([
       loadCollection(pool, config, month),
@@ -993,7 +994,7 @@ export function buildApp(
         [...new Set([month, from, ...months])].sort().reverse(),
         from,
         await loadCollectionReport(pool, collection, from),
-        request.query,
+        { ...request.query, q: search },
       );
     }
     return collectionPage(
@@ -1008,8 +1009,12 @@ export function buildApp(
       policy,
       validCollectionSort(request.query.sort),
       {
-        enabled: config.collectionEnabled && month === currentMonth,
-        notice: request.query.expedite === 'add' || request.query.expedite === 'remove' ? request.query.expedite : undefined,
+        search,
+        unupdated: request.query.unupdated === '1',
+        expedite: {
+          enabled: config.collectionEnabled && month === currentMonth,
+          notice: request.query.expedite === 'add' || request.query.expedite === 'remove' ? request.query.expedite : undefined,
+        },
       },
     );
   });
@@ -1024,6 +1029,9 @@ export function buildApp(
       page?: string;
       source?: string;
       sort?: string;
+      q?: string;
+      view?: string;
+      unupdated?: string;
     };
   }>('/status/collection/priority', async (request, reply) => {
     const editor = await editorPost(request, reply);
@@ -1059,10 +1067,13 @@ export function buildApp(
     const page = Number.isFinite(Number(request.body?.page)) ? Math.max(1, Math.floor(Number(request.body?.page))) : 1;
     const source = validCollectionSource(request.body?.source);
     const sort = validCollectionSort(request.body?.sort);
-    return reply.redirect(
-      `/status/collection/?${new URLSearchParams({ month, state, priority: String(filterPriority), source, sort, page: String(page), saved: domain, ...(expedite ? { view: 'collection', expedite } : {}) })}`,
-      303,
-    );
+    const search = collectionSearchText(request.body?.q);
+    const params = new URLSearchParams({ month, state, priority: String(filterPriority), source, sort, page: String(page), saved: domain });
+    if (expedite || request.body?.view === 'collection') params.set('view', 'collection');
+    if (expedite) params.set('expedite', expedite);
+    if (search) params.set('q', search);
+    if (request.body?.unupdated === '1') params.set('unupdated', '1');
+    return reply.redirect(`/status/collection/?${params}`, 303);
   });
   app.post<{ Body: { month?: string } }>('/status/collection/month', async (request, reply) => {
     const editor = await editorPost(request, reply);

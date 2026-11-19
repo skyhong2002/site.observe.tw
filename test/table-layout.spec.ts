@@ -96,6 +96,15 @@ it('sorts the whole collection by saved update time before pagination, keeps unk
   expect(sortCollectionEntries(ordered, 'request-desc')[0].domain).toBe(ordered[0].domain);
   expect(sortCollectionEntries(ordered, 'priority')).toEqual(ordered);
   expect(ordered[0].domain).toBe('site-0.example.tw');
+
+  const search = (q: string) =>
+    load(collectionPage(fixture, ['202610'], true, 'all', 0, 1, '', 'all', undefined, 'updated-desc', { search: q }));
+  const byName = search('非常長');
+  expect(byName('#collection-entries tbody tr')).toHaveLength(1);
+  expect(byName('#collection-entries .collection-site a').attr('href')).toBe('/site/site-0.example.tw/');
+  const matching = search('example.tw');
+  expect(new URL(matching('a[rel=next]').attr('href')!, 'https://example.tw').searchParams.get('q')).toBe('example.tw');
+  expect(new URL(matching('th[aria-sort=descending] a').attr('href')!, 'https://example.tw').searchParams.get('q')).toBe('example.tw');
 });
 
 it.skipIf(!existsSync(chromium.executablePath()))(
