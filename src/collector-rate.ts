@@ -2,11 +2,13 @@ import { type Pool, rows } from './db.ts';
 import type { RunConfig } from './scheduler.ts';
 
 const HOUR = 3600000;
+export const COLLECTOR_MAX_HOURLY = 5;
+export const COLLECTOR_MIN_SPACING = 800;
 export const RATE_STAGES = [
   { hourly: 2, spacing: 2000, hours: 4, useful: 6 },
   { hourly: 3, spacing: 1300, hours: 4, useful: 8 },
   { hourly: 4, spacing: 1000, hours: 6, useful: 16 },
-  { hourly: 6, spacing: 650, hours: 6, useful: 24 },
+  { hourly: COLLECTOR_MAX_HOURLY, spacing: COLLECTOR_MIN_SPACING, hours: 6, useful: 24 },
 ] as const;
 type Trial = { trial_id: string; started_at: Date; expires_at: Date };
 type NodeState = {
@@ -281,8 +283,12 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
 /** Applies both at reservation and at the one-time start permit, including after a rollback. */
 export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: RunConfig, now = new Date()) {
   const baseline = {
-    hourlyBudget: config.hourlyBudget,
-    minIntervalSeconds: config.minIntervalSeconds,
+    hourlyBudget:
+      config.distributedCollectors && config.collectorNode ? Math.min(config.hourlyBudget, COLLECTOR_MAX_HOURLY) : config.hourlyBudget,
+    minIntervalSeconds:
+      config.distributedCollectors && config.collectorNode
+        ? Math.max(config.minIntervalSeconds, COLLECTOR_MIN_SPACING)
+        : config.minIntervalSeconds,
     experiment: null as null | Record<string, unknown>,
   };
   if (!config.rateTrial || !config.distributedCollectors || !config.collectorNode) return baseline;
@@ -312,8 +318,8 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
   const usefulDomains = new Set(completed.filter(useful).map((s) => s.domain)).size;
   const elapsedHours = observationHours(state, now);
   return {
-    hourlyBudget: stage ? setting.hourly : Math.min(config.hourlyBudget, state.baseline_hourly),
-    minIntervalSeconds: stage ? setting.spacing : Math.max(config.minIntervalSeconds, state.baseline_spacing),
+    hourlyBudget: stage ? setting.hourly : Math.min(config.hourlyBudget, state.baseline_hourly, COLLECTOR_MAX_HOURLY),
+    minIntervalSeconds: stage ? setting.spacing : Math.max(config.minIntervalSeconds, state.baseline_spacing, COLLECTOR_MIN_SPACING),
     experiment: {
       id: trial.trial_id,
       phase: eligible
@@ -359,8 +365,8 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
       remaining: Math.max(0, state.request_limit - count),
       // Recovery still consumes the original, finite trial budget after operator reduction.
       tagRequests: reduced ? withinTrial : eligible,
-      maxHourly: 6,
-      minimumSpacingSeconds: 650,
+      maxHourly: COLLECTOR_MAX_HOURLY,
+      minimumSpacingSeconds: COLLECTOR_MIN_SPACING,
       nextStage: !reduced && stage < RATE_STAGES.length - 1 ? RATE_STAGES[stage + 1] : null,
       advanceRequirements: RATE_STAGES[stage],
       upstreamQuotaScope: 'unconfirmed',

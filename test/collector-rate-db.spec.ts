@@ -183,12 +183,19 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
     });
     expect((await rows<{ n: number }>(pool, 'SELECT COUNT(*) AS n FROM sends'))[0].n).toBe(120);
   });
-  it('clamps at six per hour and preserves existing rolling usage on promotion and rollback', async () => {
+  it('clamps at five per hour and preserves existing rolling usage on promotion and rollback', async () => {
     await pool.query("UPDATE collector_rate_nodes SET stage=3 WHERE node_id='local'");
     await sample('local', 3, 2, later(2));
     const elevated = await fetchPolicy(pool, config(), later(2.5));
-    expect(elevated.hourly).toMatchObject({ limit: 6, used: 2 });
-    expect(elevated.minIntervalSeconds).toBe(650);
+    expect(elevated.hourly).toMatchObject({ limit: 5, used: 2 });
+    expect(elevated.minIntervalSeconds).toBe(800);
+    expect(elevated.rateExperiment).toMatchObject({
+      maxHourly: 5,
+      minimumSpacingSeconds: 800,
+      requestLimit: 120,
+      requests: 2,
+      remaining: 118,
+    });
     await freezeRateNode(pool, config(), 'review', later(2.5));
     const baseline = await fetchPolicy(pool, config(), later(2.5));
     expect(baseline.hourly).toMatchObject({ limit: 2, used: 2, remaining: 0 });
@@ -196,13 +203,27 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
   });
   it('applies the actual elevated spacing at permits and the baseline spacing after a freeze', async () => {
     await pool.query("UPDATE collector_rate_nodes SET stage=3 WHERE node_id='local'");
-    await sample('local', 3, 1, new Date(later(1).getTime() - 700000));
+    await sample('local', 3, 1, new Date(later(1).getTime() - 850000));
     const [insert] = await pool.query("INSERT INTO sends(domain,at,outcome,node_id) VALUES ('pending.tw',?,'pending','local')", [later(1)]);
     const id = (insert as { insertId: number }).insertId;
     expect(await collectorPermit(pool, 'local', id, base(), later(1))).toHaveProperty('startBy');
     await pool.query('UPDATE sends SET permit_at=NULL WHERE id=?', [id]);
     await freezeRateNode(pool, config(), 'review', later(1));
     expect(await collectorPermit(pool, 'local', id, base(), later(1))).toBeNull();
+  });
+  it('keeps the five-per-hour ceiling without a trial and blocks a permit until the new spacing elapses', async () => {
+    expect(
+      await collectorRatePolicy(pool, { ...config(), rateTrial: null, hourlyBudget: 20, minIntervalSeconds: 1 }, later(1)),
+    ).toMatchObject({ hourlyBudget: 5, minIntervalSeconds: 800 });
+    await pool.query("UPDATE collector_rate_nodes SET stage=3 WHERE node_id='local'");
+    await sample('local', 3, 1, new Date(later(1).getTime() - 780000));
+    const [insert] = await pool.query("INSERT INTO sends(domain,at,outcome,node_id) VALUES ('new-spacing.tw',?,'pending','local')", [
+      later(1),
+    ]);
+    expect(await collectorPermit(pool, 'local', (insert as { insertId: number }).insertId, base(), later(1))).toBeNull();
+    expect(
+      await collectorPermit(pool, 'local', (insert as { insertId: number }).insertId, base(), new Date(later(1).getTime() + 25000)),
+    ).toHaveProperty('startBy');
   });
   it('does not bypass an operator zero budget or extend the existing canary deadline', async () => {
     await pool.query('UPDATE collector_rate_nodes SET stage=3');
