@@ -2,14 +2,17 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { continueCollectorDispatch } from '../src/collector-continuation.ts';
 import { reviewIndependentPacing } from '../src/collector-pacing-review.ts';
 import { advanceRateTrial, collectorRatePolicy, freezeRateNode, rateTrialStatus } from '../src/collector-rate.ts';
+import { adoptCollectorRateProduction } from '../src/collector-rate-production.ts';
 import { reduceRateAfter429 } from '../src/collector-rate-reduction.ts';
 import { startCollectorRateTrial } from '../src/collector-rate-start.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
 import { collectorGate, collectorPermit, recordCollectorRefusal } from '../src/distributed-collectors.ts';
 import { fetchPolicy } from '../src/fetch-policy.ts';
+import { statusPage } from '../src/pages.ts';
 import { backoffState, finishRecovery, refuseProvider } from '../src/provider-backoff.ts';
 import { runConfig, runOnce } from '../src/scheduler.ts';
 import { TrafficFetchError } from '../src/similarweb.ts';
+import { serviceStatus } from '../src/status.ts';
 
 const url = process.env.TRAFFIC_TEST_DB_URL;
 const at = new Date('2026-11-20T00:00:00Z');
@@ -70,6 +73,127 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
         JSON.stringify({ rateTrialId: 'rate-test', rateStage: stage, targetFieldsAdded: options.added ?? 1, ...options.extra }),
       ]);
   };
+  const adopt = async (apply = true) => {
+    await pool.query('UPDATE collector_control SET continuous_at=?', [at]);
+    const [last] = await rows<{ id: number }>(pool, 'SELECT COALESCE(MAX(id),0) AS id FROM sends');
+    return adoptCollectorRateProduction(pool, base(), {
+      trialId: 'rate-test',
+      expectedLastSendId: last.id,
+      nodes: ['local', 'node-a'],
+      apply,
+      now: later(2),
+    });
+  };
+  it('adopts the current stages and samples without changing deadlines, budgets, history, affinity or recovery', async () => {
+    await sample('local', 0, 6, later(1));
+    await pool.query('UPDATE collector_control SET continuous_at=?', [at]);
+    await pool.query("INSERT INTO collector_claims(domain,node_id,until_at,affinity) VALUES ('retired.tw','retired',?,1)", [later(47)]);
+    const tables = [
+      'collector_control',
+      'collector_rate_nodes',
+      'collector_backoff',
+      'collector_claims',
+      'collector_holds',
+      'collector_groups',
+      'sends',
+    ];
+    const before = await Promise.all(tables.map((t) => rows(pool, `SELECT * FROM ${t}`)));
+    expect(await adopt(false)).toMatchObject({ applied: false, requestLimitPerSource: null, expiresAt: null });
+    expect((await rateTrialStatus(pool, base(), later(2)))?.mode).toBe('trial');
+    expect(await adopt()).toMatchObject({ applied: true, policyId: 'rate-test' });
+    expect(await Promise.all(tables.map((t) => rows(pool, `SELECT * FROM ${t}`)))).toEqual(before);
+    expect(await collectorRatePolicy(pool, config(), later(2))).toMatchObject({
+      hourlyBudget: 2,
+      minIntervalSeconds: 2000,
+      experiment: { mode: 'production', requests: 6, remaining: null, requestLimit: null, progress: { usefulDomains: 6 } },
+    });
+    await advanceRateTrial(pool, base(), ['local'], later(4));
+    expect((await collectorRatePolicy(pool, config(), later(4))).hourlyBudget).toBe(3);
+    const page = statusPage(await serviceStatus(pool, base(), later(4)));
+    expect(page).toContain('此節點自動調速');
+    expect(page).not.toContain('試行剩餘');
+  });
+  it('keeps production at its qualified rate after 120 requests and the former 48-hour expiry', async () => {
+    await pool.query("UPDATE collector_rate_nodes SET stage=3 WHERE node_id='local'");
+    await sample('local', 3, 121, later(1));
+    await adopt();
+    await advanceRateTrial(pool, base(), ['local'], later(49));
+    expect(await collectorRatePolicy(pool, config(), later(49))).toMatchObject({
+      hourlyBudget: 5,
+      minIntervalSeconds: 800,
+      experiment: {
+        mode: 'production',
+        expiresAt: null,
+        originalTrialExpiresAt: later(48),
+        requests: 121,
+        remaining: null,
+        requestLimit: null,
+        stage: 3,
+        tagRequests: true,
+      },
+    });
+    expect(await rateTrialStatus(pool, base(), later(49))).toMatchObject({
+      mode: 'production',
+      phase: 'running',
+      expires_at: null,
+      originalTrialExpiresAt: later(48),
+      requestLimitPerSource: null,
+    });
+    expect(await collectorGate(pool, config(), later(49))).toBeNull();
+    expect(await rows(pool, "SELECT id FROM collector_rate_events WHERE action='freeze'")).toHaveLength(0);
+    await expect(
+      startCollectorRateTrial(pool, base(), {
+        trialId: 'other',
+        previousTrialId: 'rate-test',
+        nodes: ['local', 'node-a'],
+        expectedLastSendId: 121,
+        apply: true,
+        now: later(49),
+      }),
+    ).rejects.toThrow('another trial is unexpired');
+  });
+  it('still freezes only a refused production source and preserves Retry-After and shared holds', async () => {
+    await pool.query('UPDATE collector_rate_nodes SET stage=3');
+    await adopt();
+    const error = new TrafficFetchError(429, 'refused', later(60));
+    await recordCollectorRefusal(pool, config(), 'blocked.tw', error, later(49));
+    await refuseProvider(pool, config(), error, later(49));
+    expect(await collectorRatePolicy(pool, config(), later(49))).toMatchObject({
+      hourlyBudget: 2,
+      experiment: { mode: 'production', phase: 'frozen', reason: 'provider-refusal', tagRequests: false },
+    });
+    expect((await collectorRatePolicy(pool, config('node-a'), later(49))).hourlyBudget).toBe(5);
+    expect((await fetchPolicy(pool, config(), later(49))).resumeAt).toBe(later(60).toISOString());
+    await pool.query("INSERT INTO collector_holds VALUES ('all','review',NULL,?,NULL)", [later(49)]);
+    await advanceRateTrial(pool, base(), ['local', 'node-a'], later(60));
+    expect(await collectorGate(pool, config('node-a'), later(60))).toMatchObject({ reason: 'review' });
+    expect((await collectorRatePolicy(pool, config(), later(60))).experiment).toHaveProperty('phase', 'frozen');
+  });
+  it('retains production error and ineffective-output reductions after the former expiry', async () => {
+    await adopt();
+    await pool.query("UPDATE collector_rate_nodes SET stage=1,previous_useful_per_hour=2 WHERE node_id='local'");
+    await sample('local', 1, 3, later(49));
+    await sample('local', 1, 3, later(49), { outcome: 'no-data' });
+    await sample('node-a', 0, 3, later(49), { outcome: 'error' });
+    await advanceRateTrial(pool, base(), ['local', 'node-a'], later(50));
+    expect((await collectorRatePolicy(pool, config(), later(50))).experiment).toHaveProperty('reason', 'effective-output-declined');
+    expect((await collectorRatePolicy(pool, config('node-a'), later(50))).experiment).toHaveProperty('reason', 'three-consecutive-errors');
+  });
+  it('rejects changed production-adoption snapshots, source lists, missing authorization and duplicate adoption', async () => {
+    const opts = { trialId: 'rate-test', expectedLastSendId: 0, nodes: ['local', 'node-a'], apply: true, now: later(2) };
+    await expect(adoptCollectorRateProduction(pool, base(), opts)).rejects.toThrow('continuous distributed dispatch required');
+    await pool.query('UPDATE collector_control SET continuous_at=?', [at]);
+    await expect(adoptCollectorRateProduction(pool, base(), { ...opts, expectedLastSendId: 1 })).rejects.toThrow('cursor changed');
+    await expect(adoptCollectorRateProduction(pool, base(), { ...opts, nodes: ['local', 'retired'] })).rejects.toThrow('exact existing');
+    await expect(adoptCollectorRateProduction(pool, base(), { ...opts, trialId: 'wrong' })).rejects.toThrow('exact selected');
+    await expect(adoptCollectorRateProduction(pool, base(), { ...opts, now: later(49) })).rejects.toThrow('unexpired trial');
+    await sample('local', 0, 1, later(1), { outcome: 'pending' });
+    await expect(adoptCollectorRateProduction(pool, base(), { ...opts, expectedLastSendId: 1 })).rejects.toThrow('pending work');
+    await pool.query("UPDATE sends SET outcome='ok'");
+    await adopt();
+    await expect(adopt()).rejects.toThrow('already adopted');
+    expect(await rows(pool, "SELECT id FROM collector_rate_events WHERE action='adopt'")).toHaveLength(2);
+  });
   it('ends the bounded trial while explicitly continued normal dispatch stays at baseline without trial tagging', async () => {
     await sample('local', 0, 6, later(1));
     await advanceRateTrial(pool, base(), ['local', 'node-a'], later(4));

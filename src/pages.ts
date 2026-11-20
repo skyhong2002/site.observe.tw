@@ -1607,6 +1607,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
         hourly = p?.hourly.limit ?? policy.hourly.limit;
       const rate = p?.rateExperiment as
         | {
+            mode?: string;
             stage?: number;
             phase?: string;
             reason?: string;
@@ -1632,7 +1633,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     <td class="ns-domain">${nextDomain ? '<a href="/site/' + html(nextDomain) + '/">' + html(nextDomain) + '</a>' : '<span class="ns-muted">等待派工</span>'}<small class="ns-small">${pending ? '已預留任務' : nextDomain ? '預計抓取' : '目前無可預估網域'}</small></td>
     <td class="num ns-total">${node.last24h.successfulRequests}</td><td class="ns-more"><button class="ns-expand" type="button" aria-label="展開 ${html(node.id)} 詳細資訊" aria-controls="${detailId}" aria-expanded="false">＋</button></td></tr>
     <tr id="${detailId}" class="ns-detail" hidden><td colspan="6"><div class="ns-detail-grid"><div>最近實際任務<b>${last ? '<a href="/site/' + html(last.domain) + '/">' + html(last.domain) + '</a>' : '尚無任務'}</b>${last ? time(last.requestedAt) + ' · ' + outcome + ' · HTTP ' + last.httpStatus : ''}<br>最近回報 ${time(node.lastSeenAt)}</div>
-    <div>此節點試行<b>${rate ? 'stage ' + rate.stage + ' · ' + html(rate.phase) : '基準速率'}</b>${rate ? '試行剩餘 ' + rate.remaining + ' / 120 筆' : ''}${rate?.progress ? '<br>有效觀察 ' + rate.progress.elapsedHours?.toFixed(1) + 'h · 暫停 ' + rate.progress.pausedHours?.toFixed(1) + 'h' : ''}${p?.recovery ? '<br>恢復驗證 ' + p.recovery.successes + ' / ' + p.recovery.requiredSuccesses + ' · 24h 探查 ' + p.recovery.used + ' / ' + p.recovery.limit : ''}</div>
+    <div>${rate?.mode === 'production' ? '此節點自動調速' : '此節點試行'}<b>${rate ? 'stage ' + rate.stage + ' · ' + html(rate.phase) : '基準速率'}</b>${rate?.mode === 'production' ? '持續運作 · 最高 5 次 / 小時' : rate ? '試行剩餘 ' + rate.remaining + ' / 120 筆' : ''}${rate?.progress ? '<br>有效觀察 ' + rate.progress.elapsedHours?.toFixed(1) + 'h · 暫停 ' + rate.progress.pausedHours?.toFixed(1) + 'h' : ''}${p?.recovery ? '<br>恢復驗證 ' + p.recovery.successes + ' / ' + p.recovery.requiredSuccesses + ' · 24h 探查 ' + p.recovery.used + ' / ' + p.recovery.limit : ''}</div>
     <div class="status-node-source">24h 成功 / 拒絕<b>${node.last24h.successfulRequests} / ${node.last24h.refused}</b>已提供 ${node.contribution.domains} 站${latest ? '<br><a href="' + (node.id === 'local' ? '/site/' + html(latest.domain) + '/' : '/api/v1/contributors/' + html(latest.domain) + '?month=' + latest.month) + '">' + monthLabel(latest.month) + ' · ' + html(latest.domain) + '</a>' : ''}</div></div></td></tr></tbody>`;
     })
     .join('');

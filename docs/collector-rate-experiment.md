@@ -129,3 +129,32 @@ active sources、send cursor、沒有pending，worker與來源心跳健康，來
 不更動其他設定；正式 worker 的正常計時器自行取得合法任務，操作工具不抓取、
 不預留、不取得permit。新輪期限到後回基準且不標試行請求，正常派工與監看仍繼續。
 `rateExperiment.phase` 依當次時間與新輪 expires_at 顯示 running 或 expired。
+
+## 正式自動調速（2026-11-21）
+
+使用者授權部署後，既有 `rate-20261121-v1` 可由有界試行轉成正式政策。
+`collector_rate_trials.production_at` 保存明確採用時間。原 started_at/expires_at、
+各來源 request_limit、階段、樣本游標與事件均保留，不另開試行、不重置任何使用量。
+正式模式不再受48小時與120筆試行限制；status 的 mode=production，當前 expires_at /
+expiresAt、requestLimitPerSource / requestLimit / remaining 為 null，原期限另以
+originalTrialExpiresAt 提供。既有 rateExperiment、rateTrialId metadata 名稱為相容欄位，
+正式請求仍保存政策ID與階段以延續有效樣本，不代表開啟新試行。
+
+只有 worker 依原4/4/6小時、6/8/16個有效不同網域等門檻逐級升速。
+每來源仍最高5/h、至少800秒。拒絕、三筆連續error或有效產出下降仍回基準並凍結升速；
+正常基準派工在合法時間繼續，恢復探查仍5/24h。來源隔離、group/global hold、
+Retry-After、provider/node backoff、rolling使用量、claims/affinity及已退出blog全部保留。
+凍結不會因舊期限經過或正式化自行解除；無資料產出不升速。
+
+操作工具預設唯讀預覽，apply 僅在allocator lock內更新選定政策的production_at，
+每來源追加adopt事件。要求continuous distributed、原基準、精確active來源與send cursor、
+無pending、選定未到期政策尚未正式化。此工具不抓資料、不派工、不升速、不清退避。
+
+```sh
+node --env-file=.env tools/adopt-collector-rate-production.ts \
+  --policy=rate-20261121-v1 --expected-last-send=<最新游標> \
+  --node=local --node=sky-mini --node=sky-mint [--apply]
+```
+
+原每小時唯讀監看持續，報告正式模式、實際速率、有效樣本與新決策，不再以舊期限
+發到期通知或把null預算當成零額度；相容歷史試行仍有原先截止與預算規則。

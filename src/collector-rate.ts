@@ -10,7 +10,8 @@ export const RATE_STAGES = [
   { hourly: 4, spacing: 1000, hours: 6, useful: 16 },
   { hourly: COLLECTOR_MAX_HOURLY, spacing: COLLECTOR_MIN_SPACING, hours: 6, useful: 24 },
 ] as const;
-type Trial = { trial_id: string; started_at: Date; expires_at: Date };
+type Trial = { trial_id: string; started_at: Date; expires_at: Date; production_at?: Date | null };
+const trialSql = 'SELECT trial_id,started_at,expires_at,production_at FROM collector_rate_trials WHERE trial_id=?';
 type NodeState = {
   node_id: string;
   phase: string;
@@ -139,9 +140,7 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
       await conn.commit();
       return;
     }
-    let [trial] = await rows<Trial>(conn, 'SELECT trial_id,started_at,expires_at FROM collector_rate_trials WHERE trial_id=?', [
-      config.rateTrial,
-    ]);
+    let [trial] = await rows<Trial>(conn, trialSql, [config.rateTrial]);
     if (!trial) {
       if (control.expires_at <= now) {
         await conn.commit();
@@ -218,8 +217,8 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
           .every((s) => s.outcome === 'error')
       )
         reason = 'three-consecutive-errors';
-      else if (now >= trial.expires_at) reason = 'trial-expired';
-      else if (tagged.length >= state.request_limit) reason = 'trial-request-budget';
+      else if (!trial.production_at && now >= trial.expires_at) reason = 'trial-expired';
+      else if (!trial.production_at && tagged.length >= state.request_limit) reason = 'trial-request-budget';
       else if (
         state.stage > 0 &&
         !block.blocked &&
@@ -292,9 +291,7 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
     experiment: null as null | Record<string, unknown>,
   };
   if (!config.rateTrial || !config.distributedCollectors || !config.collectorNode) return baseline;
-  const [trial] = await rows<Trial>(pool, 'SELECT trial_id,started_at,expires_at FROM collector_rate_trials WHERE trial_id=?', [
-    config.rateTrial,
-  ]);
+  const [trial] = await rows<Trial>(pool, trialSql, [config.rateTrial]);
   if (!trial) return baseline;
   const [state] = await rows<NodeState>(pool, stateSql + ' AND node_id=?', [trial.trial_id, config.collectorNode]);
   if (!state) return baseline;
@@ -303,14 +300,13 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
   const reduced = state.phase === 'reduced';
   const assessed = reduced ? samples.filter((s) => s.id > state.stage_start_send_id) : samples;
   const [backoff] = await rows<{ phase: string }>(pool, 'SELECT phase FROM collector_backoff WHERE node_id=?', [config.collectorNode]);
-  const withinTrial =
+  const withinPolicy =
     config.hourlyBudget === state.baseline_hourly &&
     config.minIntervalSeconds === state.baseline_spacing &&
     ['observing', 'reduced'].includes(state.phase) &&
-    now < trial.expires_at &&
-    count < state.request_limit &&
+    (!!trial.production_at || (now < trial.expires_at && count < state.request_limit)) &&
     !assessed.some(refused);
-  const eligible = withinTrial && (!backoff || backoff.phase === 'closed');
+  const eligible = withinPolicy && (!backoff || backoff.phase === 'closed');
   const stage = eligible ? Math.max(0, Math.min(RATE_STAGES.length - 1, state.stage)) : 0;
   const setting = RATE_STAGES[stage];
   const cohort = samples.filter((s) => s.trial === trial.trial_id && s.id > state.stage_start_send_id && Number(s.stage) === state.stage);
@@ -322,11 +318,13 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
     minIntervalSeconds: stage ? setting.spacing : Math.max(config.minIntervalSeconds, state.baseline_spacing, COLLECTOR_MIN_SPACING),
     experiment: {
       id: trial.trial_id,
+      mode: trial.production_at ? 'production' : 'trial',
+      productionAt: trial.production_at ?? null,
       phase: eligible
         ? reduced
           ? 'reduced'
           : 'observing'
-        : withinTrial && reduced
+        : withinPolicy && reduced
           ? 'recovery-required'
           : state.phase === 'observing'
             ? 'baseline-only'
@@ -336,7 +334,8 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
       plannedStage: reduced ? state.stage : null,
       promotionFrozen: reduced,
       startedAt: trial.started_at,
-      expiresAt: trial.expires_at,
+      expiresAt: trial.production_at ? null : trial.expires_at,
+      originalTrialExpiresAt: trial.expires_at,
       stageStartedAt: state.stage_started_at,
       stageStartSendId: state.stage_start_send_id,
       reason: state.reason,
@@ -360,11 +359,11 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
         reduced || state.observation_paused_at
           ? null
           : new Date(state.stage_started_at.getTime() + Number(state.observation_paused_ms) + RATE_STAGES[stage].hours * HOUR),
-      requestLimit: state.request_limit,
+      requestLimit: trial.production_at ? null : state.request_limit,
       requests: count,
-      remaining: Math.max(0, state.request_limit - count),
-      // Recovery still consumes the original, finite trial budget after operator reduction.
-      tagRequests: reduced ? withinTrial : eligible,
+      remaining: trial.production_at ? null : Math.max(0, state.request_limit - count),
+      // Production keeps the existing sample metadata for continuity, without a trial budget.
+      tagRequests: reduced ? withinPolicy : eligible,
       maxHourly: COLLECTOR_MAX_HOURLY,
       minimumSpacingSeconds: COLLECTOR_MIN_SPACING,
       nextStage: !reduced && stage < RATE_STAGES.length - 1 ? RATE_STAGES[stage + 1] : null,
@@ -376,16 +375,17 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
 
 export async function rateTrialStatus(pool: Pool, config: RunConfig, now = new Date()) {
   if (!config.rateTrial) return null;
-  const [trial] = await rows<Trial>(pool, 'SELECT trial_id,started_at,expires_at FROM collector_rate_trials WHERE trial_id=?', [
-    config.rateTrial,
-  ]);
-  if (!trial) return { id: config.rateTrial, phase: 'not-started', started_at: null, expires_at: null, stages: RATE_STAGES };
+  const [trial] = await rows<Trial>(pool, trialSql, [config.rateTrial]);
+  if (!trial) return { id: config.rateTrial, mode: 'trial', phase: 'not-started', started_at: null, expires_at: null, stages: RATE_STAGES };
   return {
     ...trial,
-    phase: now >= trial.expires_at ? 'expired' : 'running',
+    mode: trial.production_at ? 'production' : 'trial',
+    originalTrialExpiresAt: trial.expires_at,
+    expires_at: trial.production_at ? null : trial.expires_at,
+    phase: !trial.production_at && now >= trial.expires_at ? 'expired' : 'running',
     stages: RATE_STAGES,
     maximumSources: 3,
-    requestLimitPerSource: 120,
+    requestLimitPerSource: trial.production_at ? null : 120,
     events: await rows(
       pool,
       'SELECT node_id,at,from_stage,to_stage,action,reason,metrics FROM collector_rate_events WHERE trial_id=? ORDER BY id DESC LIMIT 24',

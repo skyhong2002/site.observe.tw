@@ -44,8 +44,12 @@ export async function startCollectorRateTrial(
       [options.previousTrialId],
     );
     require(previous && previous.expires_at <= now, 'previous trial must have expired');
-    require((await rows(conn, 'SELECT trial_id FROM collector_rate_trials WHERE trial_id=? OR expires_at>?', [options.trialId, now]))
-      .length === 0, 'trial already exists or another trial is unexpired');
+    require((
+      await rows(conn, 'SELECT trial_id FROM collector_rate_trials WHERE trial_id=? OR expires_at>? OR production_at IS NOT NULL', [
+        options.trialId,
+        now,
+      ])
+    ).length === 0, 'trial already exists or another trial is unexpired');
     const [last] = await rows<{ id: number; pending: number }>(
       conn,
       "SELECT COALESCE(MAX(id),0) AS id,COALESCE(SUM(outcome='pending'),0) AS pending FROM sends",
