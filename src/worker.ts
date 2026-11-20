@@ -118,7 +118,7 @@ const scheduleNode = async (node: string, idle = false) => {
     collectorEnabled(pool, node),
     collectorControl(pool),
   ]);
-  const schedule = collectorSchedule(policy, gate, enabled, control.expires_at, now);
+  const schedule = collectorSchedule(policy, gate, enabled, control.expires_at, now, !!control.continuous_at);
   const next = schedule.restartAt
     ? new Date(Math.max(now.getTime() + 1000, Date.parse(schedule.restartAt), idle ? nextRun(now).getTime() : 0))
     : null;

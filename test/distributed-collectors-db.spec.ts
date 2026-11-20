@@ -1,4 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { continueCollectorDispatch } from '../src/collector-continuation.ts';
+import { collectorSchedule } from '../src/collector-schedule.ts';
 import { reviewLegacyScope } from '../src/collector-scope-review.ts';
 import { claimContributorJob } from '../src/contributor-jobs.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
@@ -222,6 +224,49 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
       for (let i = 0; i < 20; i++)
         await pool.query("INSERT INTO sends(domain,at,outcome,node_id) VALUES (?,?,'no-data',?)", ['x.tw', at, node]);
     expect((await advanceCollectorMode(pool, base(), at)).promoted_at).toBeNull();
+  });
+  it('continues dispatch after the original expiry only on explicit authorization, preserving protection state', async () => {
+    await pool.query('UPDATE collector_control SET expires_at=?', [at]);
+    const expectedExpiresAt = at.toISOString();
+    expect(await continueCollectorDispatch(pool, { expectedExpiresAt, now: at })).toHaveProperty('applied', false);
+    expect(await collectorGate(pool, config('local'), at)).toHaveProperty('reason', 'distributed-canary-expired');
+    await pool.query("INSERT INTO sends(domain,at,outcome,node_id) VALUES ('history.tw',?,'ok','local')", [at]);
+    const retryAt = new Date(at.getTime() + 8 * 3600000);
+    await refuseProvider(pool, config('node-a'), new TrafficFetchError(429, 'refused', retryAt), at);
+    await pool.query("INSERT INTO collector_holds VALUES ('all','shared-provider-refusal',NULL,?,NULL)", [at]);
+    await pool.query("INSERT INTO collector_claims(domain,node_id,until_at,affinity) VALUES ('retired.tw','retired',?,1)", [retryAt]);
+    const before = await Promise.all(
+      ['sends', 'collector_backoff', 'collector_holds', 'collector_claims', 'collector_groups'].map((t) =>
+        rows(pool, `SELECT * FROM ${t}`),
+      ),
+    );
+    await expect(continueCollectorDispatch(pool, { expectedExpiresAt: retryAt.toISOString(), apply: true })).rejects.toThrow(
+      'exact original expiry',
+    );
+    await continueCollectorDispatch(pool, { expectedExpiresAt, apply: true, now: at });
+    const status = await distributedStatus(pool, base(), at);
+    expect(status).toMatchObject({ continuousAt: at, expiresAt: at, dispatchExpiresAt: null, activeNodes: ['local', 'node-a'] });
+    expect(await collectorGate(pool, config('local'), retryAt)).toHaveProperty('reason', 'shared-provider-refusal');
+    expect(
+      await Promise.all(
+        ['sends', 'collector_backoff', 'collector_holds', 'collector_claims', 'collector_groups'].map((t) =>
+          rows(pool, `SELECT * FROM ${t}`),
+        ),
+      ),
+    ).toEqual(before);
+    // A continuation authorizes time beyond expiry, never clearing a hold or bypassing provider recovery.
+    await pool.query('DELETE FROM collector_holds');
+    expect(await collectorGate(pool, config('local'), at)).toBeNull();
+    const policy = await fetchPolicy(pool, config('node-a'), at);
+    expect(collectorSchedule(policy, null, true, at, at, true)).toMatchObject({
+      automaticRestart: true,
+      restartAt: retryAt.toISOString(),
+      expiresAt: null,
+    });
+    expect((await distributedStatus(pool, base(), at))?.policies.some((p) => p.node === 'retired')).toBe(false);
+    // The original authorization timestamp is idempotent across repeated requests.
+    await continueCollectorDispatch(pool, { expectedExpiresAt, apply: true, now: retryAt });
+    expect((await distributedStatus(pool, base(), at))?.continuousAt).toEqual(at);
   });
   it('blocks unscoped manual runners and leaves the third node staged until observation passes', async () => {
     const request = vi.fn();

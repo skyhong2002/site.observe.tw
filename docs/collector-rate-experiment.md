@@ -72,3 +72,33 @@ targetFieldsAdded/targetVisitsAdded/targetBecameComplete。
 
 回退前先停新派工並等待已知任務；關掉此旗標只回基準，不得清除node/group/global hold。
 需要回更早程式時，使用仍理解分散scope的版本，不能回到忽略節點退避的舊worker。
+
+## Continuous dispatch authorization
+
+Normal dispatch can continue beyond the original distributed canary expiry only
+when an operator explicitly records `collector_control.continuous_at`:
+
+```
+node --env-file=.env tools/continue-collector-dispatch.ts --expected-expiry=2026-11-20T07:15:07.503Z
+node --env-file=.env tools/continue-collector-dispatch.ts --expected-expiry=2026-11-20T07:15:07.503Z --apply
+```
+
+The first command previews the change under the allocator lock in a read-only
+transaction; the second records the authorization. Repeated application retains
+the first authorization timestamp. A changed mode or original expiry fails closed.
+The additive migration defaults to no authorization, preserving the existing
+expiry gate for installations that have not opted in.
+
+`distributed.expiresAt` continues to report the original canary deadline.
+`distributed.continuousAt` records this explicit authorization, while
+`distributed.dispatchExpiresAt` and each node schedule's `expiresAt` are null for
+ongoing dispatch. Node schedules still merge all applicable deadlines, including
+provider Retry-After; uncleared shared holds still require review. A null dispatch
+expiry does not grant a permit or override any other gate.
+
+The bounded rate experiment keeps its ID, original deadline, sample history and
+120-request budget per source. After its deadline, ordinary requests use the
+existing baseline (currently 2/h and at least 2000 seconds), without trial tags.
+No backoff, recovery counter, rolling usage, affinity, node configuration or hold
+is reset by continuation. Retired contributors remain disabled. The normal worker
+clocks resume only at legal times; this tool never fetches or reserves a domain.

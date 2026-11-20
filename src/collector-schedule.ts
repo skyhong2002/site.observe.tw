@@ -7,6 +7,7 @@ export function collectorSchedule(
   enabled: boolean,
   expiresAt: Date | null,
   now = new Date(),
+  continuous = false,
 ) {
   const dates = [
     policy.resumeAt,
@@ -20,7 +21,7 @@ export function collectorSchedule(
   const notBeforeAt = new Date(Math.max(now.getTime(), ...dates.map((s) => Date.parse(s))));
   const reviewRequired = !!gate && (!gate.resumeAt || !gate.reason.startsWith('group-hourly-limit:'));
   const disabled = !enabled || policy.reason === 'disabled';
-  const expired = !expiresAt || expiresAt <= now || notBeforeAt >= expiresAt;
+  const expired = !continuous && (!expiresAt || expiresAt <= now || notBeforeAt >= expiresAt);
   return {
     scope: 'node' as const,
     notBeforeAt: dates.length ? notBeforeAt.toISOString() : null,
@@ -28,6 +29,6 @@ export function collectorSchedule(
     automaticRestart: !disabled && !expired && !reviewRequired,
     reviewRequired,
     reason: disabled ? 'disabled' : expired ? 'distributed-canary-expired' : (gate?.reason ?? policy.reason),
-    expiresAt: expiresAt?.toISOString() ?? null,
+    expiresAt: continuous ? null : (expiresAt?.toISOString() ?? null),
   };
 }

@@ -51,5 +51,11 @@ describe('independent collector clocks', () => {
       collectorSchedule(policy, { reason: 'shared-provider-refusal', resumeAt: '2026-11-20T02:00:00Z' }, true, expires, now),
     ).toMatchObject({ restartAt: null, notBeforeAt: '2026-11-20T02:00:00.000Z', reviewRequired: true });
     expect(collectorSchedule(policy, null, true, new Date('2026-11-20T00:30:00Z'), now).restartAt).toBeNull();
+    expect(collectorSchedule(policy, null, true, now, now, true)).toMatchObject({ restartAt: '2026-11-20T01:00:00.000Z', expiresAt: null });
+    expect(collectorSchedule(policy, null, false, now, now, true).restartAt).toBeNull();
+    expect(collectorSchedule(policy, { reason: 'shared-provider-refusal', resumeAt: null }, true, now, now, true)).toMatchObject({
+      restartAt: null,
+      reviewRequired: true,
+    });
   });
 });

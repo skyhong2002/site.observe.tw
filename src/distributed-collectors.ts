@@ -12,9 +12,9 @@ export const distributedEnabled = () => process.env.TRAFFIC_DISTRIBUTED_COLLECTO
 export const collectorIds = () => ['local', ...(communityEnabled() ? configuredNodes().filter((n) => contributorTrust()[n] > 0) : [])];
 const initialIds = () =>
   (process.env.TRAFFIC_COLLECTOR_CANARY_NODES ?? 'local,sky-mini').split(',').filter((n) => collectorIds().includes(n));
-type Control = { mode: string; activated_at: Date | null; expires_at: Date | null; promoted_at: Date | null };
+type Control = { mode: string; activated_at: Date | null; expires_at: Date | null; promoted_at: Date | null; continuous_at: Date | null };
 export const collectorControl = async (pool: Pool) =>
-  (await rows<Control>(pool, 'SELECT mode,activated_at,expires_at,promoted_at FROM collector_control WHERE id=1'))[0];
+  (await rows<Control>(pool, 'SELECT mode,activated_at,expires_at,promoted_at,continuous_at FROM collector_control WHERE id=1'))[0];
 export async function collectorEnabled(pool: Pool, node: string) {
   const control = await collectorControl(pool);
   return control?.mode === 'distributed' && (control.promoted_at ? collectorIds() : initialIds()).includes(node);
@@ -61,7 +61,8 @@ async function advanceModeLocked(pool: Pool, config: RunConfig, now: Date) {
 export async function collectorGate(pool: Pool, config: RunConfig, now = new Date()) {
   const control = await collectorControl(pool);
   if (control?.mode !== 'distributed') return { reason: 'legacy-recovery-drain', resumeAt: null };
-  if (!control.expires_at || control.expires_at <= now) return { reason: 'distributed-canary-expired', resumeAt: null };
+  if (!control.continuous_at && (!control.expires_at || control.expires_at <= now))
+    return { reason: 'distributed-canary-expired', resumeAt: null };
   const groups = await rows<{ group_id: string; hourly_limit: number }>(
     pool,
     'SELECT group_id,hourly_limit FROM collector_groups WHERE node_id=?',
@@ -202,7 +203,7 @@ export async function distributedStatus(pool: Pool, config: RunConfig, now = new
       scope: 'node',
       policy,
       gate,
-      schedule: collectorSchedule(policy, gate, enabled, control.expires_at, now),
+      schedule: collectorSchedule(policy, gate, enabled, control.expires_at, now, !!control.continuous_at),
     });
   }
   return {
@@ -210,6 +211,8 @@ export async function distributedStatus(pool: Pool, config: RunConfig, now = new
     mode: control.mode,
     activatedAt: control.activated_at,
     expiresAt: control.expires_at,
+    continuousAt: control.continuous_at,
+    dispatchExpiresAt: control.continuous_at ? null : control.expires_at,
     promotedAt: control.promoted_at,
     activeNodes: active,
     policies,

@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { continueCollectorDispatch } from '../src/collector-continuation.ts';
 import { reviewIndependentPacing } from '../src/collector-pacing-review.ts';
 import { advanceRateTrial, collectorRatePolicy, freezeRateNode, rateTrialStatus } from '../src/collector-rate.ts';
 import { reduceRateAfter429 } from '../src/collector-rate-reduction.ts';
@@ -68,6 +69,37 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
         JSON.stringify({ rateTrialId: 'rate-test', rateStage: stage, targetFieldsAdded: options.added ?? 1, ...options.extra }),
       ]);
   };
+  it('ends the bounded trial while explicitly continued normal dispatch stays at baseline without trial tagging', async () => {
+    await sample('local', 0, 6, later(1));
+    await advanceRateTrial(pool, base(), ['local', 'node-a'], later(4));
+    const before = await rows(pool, 'SELECT trial_id,started_at,expires_at FROM collector_rate_trials');
+    await continueCollectorDispatch(pool, { expectedExpiresAt: later(48).toISOString(), apply: true, now: later(47) });
+    expect(await rows(pool, 'SELECT trial_id,started_at,expires_at FROM collector_rate_trials')).toEqual(before);
+    await advanceRateTrial(pool, base(), ['local', 'node-a'], later(49));
+    expect(await collectorGate(pool, config(), later(49))).toBeNull();
+    expect(await collectorRatePolicy(pool, config(), later(49))).toMatchObject({
+      hourlyBudget: 2,
+      minIntervalSeconds: 2000,
+    });
+    await pool.query("INSERT INTO watches(requester,domain,kind,requested_at) VALUES ('tag','continued.tw','watch',?)", [later(49)]);
+    const request = vi.fn(
+      async () =>
+        new Response(
+          JSON.stringify({
+            SiteName: 'continued.tw',
+            EstimatedMonthlyVisits: { '2026-10-01': 12345 },
+            Engagments: { Year: '2026', Month: '10' },
+          }),
+        ),
+    ) as typeof fetch;
+    expect(await runOnce(pool, { config: config(), request, now: () => later(49) })).toMatchObject({ sent: 1, ok: 1 });
+    const [send] = await rows<{ trial: string | null }>(
+      pool,
+      "SELECT JSON_VALUE(response_meta,'$.rateTrialId') AS trial FROM sends WHERE domain='continued.tw'",
+    );
+    expect(send.trial).toBeNull();
+    expect(await rows(pool, 'SELECT trial_id,started_at,expires_at FROM collector_rate_trials')).toEqual(before);
+  });
   it('does not promote on time alone, zero-request heartbeats or HTTP 200 without observed progress', async () => {
     await sample('local', 0, 8, later(1), { added: 0 });
     await advanceRateTrial(pool, base(), ['local', 'node-a'], later(5));
