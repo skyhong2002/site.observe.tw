@@ -184,7 +184,9 @@ export const METHOD_LINK = '<a class="method-link" href="#method">本頁的資�
 export function siteHeader(nav: Nav) {
   return `<a class="skip-link" href="#main">跳至主要內容</a><header class="site"><div class="wrap site-inner"><a class="brand" href="/">${BRAND}</a><nav class="site-nav" aria-label="主要導覽">${NAV.map(
     ([href, label, keys]) => `<a href="${href}"${nav && keys.includes(nav) ? ' class="on" aria-current="true"' : ''}>${label}</a>`,
-  ).join('')}</nav><div class="site-tools">${THEME_TOGGLE}<span class="who"><!--who--></span></div></div></header>`;
+  ).join(
+    '',
+  )}</nav><form class="site-search search-field" action="/status/collection/" method="get" role="search" aria-label="全站網站搜尋"><input type="search" name="q" aria-label="搜尋網站名稱或網域" placeholder="搜尋網站名稱或網域" autocomplete="off" maxlength="500" required><button type="submit" aria-label="搜尋網站">${searchIcon}</button></form><div class="site-tools">${THEME_TOGGLE}<span class="who"><!--who--></span></div></div></header>`;
 }
 
 export const TRAFFIC_METHOD = `<p>流量是 Similarweb 對整個網域的每月造訪估算，數字後的 k、m、b 分別代表千、百萬、十億次（公開資料兩位有效數字，管理員可查看完整資料；其他使用者每次篩選最多顯示 30 個網站）；不是 page views 或不重複讀者。搜尋S＝造訪 × 自然搜尋占比（不含付費搜尋），AI＝造訪 × GenAI 導流占比，與 GeneHong「<a href="${SHEET_URL}">Similar Web</a>」試算表的算法相同。</p>
@@ -1822,10 +1824,12 @@ const WATCH_TAG_SCRIPT = `<script>
   const search = form.querySelector('[data-tag-search]');
   const status = form.querySelector('[data-tag-count]');
   const empty = form.querySelector('[data-tag-empty]');
+  const error = form.querySelector('[data-tag-error]');
   const options = [...form.querySelectorAll('.watch-tag')];
+  const wide = matchMedia('(min-width: 900px)');
   const normalize = (value) => value.normalize('NFKC').trim().toLocaleLowerCase();
   const refresh = () => {
-    const query = normalize(search.value);
+    const query = wide.matches ? '' : normalize(search.value);
     let selected = 0, matches = 0;
     for (const option of options) {
       const { checked, value } = option.control;
@@ -1836,18 +1840,19 @@ const WATCH_TAG_SCRIPT = `<script>
     }
     status.textContent = '已選 ' + selected + ' 個標籤';
     empty.hidden = !query || matches > 0;
-    search.setCustomValidity('');
+    if (selected) error.textContent = '';
   };
   search.addEventListener('input', refresh);
   search.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.isComposing) event.preventDefault();
   });
   form.addEventListener('change', refresh);
+  wide.addEventListener('change', refresh);
   form.addEventListener('submit', (event) => {
     if (options.some((option) => option.control.checked)) return;
     event.preventDefault();
-    search.setCustomValidity('請選擇至少一個標籤。');
-    search.reportValidity();
+    error.textContent = '請選擇至少一個標籤。';
+    (wide.matches ? options[0]?.control : search)?.focus();
   });
   search.hidden = false;
   status.hidden = false;
@@ -1917,7 +1922,8 @@ ${sortCell('l', w.lastSuccessAt?.toISOString() ?? null, state(w))}${sortCell('l'
 <fieldset class="watch-tag-picker"><legend>標籤 <small>共 ${tagChoices.length} 個</small></legend>
 <input data-tag-search type="search" aria-label="搜尋標籤" placeholder="搜尋標籤" autocomplete="off" hidden>
 <div class="watch-tag-options">${tagChoices.map(([tag, count]) => `<label class="chip-filter watch-tag"><input type="checkbox" class="sr-only" name="tag" value="${html(tag)}">${html(tag)}<span aria-hidden="true">${count.toLocaleString('zh-TW')}</span></label>`).join('')}</div>
-<p class="watch-tag-empty" data-tag-empty hidden>沒有符合的標籤。</p></fieldset>
+<p class="watch-tag-empty" data-tag-empty hidden>沒有符合的標籤。</p>
+<p class="watch-tag-error" data-tag-error role="alert"></p></fieldset>
 <div class="watch-submit"><button type="submit" class="primary"${tagChoices.length ? '' : ' disabled'}>加入追蹤</button><span data-tag-count role="status" hidden></span></div></form>${WATCH_TAG_SCRIPT}`
     : `<p class="flash">僅限指定管理員加入或移除網域。${loginEnabled && !signedIn ? '管理員請<a href="/auth/google?next=/watch/">登入</a>。' : ''}</p>`;
   const listSection = list
@@ -1933,7 +1939,7 @@ ${sortCell('l', w.lastSuccessAt?.toISOString() ?? null, state(w))}${sortCell('l'
     {
       title: '追蹤網域',
       dek: '加入網站並定期更新流量資料',
-      toolbar: `<form class="toolbar-form" method="get" action="/status/collection/">${domainSearch('', '搜尋收集進度')}${unupdatedFilter()}</form>`,
+      toolbar: `<form class="toolbar-form" method="get" action="/status/collection/">${unupdatedFilter(false, true)}<noscript><button type="submit">套用</button></noscript></form>`,
     },
     `${flash ? `<p class="flash">${displayHtml(flash)}</p>` : ''}${form}
 <section class="block"><h2>手動追蹤<small>${manual.length} 個</small></h2>${table(head, manual.map((w) => rowHtml(w, !!editor)).join(''), '還沒有手動加入的網域。', cols)}</section>

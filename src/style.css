@@ -247,7 +247,7 @@ p.body {
   min-height: 60px;
   display: flex;
   align-items: center;
-  gap: 44px;
+  gap: 24px;
 }
 .brand {
   display: inline-flex;
@@ -289,11 +289,11 @@ p.body {
   font-weight: 600;
 }
 .site-tools {
-  margin-left: auto;
   display: flex;
   gap: 20px;
   align-items: center;
   font-size: 13px;
+  flex: none;
 }
 .site-tools .who {
   color: var(--muted);
@@ -594,6 +594,25 @@ main.wrap {
 }
 .search-field input::-webkit-search-cancel-button {
   display: none;
+}
+.site-search.search-field {
+  flex: 0 1 16rem;
+  margin-inline-start: auto;
+  gap: 4px;
+  padding-inline: 12px 4px;
+}
+.site-search button {
+  display: grid;
+  place-items: center;
+  flex: 0 0 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+  background: transparent;
+}
+.site-search button:hover {
+  color: var(--accent);
 }
 .search-field button {
   flex: none;
@@ -1679,8 +1698,16 @@ form.inline {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.watch-tag-empty {
+.watch-tag-empty,
+.watch-tag-error {
   margin: 6px 0 0;
+}
+.watch-tag-error {
+  color: var(--down);
+  font-size: 13px;
+}
+.watch-tag-error:empty {
+  margin: 0;
 }
 .watch-submit {
   display: flex;
@@ -1689,6 +1716,22 @@ form.inline {
 }
 .watch-form button {
   min-height: 44px;
+}
+@media (min-width: 900px) {
+  .watch-form {
+    max-width: none;
+  }
+  .watch-url {
+    max-width: 46rem;
+  }
+  .watch-form [data-tag-search] {
+    display: none;
+  }
+  .watch-tag-options {
+    max-height: none;
+    overflow: visible;
+    margin-top: 0;
+  }
 }
 @media (max-width: 600px) {
   .watch-tag-options {
@@ -2356,10 +2399,16 @@ svg .cross {
   }
   .site-tools {
     order: 1;
+    margin-inline-start: auto;
     gap: 16px;
   }
-  .site-nav {
+  .site-search.search-field {
     order: 2;
+    flex: 0 0 min(100%, 22rem);
+    margin-top: 6px;
+  }
+  .site-nav {
+    order: 3;
     width: 100%;
     gap: 22px;
     height: 32px;

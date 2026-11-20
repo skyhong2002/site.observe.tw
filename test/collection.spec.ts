@@ -443,8 +443,11 @@ describe.skipIf(!url)('monthly collection database', () => {
       await watch('z.tw');
       await save('z.tw', month, 100, null);
       const watchPage = await app.inject({ url: '/watch/', headers: { cookie } });
-      expect(watchPage.body).toContain('action="/status/collection/"');
-      expect(watchPage.body).toContain('搜尋收集進度');
+      const globalSearch = '<form class="site-search search-field" action="/status/collection/" method="get" role="search"';
+      expect(watchPage.body).toContain(globalSearch);
+      expect(watchPage.body).toContain('name="unupdated" value="1"');
+      expect((await app.inject('/')).body).toContain(globalSearch);
+      expect((await app.inject('/tag/')).body).toContain(globalSearch);
       const q = 'https://www.a.tw/news/';
       const search = await app.inject({ url: `/status/collection/?${new URLSearchParams({ q })}`, headers: { cookie } });
       expect(search.body).toContain('aria-label="a.tw 插隊"');

@@ -160,7 +160,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           );
         }
       }
-      await page.getByRole('searchbox', { name: '搜尋網站名稱或網域' }).fill('partial');
+      await page.locator('main').getByRole('searchbox', { name: '搜尋網站名稱或網域' }).fill('partial');
       await page.getByRole('button', { name: '查看', exact: true }).click();
       expect(await page.locator('#report-collection tbody tr').count()).toBe(1);
       expect(await page.locator('#report-collection thead th').count()).toBe(7);
