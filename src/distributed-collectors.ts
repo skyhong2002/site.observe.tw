@@ -216,6 +216,6 @@ export async function distributedStatus(pool: Pool, config: RunConfig, now = new
     holds: await rows(pool, 'SELECT scope_id,reason,until_at,created_at FROM collector_holds WHERE cleared_at IS NULL'),
     groups: await rows(pool, 'SELECT node_id,group_id,hourly_limit FROM collector_groups'),
     upstreamQuotaScope: 'unconfirmed',
-    rateExperiment: await rateTrialStatus(pool, config),
+    rateExperiment: await rateTrialStatus(pool, config, now),
   };
 }

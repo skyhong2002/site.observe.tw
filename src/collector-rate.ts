@@ -374,7 +374,7 @@ export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: Run
   };
 }
 
-export async function rateTrialStatus(pool: Pool, config: RunConfig) {
+export async function rateTrialStatus(pool: Pool, config: RunConfig, now = new Date()) {
   if (!config.rateTrial) return null;
   const [trial] = await rows<Trial>(pool, 'SELECT trial_id,started_at,expires_at FROM collector_rate_trials WHERE trial_id=?', [
     config.rateTrial,
@@ -382,7 +382,7 @@ export async function rateTrialStatus(pool: Pool, config: RunConfig) {
   if (!trial) return { id: config.rateTrial, phase: 'not-started', started_at: null, expires_at: null, stages: RATE_STAGES };
   return {
     ...trial,
-    phase: 'running',
+    phase: now >= trial.expires_at ? 'expired' : 'running',
     stages: RATE_STAGES,
     maximumSources: 3,
     requestLimitPerSource: 120,

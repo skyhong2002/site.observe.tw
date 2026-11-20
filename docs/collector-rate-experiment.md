@@ -9,7 +9,7 @@
 | 0：基準 | 2 | 2,000秒 | 4小時 | 6 |
 | 1 | 3 | 1,300秒 | 4小時 | 8 |
 | 2 | 4 | 1,000秒 | 6小時 | 16 |
-| 3：最高 | 6 | 650秒 | 不再升速 | — |
+| 3：最高 | 5 | 800秒 | 不再升速 | — |
 
 所有階段均每來源最多一個在途請求。每階段只升一級，不因停機經過很久而一次跳數級。
 每節點獨立達標；其他節點沒有產出不會阻擋已達標節點，也不自動借用其他來源的名額。
@@ -46,9 +46,10 @@ no-data、重複上傳或同一網域多次結果，都不能直接湊滿有效�
 達上限後停止加速、回原速率；後續正常基準請求不再標記為這個試行的樣本。
 這個上限限制試行，不代表正常收集服務一共只能抓120筆。
 
-試行最晚到原 `collector_control.expires_at`，且從開始起最多48h；本次不延長
-2026-11-20 15:15:07台北時間的外層canary期限。試行到期退回基準，外層canary到期仍停止新派工待檢視。
-監看與結果接收持續。重啟不能重置期限、階段、請求數或凍結狀態；不得換trial ID重開。
+原輪試行最晚到 `collector_control.expires_at`：2026-11-20 15:15:07台北時間，從開始起最多48h。
+試行到期退回基準；已明確授權 `continuous_at` 的正常基準派工繼續。
+服務重啟不能重置期限、階段、請求數或凍結狀態；不得自動換trial ID重開。
+使用者另外明確授權新輪時，依下述操作保留舊輪，再建立獨立的有界試行。
 
 ## 實作及觀測
 
@@ -102,3 +103,29 @@ existing baseline (currently 2/h and at least 2000 seconds), without trial tags.
 No backoff, recovery counter, rolling usage, affinity, node configuration or hold
 is reset by continuation. Retired contributors remain disabled. The normal worker
 clocks resume only at legal times; this tool never fetches or reserves a domain.
+
+
+## 2026-11-21 明確授權的新輪
+
+使用者要求重新開啟 2→3→4→5/h 的有界試行。新輪保留每來源120筆、
+共最多360筆及48小時上限，不延長原輪，不修改原 canary 或持續派工授權。
+先以 root .env 的舊 trial 選擇執行預覽：
+
+```
+node --env-file=.env tools/start-collector-rate-trial.ts --trial=rate-20261121-v1 --previous-trial=rate-20261118-v1 --expected-last-send=ID --node=local --node=sky-mini --node=sky-mint
+```
+
+檢閱具體預覽後，同參數加 `--apply`，在 allocator lock 與 transaction 內新增 trial、
+三個 stage0 node rows 與 start events；只會 INSERT 新輪資料。原輪、sends、
+claims/affinity、control、backoff、hold/group、rolling usage、恢復探查均保留。
+新輪只用自己開始後的新標記樣本，不能把舊成功拿來抵升速門檻。
+
+啟用要求：原輪已過期，continuous distributed dispatch 已授權，精確既有
+active sources、send cursor、沒有pending，worker與來源心跳健康，來源退避已關閉，
+沒有適用且未解除的共享hold。不得納入已退出來源，也不能重用已存在的 trial ID。
+新輪期限由 apply 時間起48小時計算。
+
+隨後只將 `TRAFFIC_COLLECTOR_RATE_TRIAL` 切換至新 ID，重新載入 web/worker。
+不更動其他設定；正式 worker 的正常計時器自行取得合法任務，操作工具不抓取、
+不預留、不取得permit。新輪期限到後回基準且不標試行請求，正常派工與監看仍繼續。
+`rateExperiment.phase` 依當次時間與新輪 expires_at 顯示 running 或 expired。
