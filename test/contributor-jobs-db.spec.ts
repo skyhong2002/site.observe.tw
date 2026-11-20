@@ -136,7 +136,7 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     expect($('#status-contributors tbody td')).toHaveLength(12);
     expect($('#status-contributors').attr('data-sortable')).toBeUndefined();
     expect(page).toContain('資料收集節點');
-    expect(page).toContain('尚未派工');
+    expect(page).toContain('等待派工');
     expect(page).toContain('class="l status-executor">sky-mini');
     expect(page).toContain(`/api/v1/contributors/a.tw?month=${month}`);
     expect(page).not.toContain(token);

@@ -3856,13 +3856,12 @@ a.tag:hover,
     margin-bottom: 3px;
   }
   .status-contributors .ns-row td:nth-child(3):before {
-    content: "最早重新開始";
+    content: "下一次時間";
   }
   .status-contributors .ns-row td:nth-child(4):before {
     content: "下一個網域";
   }
-  .status-contributors .ns-row td:nth-child(3) .ns-small,
-  .status-contributors .ns-row td:nth-child(4) .ns-small {
+  .status-contributors .ns-row td:nth-child(3) .ns-small {
     display: none;
   }
   .status-contributors .ns-small {

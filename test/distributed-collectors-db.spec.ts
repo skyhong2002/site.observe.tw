@@ -1,14 +1,18 @@
+import { load } from 'cheerio';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { continueCollectorDispatch } from '../src/collector-continuation.ts';
+import { collectorForecastStatus } from '../src/collector-forecast.ts';
 import { collectorSchedule } from '../src/collector-schedule.ts';
 import { reviewLegacyScope } from '../src/collector-scope-review.ts';
 import { claimContributorJob } from '../src/contributor-jobs.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
 import { advanceCollectorMode, collectorGate, collectorPermit, distributedStatus, reserveDomain } from '../src/distributed-collectors.ts';
 import { fetchPolicy } from '../src/fetch-policy.ts';
+import { statusPage } from '../src/pages.ts';
 import { backoffState, finishRecovery, refuseProvider } from '../src/provider-backoff.ts';
-import { runConfig, runOnce } from '../src/scheduler.ts';
+import { loadCandidates, runConfig, runOnce } from '../src/scheduler.ts';
 import { TrafficFetchError } from '../src/similarweb.ts';
+import { serviceStatus } from '../src/status.ts';
 
 const url = process.env.TRAFFIC_TEST_DB_URL;
 const at = new Date('2026-11-20T00:00:00Z');
@@ -267,6 +271,43 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     // The original authorization timestamp is idempotent across repeated requests.
     await continueCollectorDispatch(pool, { expectedExpiresAt, apply: true, now: retryAt });
     expect((await distributedStatus(pool, base(), at))?.continuousAt).toEqual(at);
+  });
+  it('previews cooling and ready nodes without reserving jobs, spending allowance, or changing backoff and affinity', async () => {
+    await pool.query("INSERT INTO collector_claims(domain,node_id,until_at,affinity) VALUES ('a.tw','retired',?,1)", [at]);
+    await pool.query("INSERT INTO watches(requester,domain,kind,requested_at) VALUES ('tag','c.tw','watch',?)", [at]);
+    await refuseProvider(pool, config('local'), new TrafficFetchError(429, 'refused', new Date(at.getTime() + 3600000)), at);
+    const tables = ['sends', 'collector_claims', 'collector_backoff', 'contributor_jobs', 'collector_control'];
+    const before = await Promise.all(tables.map((t) => rows(pool, `SELECT * FROM ${t}`)));
+    const state = (await distributedStatus(pool, base(), at))!;
+    const forecast = await collectorForecastStatus(pool, state, await loadCandidates(pool, base(), at), at);
+    expect(forecast.policies.find((n) => n.node === 'node-a')?.nextRequest).toMatchObject({ domain: 'b.tw', expectedAt: at.toISOString() });
+    expect(forecast.policies.find((n) => n.node === 'local')?.nextRequest).toMatchObject({
+      domain: 'c.tw',
+      expectedAt: new Date(at.getTime() + 3600000).toISOString(),
+    });
+    expect(await Promise.all(tables.map((t) => rows(pool, `SELECT * FROM ${t}`)))).toEqual(before);
+  });
+  it('shows time and a forecast domain during both cooldown and normal waiting, keeping a real reservation explicit', async () => {
+    await pool.query('INSERT INTO runs(started_at,finished_at,budget) VALUES (?,?,1)', [at, at]);
+    await pool.query("INSERT INTO contributor_nodes(source_node,source_version,last_seen_at) VALUES ('node-a','v2',?)", [at]);
+    await refuseProvider(pool, config('local'), new TrafficFetchError(429, 'refused', new Date(at.getTime() + 3600000)), at);
+    const state = await serviceStatus(pool, base(), at);
+    const $ = load(statusPage(state));
+    expect($('[data-node="local"] .ns-domain a').attr('href')).toBe('/site/b.tw/');
+    expect($('[data-node="node-a"] .ns-domain a').attr('href')).toBe('/site/a.tw/');
+    expect($('[data-node="local"]').text()).toContain('預計抓取');
+    expect($('[data-node="node-a"]').text()).toContain('預計抓取');
+    expect($('[data-node="local"]').text()).toContain('09:00:00');
+    expect($('[data-node="node-a"]').text()).toContain('08:00:00');
+    await pool.query("INSERT INTO sends(id,domain,at,outcome,node_id) VALUES (100,'reserved.tw',?,'pending','node-a')", [at]);
+    await pool.query(
+      "INSERT INTO contributor_jobs(send_id,source_node,domain,created_at,expires_at) VALUES (100,'node-a','reserved.tw',?,?)",
+      [at, new Date(at.getTime() + 45000)],
+    );
+    const inFlight = load(statusPage(await serviceStatus(pool, base(), at)));
+    expect(inFlight('[data-node="node-a"] .ns-domain a').attr('href')).toBe('/site/reserved.tw/');
+    expect(inFlight('[data-node="node-a"]').text()).toContain('已預留任務');
+    expect(inFlight('[data-node="node-a"]').text()).toContain('任務執行中');
   });
   it('blocks unscoped manual runners and leaves the third node staged until observation passes', async () => {
     const request = vi.fn();

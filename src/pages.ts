@@ -1587,17 +1587,22 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       const last = node.lastRequest,
         latest = node.contribution.latest;
       const pending = last?.outcome === 'pending' && !last.expired;
-      const start = !node.online
-        ? '節點離線，待連線'
-        : s?.reviewRequired
-          ? '待檢視，尚無重啟時間'
-          : s?.reason === 'distributed-canary-expired'
-            ? '試行到期，待檢視'
-            : s?.restartAt
-              ? nodeTime(s.restartAt)
-              : s?.reason === 'disabled'
-                ? '未啟用'
-                : '由排程安排';
+      const forecast = scoped?.nextRequest;
+      const nextDomain = pending ? last.domain : forecast?.domain;
+      const nextTime = pending ? last.requestedAt : (forecast?.expectedAt ?? s?.restartAt);
+      const start = nextTime
+        ? nodeTime(nextTime)
+        : !node.online
+          ? '節點離線，待連線'
+          : s?.reviewRequired
+            ? '待檢視，尚無重啟時間'
+            : s?.reason === 'distributed-canary-expired'
+              ? '試行到期，待檢視'
+              : s?.restartAt
+                ? nodeTime(s.restartAt)
+                : s?.reason === 'disabled'
+                  ? '未啟用'
+                  : '由排程安排';
       const interval = p?.minIntervalSeconds ?? policy.minIntervalSeconds,
         hourly = p?.hourly.limit ?? policy.hourly.limit;
       const rate = p?.rateExperiment as
@@ -1623,8 +1628,8 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
                 : '錯誤';
       return `<tbody data-node-group="${html(node.id)}"><tr class="status-node ns-row" data-node="${html(node.id)}"><th scope="row" class="ns-node"><span class="ns-name"><i class="ns-dot"></i>${node.id === 'local' ? '本機 local' : html(node.id)}</span><small class="ns-small">${node.online ? '在線' : '離線'}</small></th>
     <td><span class="ns-number">${hourly} 次 / 小時</span><small class="ns-small">至少間隔 ${Math.floor(interval / 60)} 分 ${interval % 60} 秒</small></td>
-    <td><span class="${s?.reviewRequired ? 'ns-warning' : 'ns-number'}">${pending ? '任務執行中' : start}</span><small class="ns-small">${s?.automaticRestart ? (p?.reason === 'provider-cooldown' ? '拒絕後冷卻 · 到時自動恢復驗證' : p?.reason === 'request-spacing' ? '正常間隔 · 自動排程' : '最早允許，自動依此節點排程') : s?.notBeforeAt ? '最早等待至 ' + nodeTime(s.notBeforeAt) : '重新開始時間待確認'}</small></td>
-    <td class="ns-domain">${pending ? html(last.domain) : '<span class="ns-muted">尚未派工</span>'}<small class="ns-small">${pending ? '已預留任務' : '尚無已預留任務'}</small></td>
+    <td><span class="${s?.reviewRequired ? 'ns-warning' : 'ns-number'}">${start}</span><small class="ns-small">${pending ? '任務執行中' : !node.online ? '待節點連線後抓取' : s?.automaticRestart ? (p?.reason === 'provider-cooldown' ? '拒絕後冷卻 · 到時自動恢復驗證' : p?.reason === 'request-spacing' ? '正常間隔 · 自動排程' : '最早允許，自動依此節點排程') : s?.notBeforeAt ? '最早等待至 ' + nodeTime(s.notBeforeAt) : '重新開始時間待確認'}</small></td>
+    <td class="ns-domain">${nextDomain ? '<a href="/site/' + html(nextDomain) + '/">' + html(nextDomain) + '</a>' : '<span class="ns-muted">等待派工</span>'}<small class="ns-small">${pending ? '已預留任務' : nextDomain ? '預計抓取' : '目前無可預估網域'}</small></td>
     <td class="num ns-total">${node.last24h.successfulRequests}</td><td class="ns-more"><button class="ns-expand" type="button" aria-label="展開 ${html(node.id)} 詳細資訊" aria-controls="${detailId}" aria-expanded="false">＋</button></td></tr>
     <tr id="${detailId}" class="ns-detail" hidden><td colspan="6"><div class="ns-detail-grid"><div>最近實際任務<b>${last ? '<a href="/site/' + html(last.domain) + '/">' + html(last.domain) + '</a>' : '尚無任務'}</b>${last ? time(last.requestedAt) + ' · ' + outcome + ' · HTTP ' + last.httpStatus : ''}<br>最近回報 ${time(node.lastSeenAt)}</div>
     <div>此節點試行<b>${rate ? 'stage ' + rate.stage + ' · ' + html(rate.phase) : '基準速率'}</b>${rate ? '試行剩餘 ' + rate.remaining + ' / 120 筆' : ''}${rate?.progress ? '<br>有效觀察 ' + rate.progress.elapsedHours?.toFixed(1) + 'h · 暫停 ' + rate.progress.pausedHours?.toFixed(1) + 'h' : ''}${p?.recovery ? '<br>恢復驗證 ' + p.recovery.successes + ' / ' + p.recovery.requiredSuccesses + ' · 24h 探查 ' + p.recovery.used + ' / ' + p.recovery.limit : ''}</div>
@@ -1651,8 +1656,8 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
         '</div>'
       : ''
   }
-  <div class="ns-box"><table id="status-contributors" class="ns-table" data-pin="none"><thead><tr><th>節點 / 連線</th><th>目前頻率上限</th><th>最早重新開始 · 台北時間</th><th>下一個網域</th><th>24h 成功</th><th aria-label="詳細資訊"></th></tr></thead>${nodeRows}</table></div>
-  <p class="ns-foot"><span>各節點獨立計時；最早允許時間不是逐站預約。已預留才顯示網域。</span></p></section>
+  <div class="ns-box"><table id="status-contributors" class="ns-table" data-pin="none"><thead><tr><th>節點 / 連線</th><th>目前頻率上限</th><th>下一次時間 · 台北時間</th><th>下一個網域</th><th>24h 成功</th><th aria-label="詳細資訊"></th></tr></thead>${nodeRows}</table></div>
+  <p class="ns-foot"><span>各節點獨立計時；預計網域依目前佇列推算，派工前更新。</span></p></section>
   <script>(()=>{const section=document.querySelector('.status-contributors');section?.addEventListener('click',e=>{const b=e.target.closest('.ns-expand');if(!b)return;const detail=document.getElementById(b.getAttribute('aria-controls'));detail.hidden=!detail.hidden;b.setAttribute('aria-expanded',String(!detail.hidden));b.textContent=detail.hidden?'＋':'−';});section?.querySelector('[data-node-search]')?.addEventListener('input',e=>{const term=e.target.value.toLowerCase();section.querySelectorAll('[data-node-group]').forEach(g=>{g.hidden=!g.dataset.nodeGroup.toLowerCase().includes(term)});});})();</script>`;
 
   // Keep provider outcomes separate from DB-only scheduler checks. A reservation is not a confirmed request.

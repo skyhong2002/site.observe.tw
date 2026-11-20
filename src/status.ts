@@ -1,4 +1,5 @@
 import { collectionMonth, loadCollection } from './collection.ts';
+import { collectorForecastStatus } from './collector-forecast.ts';
 import { contributorStatus } from './contributor-status.ts';
 import { cruxStatus, untrackedPopular } from './crux.ts';
 import { type Pool, rows } from './db.ts';
@@ -153,7 +154,8 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     untrackedPopular(pool, 5000),
     contributorStatus(pool, now, config),
   ]);
-  const distributed = await distributedStatus(pool, config, now);
+  const distributedState = await distributedStatus(pool, config, now);
+  const distributed = distributedState ? await collectorForecastStatus(pool, distributedState, candidates, now) : null;
   const activePolicies = distributed?.policies.filter((p) => p.enabled);
   const usable = activePolicies?.filter((p) => !p.gate);
   const effectivePolicy =

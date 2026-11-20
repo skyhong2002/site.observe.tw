@@ -1,3 +1,4 @@
+import { nextCollectorDomain } from './collector-domain.ts';
 import { collectorRatePolicy, freezeRateNode, rateTrialStatus } from './collector-rate.ts';
 import { collectorSchedule } from './collector-schedule.ts';
 import { communityEnabled, contributorTrust } from './contributor.ts';
@@ -105,11 +106,7 @@ export async function reserveDomain(pool: Pool, node: string, domains: string[],
     'SELECT domain,node_id,until_at,affinity FROM collector_claims',
   );
   const pending = await rows<{ domain: string }>(pool, "SELECT domain FROM sends WHERE outcome='pending'");
-  const domain = domains.find(
-    (d) =>
-      !pending.some((p) => p.domain === d) &&
-      !claims.some((c) => c.domain === d && (c.until_at > now || (c.affinity && c.node_id !== node))),
-  );
+  const domain = nextCollectorDomain(node, domains, claims, pending, now);
   if (!domain) return null;
   await pool.query(
     'INSERT INTO collector_claims(domain,node_id,until_at) VALUES (?,?,?) ON DUPLICATE KEY UPDATE node_id=VALUES(node_id),until_at=VALUES(until_at),send_id=NULL',
