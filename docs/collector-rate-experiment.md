@@ -158,3 +158,20 @@ node --env-file=.env tools/adopt-collector-rate-production.ts \
 
 原每小時唯讀監看持續，報告正式模式、實際速率、有效樣本與新決策，不再以舊期限
 發到期通知或把null預算當成零額度；相容歷史試行仍有原先截止與預算規則。
+
+## 明確授權新增正式來源
+
+新來源先以獨立ID與金鑰登記；不能借用、清除或重啟退出來源的身分。
+`enroll-production-collector.ts` 只在既有正式政策加入一個明確指定的新來源，
+新來源從stage0、2/h、2000秒與自己的空樣本起步，繼承相同升速門檻及5/h硬上限。
+原來源的階段、樣本、觀察時鐘、backoff、holds/groups、rolling使用量與affinity均保留。
+加入工具驗證原來源清單、新configured active清單、無歷史活動的新ID、精確send cursor及無pending，
+預設唯讀預覽，apply只新增該來源state及enroll事件，不派工、不抓資料。
+先完成節點主機存取與部署準備，再更新主站設定、加入政策並啟動原worker的正常排程。
+正式status的maximumSources依已明確加入政策的來源數回報，舊有界試行仍維持三來源上限。
+
+```sh
+node --env-file=.env tools/enroll-production-collector.ts \
+  --node=<新來源> --existing-node=local --existing-node=sky-mini --existing-node=sky-mint \
+  --expected-last-send=<最新游標> [--apply]
+```

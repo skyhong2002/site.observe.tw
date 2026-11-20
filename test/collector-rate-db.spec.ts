@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { continueCollectorDispatch } from '../src/collector-continuation.ts';
 import { reviewIndependentPacing } from '../src/collector-pacing-review.ts';
 import { advanceRateTrial, collectorRatePolicy, freezeRateNode, rateTrialStatus } from '../src/collector-rate.ts';
+import { enrollProductionCollector } from '../src/collector-rate-enrollment.ts';
 import { adoptCollectorRateProduction } from '../src/collector-rate-production.ts';
 import { reduceRateAfter429 } from '../src/collector-rate-reduction.ts';
 import { startCollectorRateTrial } from '../src/collector-rate-start.ts';
@@ -151,6 +152,57 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
         now: later(49),
       }),
     ).rejects.toThrow('another trial is unexpired');
+  });
+  it('enrolls exactly one new production source at baseline without resetting existing clocks, history or restrictions', async () => {
+    await adopt();
+    await pool.query('UPDATE collector_control SET promoted_at=?', [at]);
+    await pool.query(
+      "INSERT INTO collector_rate_nodes(trial_id,node_id,stage_started_at,stage_start_send_id,baseline_hourly,baseline_spacing) VALUES ('rate-test','node-b',?,0,2,2000)",
+      [at],
+    );
+    await sample('local', 0, 6, later(1));
+    await pool.query("UPDATE collector_rate_nodes SET stage=2 WHERE node_id='local'");
+    vi.stubEnv('TRAFFIC_CONTRIBUTOR_NODES', 'node-a,node-b,new-node');
+    vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', 'node-a:10,node-b:10,new-node:10');
+    const opts = { node: 'new-node', existingNodes: ['local', 'node-a', 'node-b'], expectedLastSendId: 6, now: later(3) };
+    const oldStates = await rows(pool, 'SELECT * FROM collector_rate_nodes');
+    const tables = [
+      'collector_control',
+      'collector_rate_trials',
+      'collector_backoff',
+      'collector_holds',
+      'collector_groups',
+      'collector_claims',
+      'sends',
+    ];
+    const before = await Promise.all(tables.map((t) => rows(pool, `SELECT * FROM ${t}`)));
+    expect(await enrollProductionCollector(pool, base(), opts)).toMatchObject({ applied: false, hourly: 2 });
+    expect(await rows(pool, "SELECT node_id FROM collector_rate_nodes WHERE node_id='new-node'")).toHaveLength(0);
+    await enrollProductionCollector(pool, base(), { ...opts, apply: true });
+    expect(await rows(pool, "SELECT * FROM collector_rate_nodes WHERE node_id<>'new-node'")).toEqual(oldStates);
+    expect(await Promise.all(tables.map((t) => rows(pool, `SELECT * FROM ${t}`)))).toEqual(before);
+    expect(await collectorRatePolicy(pool, config('new-node'), later(3))).toMatchObject({
+      hourlyBudget: 2,
+      minIntervalSeconds: 2000,
+      experiment: { mode: 'production', stage: 0, requests: 0, remaining: null, progress: { usefulDomains: 0 } },
+    });
+    expect((await collectorRatePolicy(pool, config(), later(3))).hourlyBudget).toBe(4);
+    expect(await rateTrialStatus(pool, base(), later(3))).toHaveProperty('maximumSources', 4);
+    await expect(enrollProductionCollector(pool, base(), { ...opts, apply: true })).rejects.toThrow('snapshot changed');
+  });
+  it('rejects unconfigured, retired, historical or changed enrollment inputs without writing a new policy state', async () => {
+    await adopt();
+    await pool.query('UPDATE collector_control SET promoted_at=?', [at]);
+    const opts = { node: 'new-node', existingNodes: ['local', 'node-a'], expectedLastSendId: 0, apply: true, now: later(3) };
+    await expect(enrollProductionCollector(pool, base(), opts)).rejects.toThrow('newly configured');
+    vi.stubEnv('TRAFFIC_CONTRIBUTOR_NODES', 'node-a,new-node');
+    vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', 'node-a:10,new-node:10');
+    await expect(enrollProductionCollector(pool, base(), { ...opts, existingNodes: ['local'] })).rejects.toThrow('snapshot changed');
+    await expect(enrollProductionCollector(pool, base(), { ...opts, expectedLastSendId: 1 })).rejects.toThrow('cursor changed');
+    await pool.query("INSERT INTO collector_backoff(node_id,phase,updated_at) VALUES ('new-node','open',?)", [later(1)]);
+    await expect(enrollProductionCollector(pool, base(), opts)).rejects.toThrow('historical activity');
+    expect(await rows(pool, "SELECT node_id FROM collector_rate_nodes WHERE node_id='new-node'")).toHaveLength(0);
+    expect(await rows(pool, "SELECT id FROM collector_rate_events WHERE action='enroll'")).toHaveLength(0);
   });
   it('still freezes only a refused production source and preserves Retry-After and shared holds', async () => {
     await pool.query('UPDATE collector_rate_nodes SET stage=3');

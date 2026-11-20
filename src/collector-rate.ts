@@ -384,7 +384,9 @@ export async function rateTrialStatus(pool: Pool, config: RunConfig, now = new D
     expires_at: trial.production_at ? null : trial.expires_at,
     phase: !trial.production_at && now >= trial.expires_at ? 'expired' : 'running',
     stages: RATE_STAGES,
-    maximumSources: 3,
+    maximumSources: trial.production_at
+      ? Number((await rows<{ n: number }>(pool, 'SELECT COUNT(*) AS n FROM collector_rate_nodes WHERE trial_id=?', [trial.trial_id]))[0].n)
+      : 3,
     requestLimitPerSource: trial.production_at ? null : 120,
     events: await rows(
       pool,
