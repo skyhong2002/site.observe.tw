@@ -235,6 +235,7 @@ export function techPage(o: TechOverview, view?: unknown) {
     heading,
     {
       title: heading,
+      breadcrumbs: chosen ? [['網站技術', '/tech/'], [chosen.name]] : showingSites ? [['網站技術', '/tech/'], ['所有網站']] : [],
       dek: showingSites ? '從網站名稱進入詳情，也可以返回總覽探索其他技術。' : '探索網站使用的工具。選擇技術，再查看網站與偵測詳情。',
       actions: `<a href="/api/v1/tech${link({}).slice('/tech/'.length)}">JSON</a>`,
       tabs: navigation,
@@ -309,6 +310,7 @@ ${section(
     `${title} 的網站技術`,
     {
       title,
+      breadcrumbs: [['網站技術', '/tech/'], ['所有網站', '/tech/?view=sites'], [title]],
       tabs: pills('技術導覽', [
         ['/tech/', '技術總覽', false],
         ['/tech/?view=sites', '所有網站', true],
@@ -316,7 +318,7 @@ ${section(
       dek: `${favicon(domain, title)}<a href="https://${html(domain)}/" rel="noopener">${displayHtml(domain)} ↗</a>${known ? `<span class="sep" aria-hidden="true">·</span><a href="/site/${html(domain)}/">流量資料</a>` : ''}`,
       actions: `${check}${viewer.editor ? `<a href="/tech/${html(domain)}/manual/">人工確認技術</a>` : ''}<a href="/api/v1/tech/${html(domain)}">JSON</a>`,
     },
-    `<nav class="tech-breadcrumb" aria-label="技術導覽"><a href="/tech/">← 返回技術總覽</a><a href="/tech/?view=sites">所有網站</a><span aria-current="page">${displayHtml(domain)}</span></nav>${flash}<p class="note">資料來源：直接讀取這個網站的首頁以辨識技術，使用 Similarweb 額度：否。手動掃描同一網域至少間隔 ${techConfig().manualCacheHours} 小時；此頁與 JSON 顯示已儲存的結果。</p>${body}${manual.length ? section('人工確認的技術', `<p class="note">編輯依公開佐證確認，與自動掃描分開；版本與信心不由自動規則推定。</p><ul>${manual.map((r) => `<li>${html(r.name)} · ${twDate(r.observedAt)} · <a href="${html(r.sourceUrl)}" rel="noopener nofollow">公開佐證</a></li>`).join('')}</ul>`) : ''}`,
+    `${flash}<p class="note">資料來源：直接讀取這個網站的首頁以辨識技術，使用 Similarweb 額度：否。手動掃描同一網域至少間隔 ${techConfig().manualCacheHours} 小時；此頁與 JSON 顯示已儲存的結果。</p>${body}${manual.length ? section('人工確認的技術', `<p class="note">編輯依公開佐證確認，與自動掃描分開；版本與信心不由自動規則推定。</p><ul>${manual.map((r) => `<li>${html(r.name)} · ${twDate(r.observedAt)} · <a href="${html(r.sourceUrl)}" rel="noopener nofollow">公開佐證</a></li>`).join('')}</ul>`) : ''}`,
     {
       nav: 'tech',
       method: `${techMethod(PRODUCTS.size)}${record ? methodPart('偵測到的技術', '<p>「依據」是哪一類規則比對到，不是頁面內容。</p>') : ''}`,

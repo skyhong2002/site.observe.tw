@@ -3,7 +3,7 @@ import { breakdownFields, breakdownTotals } from './manual-breakdowns.ts';
 import { MANUAL_FORM_SCRIPT } from './manual-form-script.ts';
 import { OCR_IMPORTER, OCR_STYLE } from './manual-ocr.ts';
 import type { ManagedSite } from './metadata.ts';
-import { displayHtml, favicon, html, layout, siteTabs, vol, volText } from './pages.ts';
+import { displayHtml, favicon, html, layout, siteCrumbs, siteTabs, vol, volText } from './pages.ts';
 
 export interface ManualForm {
   months: ManualMonth[];
@@ -36,6 +36,7 @@ const siteHead = (site: Pick<ManagedSite, 'domain' | 'name'>, tab: 'edit' | 'man
   title: site.name,
   dek: `${favicon(site.domain, site.name)}<a href="https://${html(site.domain)}/" rel="noopener">${displayHtml(site.domain)} ↗</a>`,
   tabs: siteTabs(site.domain, tab),
+  breadcrumbs: siteCrumbs(site, tab === 'edit' ? '名稱與標籤' : '人工補登'),
   actions,
 });
 

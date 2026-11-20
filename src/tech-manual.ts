@@ -99,6 +99,7 @@ export function manualTechPage(domain: string, records: ManualTech[], error = ''
     `${domain} 技術補登`,
     {
       title: '人工確認網站技術',
+      breadcrumbs: [['網站技術', '/tech/'], [domain, `/tech/${domain}/`], ['人工確認']],
       dek: `為 ${html(domain)} 記錄有公開佐證的技術，與首頁自動掃描分開保存。`,
       actions: `<a href="/tech/${html(domain)}/">返回技術資料</a>`,
     },

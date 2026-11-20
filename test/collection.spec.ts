@@ -443,7 +443,8 @@ describe.skipIf(!url)('monthly collection database', () => {
       await watch('z.tw');
       await save('z.tw', month, 100, null);
       const watchPage = await app.inject({ url: '/watch/', headers: { cookie } });
-      const globalSearch = '<form class="site-search search-field" action="/status/collection/" method="get" role="search"';
+      const globalSearch =
+        '<form id="header-search" class="site-search search-field" action="/status/collection/" method="get" role="search"';
       expect(watchPage.body).toContain(globalSearch);
       expect(watchPage.body).toContain('name="unupdated" value="1"');
       expect((await app.inject('/')).body).toContain(globalSearch);

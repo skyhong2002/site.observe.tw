@@ -1,6 +1,6 @@
 import { load } from 'cheerio';
 import { expect, it } from 'vitest';
-import { sectionTabs, siteHeader } from '../src/pages.ts';
+import { layout, sectionTabs, siteCrumbs, siteHeader } from '../src/pages.ts';
 
 it('keeps the traffic views separate from status and missing data', () => {
   for (const [view, label] of [
@@ -32,4 +32,25 @@ it('keeps the traffic views separate from status and missing data', () => {
     const header = load(siteHeader(view));
     expect(header('.site-nav [aria-current=true]').text()).toBe('資料更新狀態');
   }
+});
+
+it('renders the shared search and mobile navigation controls, and puts the site trail above its title', () => {
+  const $ = load(
+    layout(
+      'Example',
+      {
+        title: 'Example',
+        breadcrumbs: siteCrumbs({ domain: 'example.com', name: 'Example' }, '相似網站'),
+      },
+      '',
+      { nav: 'watch', search: 'a & b' },
+    ),
+  );
+  expect($('[data-site-menu]').attr('aria-controls')).toBe('site-navigation');
+  expect($('[data-site-search]').attr('aria-controls')).toBe('header-search');
+  expect($('#header-search input').val()).toBe('a & b');
+  expect($('.breadcrumbs a').last().attr('href')).toBe('/site/example.com/');
+  expect($('.breadcrumbs [aria-current=page]').text()).toBe('相似網站');
+  expect($('#main').children().first().attr('class')).toBe('breadcrumbs');
+  expect($('.page-head').next().attr('class')).toBe('subnav');
 });

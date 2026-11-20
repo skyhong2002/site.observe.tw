@@ -155,8 +155,9 @@ export interface Masthead {
   actions?: string;
   /** Filters under the title, in one row. */
   toolbar?: string;
-  /** Pills above the title for the sub-pages; the page's section (sectionTabs) when left out. */
+  /** Tabs under the title; defaults to the page's section. */
   tabs?: string;
+  breadcrumbs?: ReadonlyArray<readonly [label: string, href?: string]>;
 }
 
 export type SiteTab = 'overview' | 'similar' | 'edit' | 'manual';
@@ -176,17 +177,79 @@ export const siteTabs = (domain: string, current: SiteTab, editor = true) =>
       .map(([key, path, label]) => [`/site/${html(domain)}/${path}`, label, key === current]),
   );
 
+export function siteCrumbs(site: { domain: string; name: string }, leaf?: string): NonNullable<Masthead['breadcrumbs']> {
+  return leaf ? [['流量排行', '/'], [site.name, `/site/${site.domain}/`], [leaf]] : [['流量排行', '/'], [site.name]];
+}
+
+function breadcrumbs(nav: Nav, crumbs?: Masthead['breadcrumbs']) {
+  const section = SECTIONS.find(([, views]) => views.some(([key]) => key === nav));
+  const view = section?.[1].find(([key]) => key === nav);
+  const root = NAV.find(([, , keys]) => keys.includes(nav));
+  const trail = crumbs ?? (section && view && root ? [[section[0], root[0]], [view[2]]] : []);
+  if (!trail.length) return '';
+  return `<nav class="breadcrumbs" aria-label="麵包屑"><ol>${trail
+    .map(
+      ([label, href], index) =>
+        `<li>${index ? '<span aria-hidden="true">/</span>' : ''}${href ? `<a href="${html(href)}">${displayHtml(label)}</a>` : `<span aria-current="page">${displayHtml(label)}</span>`}</li>`,
+    )
+    .join('')}</ol></nav>`;
+}
+
 const navLink = (nav: Nav, [key, href, label]: [Nav, string, string]) =>
   `<a href="${href}"${key && key === nav ? ' class="on" aria-current="page"' : ''}>${label}</a>`;
 /** The note under every page title, pointing at the method note above the footer. */
 export const METHOD_LINK = '<a class="method-link" href="#method">本頁的資料來源與計算方式 <span aria-hidden="true">ⓘ</span></a>';
 
-export function siteHeader(nav: Nav) {
-  return `<a class="skip-link" href="#main">跳至主要內容</a><header class="site"><div class="wrap site-inner"><a class="brand" href="/">${BRAND}</a><nav class="site-nav" aria-label="主要導覽">${NAV.map(
+const HEADER_SCRIPT = `<script>
+(() => {
+  const header = document.currentScript.previousElementSibling;
+  const menu = header.querySelector('[data-site-menu]');
+  const search = header.querySelector('[data-site-search]');
+  const nav = header.querySelector('.site-nav');
+  const input = header.querySelector('.site-search input');
+  const set = (button, open) => {
+    button.setAttribute('aria-expanded', String(open));
+    button.setAttribute('aria-label', open ? button.dataset.close : button.dataset.open);
+  };
+  const open = (button) => button.getAttribute('aria-expanded') === 'true';
+  for (const button of [menu, search]) {
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      const next = !open(button);
+      set(button === menu ? search : menu, false);
+      set(button, next);
+      if (button === search && next) input.focus();
+    });
+  }
+  document.addEventListener('pointerdown', (event) => {
+    if (!menu.contains(event.target) && !nav.contains(event.target)) set(menu, false);
+    if (!search.contains(event.target) && !input.form.contains(event.target)) set(search, false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const button = [menu, search].find(open);
+    if (!button) return;
+    event.preventDefault();
+    set(button, false);
+    button.focus();
+  });
+  matchMedia('(min-width: 1024px)').addEventListener('change', () => {
+    for (const button of [menu, search]) set(button, false);
+  });
+})();
+</script>`;
+
+const headerIcon = (path: string) =>
+  `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="${path}"/></svg>`;
+
+export function siteHeader(nav: Nav, search = '') {
+  const close = headerIcon('M6 6l12 12M6 18L18 6');
+  return `<a class="skip-link" href="#main">跳至主要內容</a><header class="site"><div class="wrap site-inner"><a class="brand" href="/" aria-label="網站雷達首頁">${BRAND}</a><nav class="site-nav" id="site-navigation" aria-label="主要導覽"><span class="site-nav-label" aria-hidden="true">報表</span><div>${NAV.map(
     ([href, label, keys]) => `<a href="${href}"${nav && keys.includes(nav) ? ' class="on" aria-current="true"' : ''}>${label}</a>`,
   ).join(
     '',
-  )}</nav><form class="site-search search-field" action="/status/collection/" method="get" role="search" aria-label="全站網站搜尋"><input type="search" name="q" aria-label="搜尋網站名稱或網域" placeholder="搜尋網站名稱或網域" autocomplete="off" maxlength="500" required><button type="submit" aria-label="搜尋網站">${searchIcon}</button></form><div class="site-tools">${THEME_TOGGLE}<span class="who"><!--who--></span></div></div></header>`;
+  )}</div></nav><button class="header-control" data-site-search data-open="搜尋網站" data-close="關閉網站搜尋" type="button" aria-label="搜尋網站" aria-expanded="false" aria-controls="header-search" hidden>${searchIcon}${close}</button>
+<form id="header-search" class="site-search search-field" action="/status/collection/" method="get" role="search" aria-label="全站網站搜尋"><input type="search" name="q" value="${html(search)}" aria-label="搜尋網站名稱或網域" placeholder="搜尋網站" autocomplete="off" maxlength="500" required><button type="submit" aria-label="搜尋">${searchIcon}</button></form><div class="site-tools">${THEME_TOGGLE}<span class="who"><!--who--></span></div><button class="header-control" data-site-menu data-open="開啟導覽選單" data-close="關閉導覽選單" type="button" aria-label="開啟導覽選單" aria-expanded="false" aria-controls="site-navigation" hidden>${headerIcon('M4 6h16M4 12h16M4 18h16')}${close}</button></div></header>${HEADER_SCRIPT}`;
 }
 
 export const TRAFFIC_METHOD = `<p>流量是 Similarweb 對整個網域的每月造訪估算，數字後的 k、m、b 分別代表千、百萬、十億次（公開資料兩位有效數字，管理員可查看完整資料；其他使用者每次篩選最多顯示 30 個網站）；不是 page views 或不重複讀者。搜尋S＝造訪 × 自然搜尋占比（不含付費搜尋），AI＝造訪 × GenAI 導流占比，與 GeneHong「<a href="${SHEET_URL}">Similar Web</a>」試算表的算法相同。</p>
@@ -315,14 +378,14 @@ export function layout(
   title: string,
   head: Masthead,
   body: string,
-  { nav = null, tips = false, method = '' }: { nav?: Nav; tips?: boolean; method?: string } = {},
+  { nav = null, tips = false, method = '', search = '' }: { nav?: Nav; tips?: boolean; method?: string; search?: string } = {},
 ) {
   return `<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${displayHtml(title)}｜網站雷達</title>${BRAND_HEAD}<link rel="stylesheet" href="${STYLE_HREF}">${JS_FLAG}<script src="${TABLES_HREF}" defer></script></head><body>
-${siteHeader(nav)}
-<main class="wrap" id="main">${head.tabs ?? sectionTabs(nav)}<div class="page-head"><div><h1>${displayHtml(head.title)}</h1><p class="dek">${head.dek ? `${head.dek.replace(/。$/, '')}<span class="sep" aria-hidden="true">·</span>` : ''}${METHOD_LINK}</p></div>${
+${siteHeader(nav, search)}
+<main class="wrap" id="main">${breadcrumbs(nav, head.breadcrumbs)}<div class="page-head"><div><h1>${displayHtml(head.title)}</h1><p class="dek">${head.dek ? `${head.dek.replace(/。$/, '')}<span class="sep" aria-hidden="true">·</span>` : ''}${METHOD_LINK}</p></div>${
     head.actions ? `<div class="page-actions">${head.actions}</div>` : ''
-  }</div>${head.toolbar ? `<div class="toolbar">${head.toolbar}</div>` : ''}
+  }</div>${head.tabs ?? sectionTabs(nav)}${head.toolbar ? `<div class="toolbar">${head.toolbar}</div>` : ''}
 ${body}</main>
 ${siteFooter(nav, method)}
 ${tips ? TIP_SCRIPT : ''}${SITE_CARD_SCRIPT}</body></html>`;
@@ -696,8 +759,9 @@ export function topicsPage(data: TopicOverview, topic?: string) {
       `${selected.topic}・標籤概況`,
       {
         title: selected.topic,
+        breadcrumbs: [['標籤概況', '/tag/'], [selected.topic]],
         dek: `這個標籤的所有網站與累計流量（${period}）`,
-        actions: `<a href="/tag/">← 全部標籤</a><a href="/#topic=${encodeURIComponent(selected.topic)}">本月排行</a>`,
+        actions: `<a href="/#topic=${encodeURIComponent(selected.topic)}">本月排行</a>`,
       },
       `<div class="stats">${statCard('網站數', String(selected.sites), `${selected.sitesWithData} 個有流量資料`)}${statCard('累計造訪', vol(selected.visits), '加總所有已知月份')}${statCard('流量最大的網站', leader ? `<a href="/site/${html(leader.domain)}/" title="${displayHtml(leader.name)}">${displayHtml(leader.name)}</a>` : '', leader && topShare(1) !== null ? `占 ${pct(topShare(1))}` : '')}${statCard('前 5 大網站占比', pct(topShare(5)), known.length > 5 ? `其餘 ${known.length - 5} 個網站占 ${pct(1 - (topShare(5) as number))}` : '')}${statCard('搜尋占比', pct(selected.searchShare, 1))}${statCard('AI 占比', pct(selected.aiShare, 2))}</div>
 ${
@@ -1388,6 +1452,7 @@ export function sitePage(
       dek: `${favicon(site.domain, site.name)}<a href="https://${html(site.domain)}/" rel="noopener">${displayHtml(site.domain)} ↗</a>${topics.length ? tagLinks(topics, (topic) => `/#topic=${encodeURIComponent(topic)}&hl=${encodeURIComponent(site.domain)}`) : ''}`,
       actions: `${expediteButton}${canEdit ? '' : `<a href="/auth/google?next=${encodeURIComponent(`/site/${site.domain}/`)}">登入編輯</a>`}<a href="/api/v1/sites/${html(site.domain)}">JSON</a>`,
       tabs: siteTabs(site.domain, 'overview', canEdit),
+      breadcrumbs: siteCrumbs(site),
     },
     `${expediteNotice ? `<p class="flash" role="status">${expediteNotice}</p>` : ''}${stats}
 ${viewer ? tagPanel(site.domain, site.tags, viewer) : ''}
@@ -1446,6 +1511,7 @@ ${
 ${tech}
 ${section('Similarweb 追蹤與抓取', `<p class="body">${watchers}</p><p class="note">${fetchState}</p>`)}`,
     {
+      nav: 'table',
       tips: true,
       method: `${TRAFFIC_METHOD}${methodPart(
         '每月造訪',
@@ -1766,7 +1832,7 @@ export function whoSlot(
         : ''
     }<span>${html([...label][0]?.toUpperCase() ?? '')}</span></span>`;
   const links = admin ? '<a role="menuitem" href="/watch/">追蹤網域</a><a role="menuitem" href="/sites/">網站與標籤管理</a>' : '';
-  return `<div class="account" data-account><button type="button" class="account-button" aria-label="帳號：${html(label)}" aria-expanded="false" aria-haspopup="menu">${avatar(36)}</button>
+  return `<div class="account" data-account><button type="button" class="account-button" aria-label="帳號：${html(label)}" aria-expanded="false" aria-haspopup="menu">${avatar(32)}</button>
 <div class="account-menu" role="menu" hidden><div class="account-who">${avatar(40)}<div><p class="account-name">${html(label)}</p>${
     user.name ? `<p class="account-sub">${html(user.email)}</p>` : ''
   }<p class="account-sub account-role">${admin ? '管理員' : '讀者'}</p></div></div>${links}<form method="post" action="/auth/logout"><button type="submit" role="menuitem">登出</button></form></div></div>${ACCOUNT_SCRIPT}`;
@@ -2111,6 +2177,7 @@ export function similarPage({
       title: site.name,
       dek: `${favicon(site.domain, site.name)}<a href="https://${html(site.domain)}/" rel="noopener">${displayHtml(site.domain)} ↗</a>`,
       tabs: siteTabs(site.domain, 'similar', !!editor),
+      breadcrumbs: siteCrumbs(site, '相似網站'),
     },
     `${addedFlash(added)}${section(
       `相似網站<small>${listing.similar.length} 個${untracked ? `，${untracked} 個尚未追蹤` : ''}</small>`,
@@ -2121,7 +2188,7 @@ export function similarPage({
       }${table(head, listing.similar.map(row).join(''), '還沒有取得這個網站的相似網站，similarsites.com 可能沒有收錄它。', 9)}`,
     )}${reverse}${ADD_WATCH_SCRIPT}`,
     {
-      nav: null,
+      nav: 'table',
       method: `<p>相似網站名單來自 similarsites.com（Similarweb 旗下），每個網站最多 20 個。簡介、類別、月造訪與國內排名都是 similarsites.com 的估算，與本站 Similarweb 數字來源相近，但不保證相同。加入追蹤前，這些網站沒有本站的流量資料。</p>${methodPart(
         '相似網站',
         `<p>similarsites.com 依瀏覽行為與內容認定與 ${displayHtml(site.domain)} 相似的網站，${
