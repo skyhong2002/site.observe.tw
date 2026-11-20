@@ -244,12 +244,13 @@ ${MANUAL_FORM_SCRIPT}<script type="module" src="${OCR_IMPORTER}"></script>`,
   );
 }
 
-/** Every tag, most used first. */
-export const tagsByUse = (sites: Pick<ManagedSite, 'topics'>[]) => {
+/** Every tag and its site count, most used first. */
+export const tagUsage = (sites: Iterable<Pick<ManagedSite, 'topics'>>) => {
   const count = new Map<string, number>();
   for (const s of sites) for (const t of s.topics) count.set(t, (count.get(t) ?? 0) + 1);
-  return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-TW')).map(([t]) => t);
+  return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-TW'));
 };
+export const tagsByUse = (sites: Iterable<Pick<ManagedSite, 'topics'>>) => tagUsage(sites).map(([tag]) => tag);
 
 export function manageSitesPage(sites: ManagedSite[], message = '', draft?: { domains?: string; add?: string; remove?: string }) {
   const topics = [...new Set(sites.flatMap((s) => s.topics))].sort((a, b) => a.localeCompare(b, 'zh-TW'));

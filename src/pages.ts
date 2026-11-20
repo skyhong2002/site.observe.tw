@@ -1816,18 +1816,61 @@ export const sourceOf = (requester: string) => (requester === 'sheet' ? 'manual'
 export const SOURCE_LABEL: Record<string, string> = { tag: '媒體（tag）', blog: '部落格（blog）', manual: '手動' };
 const requesterLabel = (r: string) => html(REQUESTER_LABEL[r] ?? r);
 
+const WATCH_TAG_SCRIPT = `<script>
+(() => {
+  const form = document.querySelector('.watch-form');
+  const search = form.querySelector('[data-tag-search]');
+  const status = form.querySelector('[data-tag-count]');
+  const empty = form.querySelector('[data-tag-empty]');
+  const options = [...form.querySelectorAll('.watch-tag')];
+  const normalize = (value) => value.normalize('NFKC').trim().toLocaleLowerCase();
+  const refresh = () => {
+    const query = normalize(search.value);
+    let selected = 0, matches = 0;
+    for (const option of options) {
+      const { checked, value } = option.control;
+      const match = normalize(value).includes(query);
+      option.hidden = !match && !checked;
+      selected += Number(checked);
+      matches += Number(match);
+    }
+    status.textContent = '已選 ' + selected + ' 個標籤';
+    empty.hidden = !query || matches > 0;
+    search.setCustomValidity('');
+  };
+  search.addEventListener('input', refresh);
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) event.preventDefault();
+  });
+  form.addEventListener('change', refresh);
+  form.addEventListener('submit', (event) => {
+    if (options.some((option) => option.control.checked)) return;
+    event.preventDefault();
+    search.setCustomValidity('請選擇至少一個標籤。');
+    search.reportValidity();
+  });
+  search.hidden = false;
+  status.hidden = false;
+  refresh();
+})();
+</script>`;
+
 export function watchPage({
   editor,
   loginEnabled,
+  signedIn = false,
   manual,
   others,
   flash,
   list = null,
   queue = new Map(),
   refused = null,
+  topicsByDomain = new Map(),
+  tagChoices = [],
 }: {
   editor: { email: string } | null;
   loginEnabled: boolean;
+  signedIn?: boolean;
   manual: WatchRow[];
   others: Array<{ requester: string; domains: number }>;
   flash: string | null;
@@ -1837,6 +1880,8 @@ export function watchPage({
   queue?: Map<string, QueueEntry>;
   /** Similarweb has refused every run since then, so the queue has no times. */
   refused?: Date | null;
+  topicsByDomain?: ReadonlyMap<string, { topics: string[] }>;
+  tagChoices?: [tag: string, sites: number][];
 }) {
   const queued = (w: WatchRow) => {
     const e = queue.get(w.domain);
@@ -1855,23 +1900,26 @@ export function watchPage({
             ? '抓取中'
             : (queued(w) ?? '<span class="muted">排隊中</span>');
   // Who added a domain is an editor's email: shown to signed-in editors only.
-  const rowHtml = (
-    w: WatchRow,
-    removable: boolean,
-  ) => `<tr><td class="l" data-v="${html(w.domain)}"><span class="site-identity">${favicon(w.domain, w.domain)}<a class="site-name" href="/site/${html(w.domain)}/">${displayHtml(w.domain)}</a></span></td>
-<td class="l prose-cell" data-v="${html(w.note ?? '')}">${tableDescription(w.note && w.note !== w.domain ? w.note : '')}</td>
+  const rowHtml = (w: WatchRow, removable: boolean) => {
+    const topics = topicsByDomain.get(w.domain)?.topics ?? [];
+    return `<tr><td class="l" data-v="${html(w.domain)}"><span class="site-identity">${favicon(w.domain, w.domain)}<a class="site-name" href="/site/${html(w.domain)}/">${displayHtml(w.domain)}</a></span></td>
+${sortCell('l', topics.join('、'), topics.length ? tagLinks(topics, (tag) => `/#topic=${encodeURIComponent(tag)}`) : '')}
 ${sortCell('num', w.latestVisits, w.latestMonth ? `${vol(w.latestVisits === null ? null : w.latestVisits / 1e6)} <span class="muted">${monthLabel(w.latestMonth)}</span>` : '')}
 ${sortCell('l', w.lastSuccessAt?.toISOString() ?? null, state(w))}${sortCell('l', w.requestedAt.toISOString(), `<span class="site-domain">${tw(w.requestedAt.toISOString())}</span>`)}${editor ? `<td class="l"><span class="radar">${html(w.addedBy)}</span></td>` : ''}
 <td>${removable ? `<form class="inline" method="post" action="/watch/remove" onsubmit="return confirm('停止追蹤 ${displayHtml(w.domain)}？')"><input type="hidden" name="domain" value="${html(w.domain)}"><button type="submit" class="quiet">移除</button></form>` : ''}</td></tr>`;
-  const head = `<th class="l">網域</th><th class="l">備註</th><th class="num">最新造訪量</th><th class="l">最近成功</th><th class="l">加入時間</th>${editor ? '<th class="l">加入者</th>' : ''}<th data-nosort><span class="sr-only">操作</span></th>`;
+  };
+  const head = `<th class="l">網域</th><th class="l">標籤</th><th class="num">最新造訪量</th><th class="l">最近成功</th><th class="l">加入時間</th>${editor ? '<th class="l">加入者</th>' : ''}<th data-nosort><span class="sr-only">操作</span></th>`;
   const cols = editor ? 7 : 6;
   const services = others.filter((o) => o.requester !== 'sheet');
   const form = editor
-    ? `<form class="form" method="post" action="/watch/"><label>網域或網址，一行一個（最多 200 個）
-<textarea name="domains" rows="5" required placeholder="example.com.tw&#10;https://news.example.com/"></textarea></label>
-<div class="row"><label>備註 <input name="note" maxlength="255" size="28" placeholder="為什麼要追蹤（選填）"></label>
-<button type="submit" class="primary">加入追蹤</button></div></form>`
-    : `<p class="flash">${loginEnabled ? `<a href="/auth/google?next=/watch/">登入</a>後可以加入或移除網域。` : '登入尚未設定。'}</p>`;
+    ? `<form class="watch-form" method="post" action="/watch/">
+<label class="watch-url">網站網址<input name="domain" type="text" inputmode="url" maxlength="253" autocomplete="url" required placeholder="https://example.com.tw/"></label>
+<fieldset class="watch-tag-picker"><legend>標籤 <small>共 ${tagChoices.length} 個</small></legend>
+<input data-tag-search type="search" aria-label="搜尋標籤" placeholder="搜尋標籤" autocomplete="off" hidden>
+<div class="watch-tag-options">${tagChoices.map(([tag, count]) => `<label class="chip-filter watch-tag"><input type="checkbox" class="sr-only" name="tag" value="${html(tag)}">${html(tag)}<span aria-hidden="true">${count.toLocaleString('zh-TW')}</span></label>`).join('')}</div>
+<p class="watch-tag-empty" data-tag-empty hidden>沒有符合的標籤。</p></fieldset>
+<div class="watch-submit"><button type="submit" class="primary"${tagChoices.length ? '' : ' disabled'}>加入追蹤</button><span data-tag-count role="status" hidden></span></div></form>${WATCH_TAG_SCRIPT}`
+    : `<p class="flash">僅限指定管理員加入或移除網域。${loginEnabled && !signedIn ? '管理員請<a href="/auth/google?next=/watch/">登入</a>。' : ''}</p>`;
   const listSection = list
     ? (() => {
         const got = list.rows.filter((w) => w.latestMonth).length;

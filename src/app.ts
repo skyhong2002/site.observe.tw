@@ -41,7 +41,7 @@ import {
   votesOf,
 } from './crowd.ts';
 import { loadCrux } from './crux.ts';
-import { type Pool, rows } from './db.ts';
+import { inTransaction, type Pool, rows } from './db.ts';
 import { collectorPermit, distributedEnabled } from './distributed-collectors.ts';
 import { fetchPolicy } from './fetch-policy.ts';
 import { buildHistory, type History } from './history.ts';
@@ -59,8 +59,8 @@ import {
 } from './manual.ts';
 import { ManualInputError } from './manual-input.ts';
 import { registerManualOcr } from './manual-ocr.ts';
-import { EditError, editSites, loadMetadata, type ManagedSite, managedSites } from './metadata.ts';
-import { editSitePage, type ManualForm, manageSitesPage, manualPage, tagsByUse } from './metadata-pages.ts';
+import { EditError, editSites, editSitesInTransaction, loadMetadata, type ManagedSite, managedSites } from './metadata.ts';
+import { editSitePage, type ManualForm, manageSitesPage, manualPage, tagsByUse, tagUsage } from './metadata-pages.ts';
 import { availableMonths, monthView, type SiteMonth, shiftMonth, topicSummary } from './metrics.ts';
 import { publicOrigin, registerLegacyOrigin } from './origin.ts';
 import {
@@ -173,9 +173,12 @@ export function buildApp(
   registerLegacyOrigin(app, PUBLIC_ORIGIN);
   registerManualOcr(app);
   // HTML forms on /watch/.
-  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (_request, body, done) =>
-    done(null, Object.fromEntries(new URLSearchParams(body as string))),
-  );
+  app.addContentTypeParser('application/x-www-form-urlencoded', { parseAs: 'string' }, (request, body, done) => {
+    const params = new URLSearchParams(body as string);
+    const fields = Object.fromEntries(params);
+    const repeatTags = request.routeOptions.url === '/watch/' && params.has('tag');
+    done(null, repeatTags ? { ...fields, tag: params.getAll('tag') } : fields);
+  });
   const editors = registerLogin(app, pool, login, { exchange });
   app.addHook('preHandler', (request, reply, done) => {
     const path = request.url.split('?')[0];
@@ -870,8 +873,8 @@ export function buildApp(
   app.get<{ Querystring: { added?: string; refused?: string; removed?: string; error?: string; list?: string } }>(
     '/watch/',
     async (request, reply) => {
-      const [editor, manual, others] = await Promise.all([
-        editors.currentEditor(request),
+      const [user, manual, others] = await Promise.all([
+        editors.currentUser(request),
         watchList(pool, MANUAL),
         rows<{ requester: string; domains: number }>(
           pool,
@@ -879,28 +882,36 @@ export function buildApp(
           [MANUAL],
         ),
       ]);
+      const editor = user && editors.isEditor(user.email) ? user : null;
       const q = request.query;
       const listOf = typeof q.list === 'string' && q.list !== 'sheet' && others.some((o) => o.requester === q.list) ? q.list : null;
-      const { entries, refusedSince: refused } = await loadQueue(pool, config);
+      const [{ entries, refusedSince: refused }, { sites }] = await Promise.all([loadQueue(pool, config), tagContext()]);
       const queue = new Map(entries.map((e) => [e.domain, e]));
       const flash =
-        q.error === 'invalid'
-          ? '沒有可以加入的網域。請輸入像 example.com.tw 的網域或完整網址。'
-          : q.added !== undefined
-            ? `已加入 ${Number(q.added) || 0} 個網域${Number(q.refused) ? `，${Number(q.refused)} 行看不懂而略過` : ''}，已排進抓取佇列。`
-            : q.removed
-              ? `已停止追蹤 ${q.removed}。已抓到的資料會保留。`
-              : null;
+        q.error === 'tag'
+          ? '請從清單選擇至少一個標籤。'
+          : q.error === 'tag_limit'
+            ? '這個網站的標籤已達上限，請先到網站與標籤管理調整。'
+            : q.error === 'invalid'
+              ? '沒有可以加入的網域。請輸入像 example.com.tw 的網域或完整網址。'
+              : q.added !== undefined
+                ? `已加入 ${Number(q.added) || 0} 個網域${Number(q.refused) ? `，${Number(q.refused)} 行看不懂而略過` : ''}，已排進抓取佇列。`
+                : q.removed
+                  ? `已停止追蹤 ${q.removed}。已抓到的資料會保留。`
+                  : null;
       reply.type('text/html; charset=utf-8');
       return watchPage({
         editor,
         loginEnabled: editors.enabled,
+        signedIn: !!user,
         manual: publicTraffic(limitRows(manual)),
         others: others.map((o) => ({ ...o, domains: Number(o.domains) })),
         flash,
         list: listOf ? { requester: listOf, rows: publicTraffic(limitRows(await watchList(pool, listOf))) } : null,
         queue,
         refused,
+        topicsByDomain: sites,
+        tagChoices: editor ? tagUsage(sites.values()) : [],
       });
     },
   );
@@ -944,33 +955,62 @@ export function buildApp(
     }
     return editor;
   };
-  app.post<{ Body: { domains?: string; note?: string; back?: string } }>('/watch/', async (request, reply) => {
-    const editor = await editorPost(request, reply);
-    if (!editor) return reply;
-    const lines = String(request.body?.domains ?? '')
-      .split(/[\s,]+/)
-      .filter(Boolean);
-    const r = lines.length
-      ? await addWatches(pool, MANUAL, lines, {
-          by: editor.email,
-          note: request.body?.note ?? null,
-        })
-      : { error: 'invalid_domains' as const };
-    // The add buttons on the discover and similar-sites pages send JSON requests and stay on their page; the same forms
-    // without JavaScript come back to `back` (a path on this site) with a count.
-    const asJson = String(request.headers.accept ?? '').includes('application/json');
-    if ('error' in r || !r.added.length)
-      return asJson ? reply.code(400).send({ error: 'invalid' }) : reply.redirect('/watch/?error=invalid', 303);
-    request.log.info({ by: editor.email, added: r.added }, 'manual watch added');
-    if (asJson) return { added: r.added.length };
-    const back = /^\/(?!\/)[^\s\\]*$/.test(request.body?.back ?? '') ? (request.body?.back as string) : null;
-    return reply.redirect(
-      back
-        ? `${back}${back.includes('?') ? '&' : '?'}added=${r.added.length}`
-        : `/watch/?added=${r.added.length}&refused=${r.refused.length}`,
-      303,
-    );
-  });
+  app.post<{ Body: { domain?: string; tag?: string | string[]; domains?: string; note?: string; back?: string } }>(
+    '/watch/',
+    async (request, reply) => {
+      const editor = await editorPost(request, reply);
+      if (!editor) return reply;
+      const body = request.body;
+      if (body?.domain !== undefined || body?.tag !== undefined) {
+        const domain = publicDomain(typeof body.domain === 'string' ? body.domain.trim() : null);
+        if (!domain) return reply.redirect('/watch/?error=invalid', 303);
+        const requested = Array.isArray(body.tag) ? body.tag : [body.tag];
+        const { sites } = await tagContext();
+        const available = new Set([...sites.values()].flatMap((site) => site.topics));
+        if (!requested.length || !requested.every((tag): tag is string => typeof tag === 'string' && available.has(tag)))
+          return reply.redirect('/watch/?error=tag', 303);
+        const tags = [...new Set(requested)];
+        try {
+          await inTransaction(pool, async (conn) => {
+            await addWatches(conn, MANUAL, [domain], { by: editor.email });
+            await editSitesInTransaction(conn, editor.email, { domains: [domain], add: tags.join(','), remove: '' });
+          });
+        } catch (error) {
+          if (!(error instanceof EditError)) throw error;
+          return reply.redirect('/watch/?error=tag_limit', 303);
+        }
+        views.clear();
+        historyCache = null;
+        contextCache = null;
+        watchedCache = null;
+        request.log.info({ by: editor.email, added: [domain], tags }, 'manual watch added');
+        return reply.redirect('/watch/?added=1', 303);
+      }
+      const lines = String(request.body?.domains ?? '')
+        .split(/[\s,]+/)
+        .filter(Boolean);
+      const r = lines.length
+        ? await addWatches(pool, MANUAL, lines, {
+            by: editor.email,
+            note: request.body?.note ?? null,
+          })
+        : { error: 'invalid_domains' as const };
+      // The add buttons on the discover and similar-sites pages send JSON requests and stay on their page; the same forms
+      // without JavaScript come back to `back` (a path on this site) with a count.
+      const asJson = String(request.headers.accept ?? '').includes('application/json');
+      if ('error' in r || !r.added.length)
+        return asJson ? reply.code(400).send({ error: 'invalid' }) : reply.redirect('/watch/?error=invalid', 303);
+      request.log.info({ by: editor.email, added: r.added }, 'manual watch added');
+      if (asJson) return { added: r.added.length };
+      const back = /^\/(?!\/)[^\s\\]*$/.test(request.body?.back ?? '') ? (request.body?.back as string) : null;
+      return reply.redirect(
+        back
+          ? `${back}${back.includes('?') ? '&' : '?'}added=${r.added.length}`
+          : `/watch/?added=${r.added.length}&refused=${r.refused.length}`,
+        303,
+      );
+    },
+  );
   app.post<{ Body: { domain?: string } }>('/watch/remove', async (request, reply) => {
     const editor = await editorPost(request, reply);
     if (!editor) return reply;

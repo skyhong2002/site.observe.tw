@@ -1600,6 +1600,101 @@ form.inline {
 .form input {
   max-width: 100%;
 }
+.watch-form {
+  display: grid;
+  gap: 16px;
+  max-width: 46rem;
+  margin-top: 16px;
+}
+.watch-url {
+  display: grid;
+  gap: 6px;
+}
+.watch-url,
+.watch-tag-picker legend {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.watch-tag-picker {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.watch-tag-picker legend {
+  padding: 0;
+  margin-bottom: 6px;
+}
+.watch-tag-picker small,
+.watch-submit span,
+.watch-tag-empty {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+}
+.watch-tag-picker small {
+  margin-inline-start: 5px;
+}
+.watch-form :is(input[type="text"], input[type="search"]) {
+  width: 100%;
+  height: 44px;
+  min-width: 0;
+  border: 0;
+  font-size: 16px;
+  font-weight: 400;
+}
+.watch-tag-options {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: start;
+  gap: 6px;
+  max-height: 10rem;
+  overflow-y: auto;
+  margin-top: 8px;
+  padding: 3px;
+  scrollbar-width: thin;
+}
+.watch-tag {
+  position: relative;
+  cursor: pointer;
+  gap: 6px;
+  min-height: 32px;
+}
+.watch-tag[hidden] {
+  display: none;
+}
+.watch-tag:hover {
+  color: var(--accent);
+}
+.watch-tag:has(:checked) {
+  background: var(--chip-on);
+  color: #fff;
+}
+.watch-tag:has(:checked) span {
+  color: #ffffffcc;
+}
+.watch-tag:has(:focus-visible),
+.watch-form :is(input[type="text"], input[type="search"], button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.watch-tag-empty {
+  margin: 6px 0 0;
+}
+.watch-submit {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.watch-form button {
+  min-height: 44px;
+}
+@media (max-width: 600px) {
+  .watch-tag-options {
+    max-height: 8.5rem;
+  }
+}
 .chips {
   display: flex;
   flex-wrap: wrap;

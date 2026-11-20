@@ -1,5 +1,5 @@
 import { loadCrowd, shownTags } from './crowd.ts';
-import { type Pool, rows } from './db.ts';
+import { inTransaction, type Pool, rows } from './db.ts';
 import { latestTopics, splitTopics } from './tags.ts';
 
 export interface Metadata {
@@ -78,60 +78,55 @@ export async function managedSites(pool: Pick<Pool, 'query'>): Promise<ManagedSi
 }
 
 type Edit = { domain: string; name: string; topics: string; revision: number };
+type SiteEdits = { single: Edit } | { domains: string[]; add: string; remove: string };
+
+export function editSites(pool: Pool, email: string, input: SiteEdits) {
+  return inTransaction(pool, (conn) => editSitesInTransaction(conn, email, input));
+}
+
 /** Lock manual records in stable order. Batch modifications use the latest values, not a stale form snapshot. */
-export async function editSites(pool: Pool, email: string, input: { single: Edit } | { domains: string[]; add: string; remove: string }) {
+export async function editSitesInTransaction(conn: Pick<Pool, 'query'>, email: string, input: SiteEdits) {
   const domains = [...new Set('single' in input ? [input.single.domain] : input.domains)].sort();
   if (!domains.length || domains.length > 200) throw new EditError('請選擇 1 至 200 個網站。');
-  const conn = await pool.getConnection();
-  try {
-    await conn.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
-    await conn.beginTransaction();
-    const known = new Set((await managedSites(conn)).map((s) => s.domain));
-    if (domains.some((d) => !known.has(d))) throw new EditError('包含不存在的網域，請先加入追蹤。');
-    for (const domain of domains) {
-      await conn.query(
-        `INSERT INTO site_metadata (domain, updated_at, updated_by) VALUES (?, NOW(), ?)
+  const known = new Set((await managedSites(conn)).map((s) => s.domain));
+  if (domains.some((d) => !known.has(d))) throw new EditError('包含不存在的網域，請先加入追蹤。');
+  for (const domain of domains) {
+    await conn.query(
+      `INSERT INTO site_metadata (domain, updated_at, updated_by) VALUES (?, NOW(), ?)
         ON DUPLICATE KEY UPDATE domain = VALUES(domain)`,
-        [domain, email],
-      );
-    }
-    const sites = new Map((await managedSites(conn)).map((s) => [s.domain, s]));
-    const before = await loadMetadata(conn);
-    const add = 'single' in input ? [] : parseTopics(input.add);
-    const remove = 'single' in input ? [] : parseTopics(input.remove);
-    if (add.some((t) => remove.includes(t))) throw new EditError('同一標籤不能同時新增與移除。');
-    if (!('single' in input) && !add.length && !remove.length) throw new EditError('請填寫要新增或移除的標籤。');
-    for (const domain of domains) {
-      const site = sites.get(domain) as ManagedSite;
-      const old = before.get(domain) as Metadata;
-      let name = old.name;
-      let topics: string[];
-      if ('single' in input) {
-        if (input.single.revision !== old.revision) throw new EditError('資料已被其他編輯更新，請重新開啟編輯頁後再修改。', 409);
-        name = input.single.name.trim() || null;
-        if (name && (name.length > 128 || [...name].some((c) => c < ' ' || c.charCodeAt(0) === 127)))
-          throw new EditError('網站名稱最多 128 字，不能包含控制字元。');
-        topics = parseTopics(input.single.topics);
-      } else {
-        topics = parseTopics([...site.baseTopics.filter((t) => !remove.includes(t)), ...add].join(','));
-      }
-      await conn.query(
-        'UPDATE site_metadata SET name = ?, topics = ?, revision = revision + 1, updated_at = NOW(), updated_by = ? WHERE domain = ?',
-        [name, JSON.stringify(topics), email, domain],
-      );
-      await conn.query('INSERT INTO site_metadata_log (domain, at, email, before_value, after_value) VALUES (?, NOW(), ?, ?, ?)', [
-        domain,
-        email,
-        JSON.stringify(old),
-        JSON.stringify({ domain, name, topics, revision: old.revision + 1 }),
-      ]);
-    }
-    await conn.commit();
-    return domains.length;
-  } catch (error) {
-    await conn.rollback();
-    throw error;
-  } finally {
-    conn.release();
+      [domain, email],
+    );
   }
+  const sites = new Map((await managedSites(conn)).map((s) => [s.domain, s]));
+  const before = await loadMetadata(conn);
+  const add = 'single' in input ? [] : parseTopics(input.add);
+  const remove = 'single' in input ? [] : parseTopics(input.remove);
+  if (add.some((t) => remove.includes(t))) throw new EditError('同一標籤不能同時新增與移除。');
+  if (!('single' in input) && !add.length && !remove.length) throw new EditError('請填寫要新增或移除的標籤。');
+  for (const domain of domains) {
+    const site = sites.get(domain) as ManagedSite;
+    const old = before.get(domain) as Metadata;
+    let name = old.name;
+    let topics: string[];
+    if ('single' in input) {
+      if (input.single.revision !== old.revision) throw new EditError('資料已被其他編輯更新，請重新開啟編輯頁後再修改。', 409);
+      name = input.single.name.trim() || null;
+      if (name && (name.length > 128 || [...name].some((c) => c < ' ' || c.charCodeAt(0) === 127)))
+        throw new EditError('網站名稱最多 128 字，不能包含控制字元。');
+      topics = parseTopics(input.single.topics);
+    } else {
+      topics = parseTopics([...site.baseTopics.filter((t) => !remove.includes(t)), ...add].join(','));
+    }
+    await conn.query(
+      'UPDATE site_metadata SET name = ?, topics = ?, revision = revision + 1, updated_at = NOW(), updated_by = ? WHERE domain = ?',
+      [name, JSON.stringify(topics), email, domain],
+    );
+    await conn.query('INSERT INTO site_metadata_log (domain, at, email, before_value, after_value) VALUES (?, NOW(), ?, ?, ?)', [
+      domain,
+      email,
+      JSON.stringify(old),
+      JSON.stringify({ domain, name, topics, revision: old.revision + 1 }),
+    ]);
+  }
+  return domains.length;
 }

@@ -36,6 +36,22 @@ export async function rows<T>(pool: Pick<Pool, 'query'>, sql: string, params: un
   return result as T[];
 }
 
+export async function inTransaction<T>(pool: Pool, work: (conn: Pick<Pool, 'query'>) => Promise<T>): Promise<T> {
+  const conn = await pool.getConnection();
+  try {
+    await conn.query('SET TRANSACTION ISOLATION LEVEL READ COMMITTED');
+    await conn.beginTransaction();
+    const result = await work(conn);
+    await conn.commit();
+    return result;
+  } catch (error) {
+    await conn.rollback();
+    throw error;
+  } finally {
+    conn.release();
+  }
+}
+
 /** Applies src/migrations/*.sql not yet recorded in schema_migrations, in name order. */
 export async function migrate(pool: Pool, dir = new URL('./migrations/', import.meta.url)) {
   await pool.query('CREATE TABLE IF NOT EXISTS schema_migrations (name VARCHAR(128) PRIMARY KEY, applied_at DATETIME NOT NULL)');

@@ -1112,6 +1112,13 @@ describe.skipIf(!url)('with a database', () => {
 
   it('lets editors sign in with Google and add or remove domains by hand', async () => {
     await published();
+    await pool.query('INSERT INTO site_metadata (domain, name, topics, updated_at, updated_by) VALUES ?', [
+      [
+        ['catalog.com.tw', null, JSON.stringify(['新聞媒體']), new Date(), 'editor@example.com'],
+        ['y.com.tw', 'Existing name', JSON.stringify(['科技']), new Date(), 'editor@example.com'],
+        ['full.com.tw', null, JSON.stringify(Array.from({ length: 100 }, (_, i) => `Tag ${i}`)), new Date(), 'editor@example.com'],
+      ],
+    ]);
     const origin = 'https://traffic.example';
     const login = { clientId: 'cid', clientSecret: 'secret', origin, admins: new Set(['sky9109@gmail.com']) };
     let email = 'sky9109@gmail.com';
@@ -1144,7 +1151,7 @@ describe.skipIf(!url)('with a database', () => {
         .find((c) => c.startsWith('traffic_session=') && !c.startsWith('traffic_session=;'));
       return { location: back.headers.location, cookie: session?.split(';')[0] };
     };
-    const form = (cookie: string | undefined, url: string, body: Record<string, string>, from = origin) =>
+    const form = (cookie: string | undefined, url: string, body: Record<string, string> | URLSearchParams, from = origin) =>
       server.inject({
         method: 'POST',
         url,
@@ -1156,13 +1163,20 @@ describe.skipIf(!url)('with a database', () => {
     email = 'someone@gmail.com';
     const reader = await signIn();
     expect(reader.location).toBe('/watch/');
+    const readerPage = load((await server.inject({ url: '/watch/', headers: { cookie: reader.cookie } })).body);
+    expect(readerPage('.flash').text()).toBe('僅限指定管理員加入或移除網域。');
+    expect(readerPage('.watch-form')).toHaveLength(0);
     expect((await form(reader.cookie, '/watch/', { domains: 'x.com.tw' })).statusCode).toBe(403);
+    expect((await form(reader.cookie, '/watch/remove', { domain: 'x.com.tw' })).statusCode).toBe(403);
     expect((await server.inject({ url: '/sites/', headers: { cookie: reader.cookie } })).statusCode).toBe(403);
     email = 'sky9109@gmail.com';
     const { location, cookie } = await signIn();
     expect(location).toBe('/watch/');
     expect((await server.inject({ url: '/watch/', headers: { cookie } })).body).toContain('加入追蹤');
-    expect((await server.inject('/watch/')).body).not.toContain('加入追蹤');
+    const publicPage = load((await server.inject('/watch/')).body);
+    expect(publicPage('.flash').text()).toBe('僅限指定管理員加入或移除網域。管理員請登入。');
+    expect(publicPage('.flash a').attr('href')).toBe('/auth/google?next=/watch/');
+    expect(publicPage('.watch-form')).toHaveLength(0);
 
     // Signed out, or posted from another site: nothing changes.
     expect((await form(undefined, '/watch/', { domains: 'x.com.tw' })).headers.location).toBe('/auth/google?next=/watch/');
@@ -1212,6 +1226,32 @@ describe.skipIf(!url)('with a database', () => {
     expect((await post({ domains: 't.com.tw', back: '//evil.example/x' })).headers.location).toBe('/watch/?added=1&refused=0');
     expect((await server.inject({ url: '/discover/?min=2&added=1', headers: { cookie } })).body).toContain('已加入 1 個網域');
     for (const d of ['w.com.tw', 'v.com.tw', 'u.com.tw', 't.com.tw']) await form(cookie, '/watch/remove', { domain: d });
+
+    const watch = (domain: string, ...tags: string[]) =>
+      form(cookie, '/watch/', new URLSearchParams([['domain', domain], ...tags.map((tag): [string, string] => ['tag', tag])]));
+    expect((await watch('x.com.tw')).headers.location).toBe('/watch/?error=tag');
+    expect((await watch('x.com.tw', '新聞媒體', '未知標籤')).headers.location).toBe('/watch/?error=tag');
+    expect((await watch('x.com.tw y.com.tw', '新聞媒體')).headers.location).toBe('/watch/?error=invalid');
+    expect((await watch('full.com.tw', '新聞媒體')).headers.location).toBe('/watch/?error=tag_limit');
+    expect(await rows(pool, "SELECT domain FROM watches WHERE requester = 'manual'")).toEqual([{ domain: 'y.com.tw' }]);
+    expect(await rows(pool, "SELECT id FROM watch_log WHERE domain = 'full.com.tw'")).toEqual([]);
+
+    expect((await watch('https://www.x.com.tw/news/1', '新聞媒體', '科技', '新聞媒體')).headers.location).toBe('/watch/?added=1');
+    expect((await watch('y.com.tw', '新聞媒體')).headers.location).toBe('/watch/?added=1');
+    const updated = load((await server.inject({ url: '/watch/', headers: { cookie } })).body);
+    expect(updated('.watch-form input[type="checkbox"][name="tag"][value="新聞媒體"]')).toHaveLength(1);
+    expect(updated('.watch-form [name="note"], .watch-form textarea, .watch-form select')).toHaveLength(0);
+    const labelsFor = (domain: string) =>
+      updated('tr')
+        .filter((_, tr) => updated(tr).find('.site-name').text() === domain)
+        .find('.tag')
+        .map((_, a) => updated(a).text())
+        .get();
+    expect(labelsFor('x.com.tw')).toEqual(['新聞媒體', '科技']);
+    expect(labelsFor('y.com.tw')).toEqual(['科技', '新聞媒體']);
+    expect(updated('tbody').text()).not.toContain('吉進要的');
+    expect(await rows(pool, "SELECT name FROM site_metadata WHERE domain = 'y.com.tw'")).toEqual([{ name: 'Existing name' }]);
+    expect(await rows(pool, "SELECT note FROM watches WHERE requester = 'manual' AND domain = 'x.com.tw'")).toEqual([{ note: null }]);
 
     // Removed from TRAFFIC_ADMIN_EMAILS: editing stops at once.
     login.admins.delete('sky9109@gmail.com');

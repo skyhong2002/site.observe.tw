@@ -174,7 +174,7 @@ const MAX_ADD = 200;
  * updates the note. `by` is the editor's email or the service.
  */
 export async function addWatches(
-  pool: Pool,
+  pool: Pick<Pool, 'query'>,
   requester: string,
   rawDomains: unknown,
   { by, note = null, now = new Date() }: { by: string; note?: string | null; now?: Date },
