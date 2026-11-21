@@ -44,10 +44,11 @@ export async function claimContributorJob(pool: Pool, node: string, version: str
     if (distributedEnabled()) {
       const [control] = await rows<{ mode: string }>(conn, 'SELECT mode FROM collector_control WHERE id=1');
       requiresPermit = control.mode === 'distributed';
-      const gate = requiresPermit ? await collectorGate(pool, { ...runConfig(), collectorNode: node }, now) : null;
+      // Reuse the leased connection: simultaneous claims can occupy the entire pool.
+      const gate = requiresPermit ? await collectorGate(conn, { ...runConfig(), collectorNode: node }, now) : null;
       if (
         requiresPermit &&
-        (protocol !== 2 || !(await collectorEnabled(pool, node)) || (gate && !gate.reason.startsWith('group-hourly-limit:')))
+        (protocol !== 2 || !(await collectorEnabled(conn, node)) || (gate && !gate.reason.startsWith('group-hourly-limit:')))
       ) {
         await conn.commit();
         return null;

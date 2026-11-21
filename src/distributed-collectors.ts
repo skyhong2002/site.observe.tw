@@ -14,9 +14,9 @@ export const collectorIds = () => ['local', ...(communityEnabled() ? configuredN
 const initialIds = () =>
   (process.env.TRAFFIC_COLLECTOR_CANARY_NODES ?? 'local,sky-mini').split(',').filter((n) => collectorIds().includes(n));
 type Control = { mode: string; activated_at: Date | null; expires_at: Date | null; promoted_at: Date | null; continuous_at: Date | null };
-export const collectorControl = async (pool: Pool) =>
+export const collectorControl = async (pool: Pick<Pool, 'query'>) =>
   (await rows<Control>(pool, 'SELECT mode,activated_at,expires_at,promoted_at,continuous_at FROM collector_control WHERE id=1'))[0];
-export async function collectorEnabled(pool: Pool, node: string) {
+export async function collectorEnabled(pool: Pick<Pool, 'query'>, node: string) {
   const control = await collectorControl(pool);
   return control?.mode === 'distributed' && (control.promoted_at ? collectorIds() : initialIds()).includes(node);
 }
@@ -59,7 +59,7 @@ async function advanceModeLocked(pool: Pool, config: RunConfig, now: Date) {
 }
 
 /** Holds do not mint allowance, and NULL deadlines explicitly require review. */
-export async function collectorGate(pool: Pool, config: RunConfig, now = new Date()) {
+export async function collectorGate(pool: Pick<Pool, 'query'>, config: RunConfig, now = new Date()) {
   const control = await collectorControl(pool);
   if (control?.mode !== 'distributed') return { reason: 'legacy-recovery-drain', resumeAt: null };
   if (!control.continuous_at && (!control.expires_at || control.expires_at <= now))
