@@ -149,6 +149,8 @@ Similarweb 冷卻或等待新月份時，只保留每小時的排程檢查，不
 
 ## 網站技術（`/tech/`）
 
+首頁仍被擋時，另外查公開 DNS 的 MX 紀錄，只辨識指向 Google 或 Microsoft 365 的收信主機。`dnsMail`（查詢時間、符合的供應商）只當作網域層級線索，不改首頁狀態、不覆蓋首頁快照，也不計入技術排行。只查原網域，不推測上層網域，不查 TXT/SPF。套用 `0026_tech_dns_mail.sql` 並部署後，可用 `node --env-file=.env tools/backfill-tech-dns-mail.ts` 補查最多 100 筆既有被擋紀錄，不會再抓首頁。
+
 2026-10-25 從 blog.observe.tw 的 `/tech/` 搬過來，範圍擴大到所有網域。blog 以前只看自己爬蟲已經拿到的頁面；這裡改成自己去抓每個網域的首頁，blog 不再自己偵測，改讀 `POST /internal/v1/tech`。
 
 - **範圍**：各服務的定期清單（`watches` 的 `kind = 'watch'`）加上試算表的網域，2026-10-25 共約 1,950 個。其他網域可以在 `/tech/` 查詢；登入的人可以在 `/tech/<domain>/` 按「立即檢查」（每個帳號每小時 10 次，同一網域 `TRAFFIC_TECH_MANUAL_CACHE_HOURS`（預設 24）小時內不重抓；手動與自動共用鎖），結果會保存，但不會進入排程。
