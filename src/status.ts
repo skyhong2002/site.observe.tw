@@ -1,9 +1,13 @@
 import { collectionMonth, loadCollection } from './collection.ts';
+import { collectorForecastStatus } from './collector-forecast.ts';
+import { contributorStatus } from './contributor-status.ts';
 import { cruxStatus, untrackedPopular } from './crux.ts';
 import { type Pool, rows } from './db.ts';
+import { distributedStatus } from './distributed-collectors.ts';
 import { egressExperimentStatus } from './egress-experiment.ts';
 import { type FetchPolicy, fetchPolicy } from './fetch-policy.ts';
 import { radarConfig } from './radar.ts';
+import { releaseRevision } from './release.ts';
 import { recentRequestDiagnostics } from './request-diagnostics.ts';
 import {
   type Candidate,
@@ -17,6 +21,7 @@ import {
   refusedSince,
 } from './scheduler.ts';
 import { techConfig } from './tech-scan.ts';
+import { loadThroughput } from './throughput.ts';
 
 const HOUR = 3_600_000;
 /** The worker's next run at :runMinute that is not before `from`. */
@@ -56,6 +61,7 @@ export function fetchQueue(
     targetMonth: c.collection?.month ?? null,
     importance: c.collection?.priorityLabel ?? null,
     missing: c.collection?.missing ?? null,
+    decision: c.collection?.decision ?? null,
     lastSuccessAt: c.lastSuccess ? new Date(c.lastSuccess).toISOString() : null,
     // Do not promise times beyond the known allowance or before the next probe.
     expectedAt:
@@ -105,6 +111,7 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     requests,
     crux,
     untracked,
+    contributors,
   ] = await Promise.all([
     rows<{
       id: number;
@@ -145,11 +152,36 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     recentRequestDiagnostics(pool),
     cruxStatus(pool),
     untrackedPopular(pool, 5000),
+    contributorStatus(pool, now, config),
   ]);
-  const queue = fetchQueue(candidates, config, cooling, now, share, refused, policy);
+  const distributedState = await distributedStatus(pool, config, now);
+  const distributed = distributedState ? await collectorForecastStatus(pool, distributedState, candidates, now) : null;
+  const activePolicies = distributed?.policies.filter((p) => p.enabled);
+  const usable = activePolicies?.filter((p) => !p.gate);
+  const effectivePolicy =
+    distributed?.mode === 'distributed'
+      ? (usable?.find((p) => !p.policy.reason)?.policy ??
+        usable?.sort((a, b) => (Date.parse(a.policy.resumeAt ?? '') || Infinity) - (Date.parse(b.policy.resumeAt ?? '') || Infinity))[0]
+          ?.policy ?? { ...policy, reason: 'disabled' as const, maxPerRun: 0, resumeAt: null })
+      : policy;
+  const queueCooling =
+    distributed?.mode === 'distributed' ? (effectivePolicy.coolingDownUntil ? new Date(effectivePolicy.coolingDownUntil) : null) : cooling;
+  const queue = fetchQueue(candidates, config, queueCooling, now, share, refused, effectivePolicy);
   const tech = techConfig();
   const sent24 = sends.reduce((n, s) => n + Number(s.n), 0);
   return {
+    sourceCommit: releaseRevision(),
+    distributed,
+    contributors,
+    throughput: collection
+      ? await loadThroughput(
+          pool,
+          collection.month,
+          collection.summary.total - collection.summary.complete,
+          collection.summary.missingVisits,
+          now,
+        )
+      : null,
     activities: {
       similarweb: {
         label: 'Similarweb 流量資料',
@@ -200,12 +232,12 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     budget: config.budget,
     /** Hosts in Chrome's Taiwan top 5,000 (latest CrUX month) that no watched domain covers. */
     cruxUntracked: { month: untracked.month, top: 5000, hosts: untracked.hosts.slice(0, 300), total: untracked.hosts.length },
-    policy,
+    policy: effectivePolicy,
     egressExperiment,
     requests,
     collection: collection ? { month: collection.month, ...collection.summary } : null,
     priority: config.priority,
-    coolingDownUntil: cooling?.toISOString() ?? null,
+    coolingDownUntil: distributed?.mode === 'distributed' ? effectivePolicy.coolingDownUntil : (cooling?.toISOString() ?? null),
     refusedSince: refused?.toISOString() ?? null,
     lastMonth: { ...share, catchUpPerRun: catchUpQuota(share, config.budget) },
     watched: candidates.length,

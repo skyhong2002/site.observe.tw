@@ -1,4 +1,5 @@
 import { BRAND, BRAND_HEAD } from './brand.ts';
+import type { MonthCoverage } from './coverage.ts';
 import { TAG_LIMIT, type TagItem } from './crowd.ts';
 import { type CruxRank, cruxLabel } from './crux.ts';
 import { DOMAIN_DISPLAY_SCRIPT, displayDomainText } from './domain-display.ts';
@@ -154,8 +155,9 @@ export interface Masthead {
   actions?: string;
   /** Filters under the title, in one row. */
   toolbar?: string;
-  /** Pills above the title for the sub-pages; the page's section (sectionTabs) when left out. */
+  /** Tabs under the title; defaults to the page's section. */
   tabs?: string;
+  breadcrumbs?: ReadonlyArray<readonly [label: string, href?: string]>;
 }
 
 export type SiteTab = 'overview' | 'similar' | 'edit' | 'manual';
@@ -175,15 +177,79 @@ export const siteTabs = (domain: string, current: SiteTab, editor = true) =>
       .map(([key, path, label]) => [`/site/${html(domain)}/${path}`, label, key === current]),
   );
 
+export function siteCrumbs(site: { domain: string; name: string }, leaf?: string): NonNullable<Masthead['breadcrumbs']> {
+  return leaf ? [['流量排行', '/'], [site.name, `/site/${site.domain}/`], [leaf]] : [['流量排行', '/'], [site.name]];
+}
+
+function breadcrumbs(nav: Nav, crumbs?: Masthead['breadcrumbs']) {
+  const section = SECTIONS.find(([, views]) => views.some(([key]) => key === nav));
+  const view = section?.[1].find(([key]) => key === nav);
+  const root = NAV.find(([, , keys]) => keys.includes(nav));
+  const trail = crumbs ?? (section && view && root ? [[section[0], root[0]], [view[2]]] : []);
+  if (!trail.length) return '';
+  return `<nav class="breadcrumbs" aria-label="麵包屑"><ol>${trail
+    .map(
+      ([label, href], index) =>
+        `<li>${index ? '<span aria-hidden="true">/</span>' : ''}${href ? `<a href="${html(href)}">${displayHtml(label)}</a>` : `<span aria-current="page">${displayHtml(label)}</span>`}</li>`,
+    )
+    .join('')}</ol></nav>`;
+}
+
 const navLink = (nav: Nav, [key, href, label]: [Nav, string, string]) =>
   `<a href="${href}"${key && key === nav ? ' class="on" aria-current="page"' : ''}>${label}</a>`;
 /** The note under every page title, pointing at the method note above the footer. */
 export const METHOD_LINK = '<a class="method-link" href="#method">本頁的資料來源與計算方式 <span aria-hidden="true">ⓘ</span></a>';
 
-export function siteHeader(nav: Nav) {
-  return `<a class="skip-link" href="#main">跳至主要內容</a><header class="site"><div class="wrap site-inner"><a class="brand" href="/">${BRAND}</a><nav class="site-nav" aria-label="主要導覽">${NAV.map(
+const HEADER_SCRIPT = `<script>
+(() => {
+  const header = document.currentScript.previousElementSibling;
+  const menu = header.querySelector('[data-site-menu]');
+  const search = header.querySelector('[data-site-search]');
+  const nav = header.querySelector('.site-nav');
+  const input = header.querySelector('.site-search input');
+  const set = (button, open) => {
+    button.setAttribute('aria-expanded', String(open));
+    button.setAttribute('aria-label', open ? button.dataset.close : button.dataset.open);
+  };
+  const open = (button) => button.getAttribute('aria-expanded') === 'true';
+  for (const button of [menu, search]) {
+    button.hidden = false;
+    button.addEventListener('click', () => {
+      const next = !open(button);
+      set(button === menu ? search : menu, false);
+      set(button, next);
+      if (button === search && next) input.focus();
+    });
+  }
+  document.addEventListener('pointerdown', (event) => {
+    if (!menu.contains(event.target) && !nav.contains(event.target)) set(menu, false);
+    if (!search.contains(event.target) && !input.form.contains(event.target)) set(search, false);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const button = [menu, search].find(open);
+    if (!button) return;
+    event.preventDefault();
+    set(button, false);
+    button.focus();
+  });
+  matchMedia('(min-width: 1024px)').addEventListener('change', () => {
+    for (const button of [menu, search]) set(button, false);
+  });
+})();
+</script>`;
+
+const headerIcon = (path: string) =>
+  `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="${path}"/></svg>`;
+
+export function siteHeader(nav: Nav, search = '') {
+  const close = headerIcon('M6 6l12 12M6 18L18 6');
+  return `<a class="skip-link" href="#main">跳至主要內容</a><header class="site"><div class="wrap site-inner"><a class="brand" href="/" aria-label="網站雷達首頁">${BRAND}</a><nav class="site-nav" id="site-navigation" aria-label="主要導覽"><span class="site-nav-label" aria-hidden="true">報表</span><div>${NAV.map(
     ([href, label, keys]) => `<a href="${href}"${nav && keys.includes(nav) ? ' class="on" aria-current="true"' : ''}>${label}</a>`,
-  ).join('')}</nav><div class="site-tools">${THEME_TOGGLE}<span class="who"><!--who--></span></div></div></header>`;
+  ).join(
+    '',
+  )}</div></nav><button class="header-control" data-site-search data-open="搜尋網站" data-close="關閉網站搜尋" type="button" aria-label="搜尋網站" aria-expanded="false" aria-controls="header-search" hidden>${searchIcon}${close}</button>
+<form id="header-search" class="site-search search-field" action="/status/collection/" method="get" role="search" aria-label="全站網站搜尋"><input type="search" name="q" value="${html(search)}" aria-label="搜尋網站名稱或網域" placeholder="搜尋網站" autocomplete="off" maxlength="500" required><button type="submit" aria-label="搜尋">${searchIcon}</button></form><div class="site-tools">${THEME_TOGGLE}<span class="who"><!--who--></span></div><button class="header-control" data-site-menu data-open="開啟導覽選單" data-close="關閉導覽選單" type="button" aria-label="開啟導覽選單" aria-expanded="false" aria-controls="site-navigation" hidden>${headerIcon('M4 6h16M4 12h16M4 18h16')}${close}</button></div></header>${HEADER_SCRIPT}`;
 }
 
 export const TRAFFIC_METHOD = `<p>流量是 Similarweb 對整個網域的每月造訪估算，數字後的 k、m、b 分別代表千、百萬、十億次（公開資料兩位有效數字，管理員可查看完整資料；其他使用者每次篩選最多顯示 30 個網站）；不是 page views 或不重複讀者。搜尋S＝造訪 × 自然搜尋占比（不含付費搜尋），AI＝造訪 × GenAI 導流占比，與 GeneHong「<a href="${SHEET_URL}">Similar Web</a>」試算表的算法相同。</p>
@@ -199,11 +265,13 @@ export function siteFooter(nav: Nav = null, method = '') {
   return `<div class="wrap"><details class="method" id="method"><summary>資料來源與計算方式</summary>
 ${method || TRAFFIC_METHOD}
 </details></div>
-<footer class="site-footer"><div class="wrap"><div class="footer-main"><div class="footer-about"><a class="brand" href="/">${BRAND}</a><p>台灣網站每月的 Similarweb 造訪估算、搜尋與 AI 導流，以及 Cloudflare Radar 與 Chrome UX Report 熱門度。</p></div><nav class="footer-nav" aria-label="其他頁面">${FOOTER_NAV.map(
-    ([title, links]) => `<div><h2>${title}</h2>${links.map((n) => navLink(nav, n)).join('')}</div>`,
-  ).join(
-    '',
-  )}<div><h2>資料來源</h2><a href="${SHEET_URL}" rel="noopener">GeneHong 試算表 ↗</a><a href="https://radar.cloudflare.com/" rel="noopener">Cloudflare Radar ↗</a><a href="https://developer.chrome.com/docs/crux" rel="noopener">Chrome UX Report ↗</a></div></nav></div><div class="footer-bottom"><span>網站雷達 · 數字為估算值，僅供比較參考</span><a href="#">回到頂端 ↑</a></div></div></footer>`;
+<footer class="site-footer"><div class="wrap"><div class="footer-main"><div class="footer-about"><a class="brand" href="/">${BRAND}</a><p>台灣網站每月的 Similarweb 造訪估算、搜尋與 AI 導流，以及 Cloudflare Radar 與 Chrome UX Report 熱門度。</p></div><nav class="footer-nav" aria-label="其他頁面">${FOOTER_NAV.filter(
+    ([title]) => title !== '管理' || !limitedTraffic(),
+  )
+    .map(([title, links]) => `<div><h2>${title}</h2>${links.map((n) => navLink(nav, n)).join('')}</div>`)
+    .join(
+      '',
+    )}<div><h2>資料來源</h2><a href="${SHEET_URL}" rel="noopener">GeneHong 試算表 ↗</a><a href="https://radar.cloudflare.com/" rel="noopener">Cloudflare Radar ↗</a><a href="https://developer.chrome.com/docs/crux" rel="noopener">Chrome UX Report ↗</a></div></nav></div><div class="footer-bottom"><span>網站雷達 · 數字為估算值，僅供比較參考</span><a href="#">回到頂端 ↑</a></div></div></footer>`;
 }
 
 const TIP_SCRIPT = `<script>
@@ -310,14 +378,14 @@ export function layout(
   title: string,
   head: Masthead,
   body: string,
-  { nav = null, tips = false, method = '' }: { nav?: Nav; tips?: boolean; method?: string } = {},
+  { nav = null, tips = false, method = '', search = '' }: { nav?: Nav; tips?: boolean; method?: string; search?: string } = {},
 ) {
   return `<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${displayHtml(title)}｜網站雷達</title>${BRAND_HEAD}<link rel="stylesheet" href="${STYLE_HREF}">${JS_FLAG}<script src="${TABLES_HREF}" defer></script></head><body>
-${siteHeader(nav)}
-<main class="wrap" id="main">${head.tabs ?? sectionTabs(nav)}<div class="page-head"><div><h1>${displayHtml(head.title)}</h1><p class="dek">${head.dek ? `${head.dek.replace(/。$/, '')}<span class="sep" aria-hidden="true">·</span>` : ''}${METHOD_LINK}</p></div>${
+${siteHeader(nav, search)}
+<main class="wrap" id="main">${breadcrumbs(nav, head.breadcrumbs)}<div class="page-head"><div><h1>${displayHtml(head.title)}</h1><p class="dek">${head.dek ? `${head.dek.replace(/。$/, '')}<span class="sep" aria-hidden="true">·</span>` : ''}${METHOD_LINK}</p></div>${
     head.actions ? `<div class="page-actions">${head.actions}</div>` : ''
-  }</div>${head.toolbar ? `<div class="toolbar">${head.toolbar}</div>` : ''}
+  }</div>${head.tabs ?? sectionTabs(nav)}${head.toolbar ? `<div class="toolbar">${head.toolbar}</div>` : ''}
 ${body}</main>
 ${siteFooter(nav, method)}
 ${tips ? TIP_SCRIPT : ''}${SITE_CARD_SCRIPT}</body></html>`;
@@ -377,9 +445,15 @@ export const toggle = (label: string, options: Array<[string, string, boolean, s
 /** What one click on a tag chip does: off → only this tag → leave it out → off. */
 export const TAG_CHIP_NOTE = '按一下只看該標籤，再按一下排除，第三下取消';
 
+const searchIcon =
+  '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>';
 /** A search box that hides the rows of one table that do not match. */
 const tableSearch = (target: string, label: string) =>
-  `<label class="search-field"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input type="search" data-table-filter="${target}" aria-label="${label}" placeholder="${label}" autocomplete="off"></label>`;
+  `<label class="search-field">${searchIcon}<input type="search" data-table-filter="${target}" aria-label="${label}" placeholder="${label}" autocomplete="off"></label>`;
+export const domainSearch = (value = '', button = '搜尋') =>
+  `<div class="domain-search"><label class="search-field">${searchIcon}<input type="search" name="q" value="${html(value)}" aria-label="搜尋網站名稱或網域" placeholder="搜尋網站名稱或網域" autocomplete="off" maxlength="500"></label><button type="submit">${html(button)}</button></div>`;
+export const unupdatedFilter = (checked = false, submitOnChange = false) =>
+  `<label class="unupdated-filter" title="所選月份的「最新更新」欄為空白"><input type="checkbox" name="unupdated" value="1"${checked ? ' checked' : ''}${submitOnChange ? ' onchange="this.form.requestSubmit()"' : ''}> 尚未更新</label>`;
 const tagLinks = (topics: string[], href: (t: string) => string) =>
   `<span class="tags" title="${html(topics.join('、'))}">${topics.map((t) => `<a class="tag" href="${href(t)}">${html(t)}</a>`).join('')}</span>`;
 /** Name and domain on one line; the domain is left out when it is the name. */
@@ -397,7 +471,7 @@ const cardData = (domain: string, name = domain, { note = '', href = `/site/${do
 export const favicon = (domain: string, name: string, { titled = true }: { titled?: boolean } = {}) =>
   `<span class="favicon" data-letter="${html([...displayDomainText(name).trim()][0]?.toUpperCase() ?? '')}" style="--hue:${tileHue(domain)}"${
     titled ? cardData(domain, name) : ''
-  } aria-hidden="true"><img src="/icon/${html(domain)}" alt="" width="16" height="16" loading="lazy" onerror="this.remove()"></span>`;
+  } aria-hidden="true"><img src="/icon/${html(domain)}?v=2" alt="" width="16" height="16" loading="lazy" onerror="this.remove()"></span>`;
 /**
  * A site shown by its logo alone, for places where its name would be too small to read: the name, the domain and
  * any note go in the tooltip. Untracked sites have no page, so they are not links and get a dashed edge.
@@ -417,9 +491,11 @@ export const logoChip = (domain: string, { note = '', tracked = true }: { note?:
 const visitsSourceCell = (source: string | null | undefined) =>
   source === 'sheet'
     ? sortCell('l', 1, '<span class="tag" title="Similarweb 沒有這個月份，用試算表數字">表</span>')
-    : source === 'manual'
-      ? sortCell('l', 2, '<span class="tag" title="Similarweb 免費資料沒有估算，用從 Similarweb 平台手動補登的數字">人工</span>')
-      : sortCell('l', 0, '');
+    : source === 'community'
+      ? '<td class="l">社群</td>'
+      : source === 'manual'
+        ? sortCell('l', 2, '<span class="tag" title="Similarweb 免費資料沒有估算，用從 Similarweb 平台手動補登的數字">人工</span>')
+        : sortCell('l', 0, '');
 
 /** The site's logo and name; `stacked` puts the domain under the name instead of beside it. */
 export const siteCell = (domain: string, name: string, extra = '', stacked = false) => {
@@ -443,7 +519,8 @@ export function rankingPage(
     from = null,
     show = 'share',
     unit = 'share',
-  }: { from?: string | null; show?: 'share' | 'change'; unit?: 'share' | 'count' | 'tw' } = {},
+    coverage,
+  }: { coverage?: MonthCoverage; from?: string | null; show?: 'share' | 'change'; unit?: 'share' | 'count' | 'tw' } = {},
 ) {
   // Choosing a value reloads the page; the button is there for browsers without JavaScript.
   const select = (name: string, label: string, options: string) =>
@@ -613,7 +690,7 @@ ${shareCols.map((c) => shareCell(s, c)).join('')}</tr>`,
       actions: month ? `<a href="${csv}">下載 CSV</a>` : '',
       toolbar: month ? filters : '',
     },
-    `${month ? `<div class="chip-rows">${chips}</div>` : ''}<section class="block"><p class="results-line" data-table-count="ranking" data-total="${list.length}">${html(topic ?? '全部網站')}${exclude.length ? `・排除 ${html(exclude.join('、'))}` : ''}・${list.length} 個網站${sourceNote ? `・${sourceNote}` : ''}</p>
+    `${coverage ? `<p class="coverage-note is-low">${coverage.withVisits} / ${coverage.tracked} 個追蹤網站有資料，${coverage.complete} 個完整。以下為已取得資料的排行，缺漏不代表零。<a href="/status/collection/?month=${month}">收集進度</a></p>` : ''}${month ? `<div class="chip-rows">${chips}</div>` : ''}<section class="block"><p class="results-line" data-table-count="ranking" data-total="${list.length}">${html(topic ?? '全部網站')}${exclude.length ? `・排除 ${html(exclude.join('、'))}` : ''}・${list.length} 個網站${sourceNote ? `・${sourceNote}` : ''}</p>
 ${table(
   `<th class="rank" aria-sort="ascending" title="名次（依台灣造訪量）">#</th><th class="l">網站</th><th class="l">標籤</th><th class="num" title="台灣造訪量 ＝ 流量 × 台灣占比；名次依此排序">台灣造訪</th><th class="num">流量</th><th class="l" title="流量數字不是 Similarweb 自己的時，標出來源">來源</th><th class="num">成長</th><th class="num" title="比較月份的名次">${prevHead}</th>${shareCols
     .map((c) => `<th class="num" title="${html(c.title)}">${c.head}${unit === 'share' ? ' %' : ''}${show === 'change' ? ' ±' : ''}</th>`)
@@ -682,8 +759,9 @@ export function topicsPage(data: TopicOverview, topic?: string) {
       `${selected.topic}・標籤概況`,
       {
         title: selected.topic,
+        breadcrumbs: [['標籤概況', '/tag/'], [selected.topic]],
         dek: `這個標籤的所有網站與累計流量（${period}）`,
-        actions: `<a href="/tag/">← 全部標籤</a><a href="/#topic=${encodeURIComponent(selected.topic)}">本月排行</a>`,
+        actions: `<a href="/#topic=${encodeURIComponent(selected.topic)}">本月排行</a>`,
       },
       `<div class="stats">${statCard('網站數', String(selected.sites), `${selected.sitesWithData} 個有流量資料`)}${statCard('累計造訪', vol(selected.visits), '加總所有已知月份')}${statCard('流量最大的網站', leader ? `<a href="/site/${html(leader.domain)}/" title="${displayHtml(leader.name)}">${displayHtml(leader.name)}</a>` : '', leader && topShare(1) !== null ? `占 ${pct(topShare(1))}` : '')}${statCard('前 5 大網站占比', pct(topShare(5)), known.length > 5 ? `其餘 ${known.length - 5} 個網站占 ${pct(1 - (topShare(5) as number))}` : '')}${statCard('搜尋占比', pct(selected.searchShare, 1))}${statCard('AI 占比', pct(selected.aiShare, 2))}</div>
 ${
@@ -776,6 +854,8 @@ export interface SitePage {
     noEstimate?: boolean;
     /** Millions, entered by hand from Similarweb's platform. */
     manual?: number | null;
+    community?: number | null;
+    provenance?: { sourceNode: string; fetchedAt: string; payloadHash: string; adopted: boolean } | null;
   }>;
   /** The newest month Similarweb profiled with an estimate (similarweb.ts TrafficProfile), or null. */
   profile: TrafficProfile | null;
@@ -1000,7 +1080,7 @@ export function similarwebSection(
   const p = site.profile;
   if (!p) return '';
   const month = site.months.find((m) => m.month === p.month);
-  const visits = month?.similarweb ?? month?.manual ?? null;
+  const visits = month?.similarweb ?? month?.manual ?? month?.community ?? null;
   const card = (label: string, value: string, sub = '') =>
     `<div><span>${label}</span><b>${value || '—'}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
   const rankText = (n: number | null | undefined) => (n ? `#${n.toLocaleString('en-US')}` : '');
@@ -1018,13 +1098,13 @@ export function similarwebSection(
     p.bounceRate === null ? '' : pct(p.bounceRate),
     '只看一頁就離開',
   )}</div>`;
-  const channels = CHANNELS.filter(([key]) => visibleChannel(key) && (p.source !== 'manual' || p.channels[key] !== undefined))
+  const channels = CHANNELS.filter(([key]) => visibleChannel(key) && (!p.source || p.channels[key] !== undefined))
     .map(([key, label, hint]) => ({ label, hint, share: p.channels[key] ?? 0 }))
     .sort((a, b) => b.share - a.share);
   const countryTotal = p.countries.reduce((a, c) => a + c.share, 0);
   const countries = [
     ...p.countries.map((c) => ({ label: regionName(c.code), share: c.share })),
-    ...(!limitedTraffic() && p.source !== 'manual' && countryTotal < 0.999 ? [{ label: '其他國家', share: 1 - countryTotal }] : []),
+    ...(!limitedTraffic() && !p.source && countryTotal < 0.999 ? [{ label: '其他國家', share: 1 - countryTotal }] : []),
   ];
   const tracked = site.trackedSimilar ? new Set(site.trackedSimilar) : null;
   const similarChip = (d: string) => {
@@ -1035,7 +1115,7 @@ export function similarwebSection(
     ? `<h3>相似網站</h3><p class="logos">${site.similarSites.map(similarChip).join('')}</p><p class="note"><a href="/site/${html(site.domain)}/similar/">查看全部相似網站與簡介 →</a></p>`
     : '';
   return section(
-    `流量組成 <small>Similarweb${p.source === 'manual' ? ' 平台補登' : ''}・${monthLong(p.month)}</small>`,
+    `流量組成 <small>Similarweb${p.source === 'manual' ? ' 平台補登' : p.source === 'community' ? ' 社群貢獻' : ''}・${monthLong(p.month)}</small>`,
     `${cards}
 <div class="charts"><div class="chart-box"><h3>訪客從哪裡來</h3>${shareRows(channels, visits)}</div><div class="chart-box"><h3>訪客在哪個國家</h3>${shareRows(countries, visits)}</div></div>${similar}`,
   );
@@ -1056,7 +1136,7 @@ function similarwebMethod(site: Pick<SitePage, 'profile' | 'category' | 'similar
     '流量組成',
     `<ul>
 <li>${p.source === 'manual' ? '編輯者從 Similarweb 平台補登的資料，未填欄位不代表 0' : 'Similarweb 每次只提供最新一個月的組成'}，這裡顯示 ${monthLong(p.month)}。各項是占全部造訪的比例，「約」是依比例換算的造訪次數。</li>
-<li>${p.source === 'manual' ? '來源是編輯者從 Similarweb 平台手動補登，保留每次修改紀錄' : '來源是 Similarweb 免費資料（瀏覽器擴充功能用的端點），由本站每月抓取一次並保存'}；Similarweb 的數字是估算，小網站誤差較大。</li>
+<li>${p.source === 'community' ? '來源是維護者設定信任的社群節點；抓取時間與來源紀錄另列於本頁，未填欄位保留未知' : p.source === 'manual' ? '來源是編輯者從 Similarweb 平台手動補登，保留每次修改紀錄' : '來源是 Similarweb 免費資料（瀏覽器擴充功能用的端點），由本站每月抓取一次並保存'}；Similarweb 的數字是估算，小網站誤差較大。</li>
 <li>排名：全球與國家排名依 Similarweb 估算的造訪量；類別排名只和同一類別（${category ? html(categoryLabel(category)) : 'Similarweb 的分類'}）的網站比較。</li>
 <li>平均停留、每次造訪頁數、跳出率都是所有造訪的平均；跳出率是只看一頁就離開的造訪比例。</li>
 <li>導流來源的「自然搜尋」不含搜尋廣告；「AI 工具」是從 ChatGPT 等 AI 助理點進來的造訪。排行上的搜尋占比、AI 占比用的就是這兩項。</li>
@@ -1081,17 +1161,19 @@ const points = (change: number | null, unit = ' 個百分點') =>
  * own scale from 0, so a small channel's movement shows; the head gives the latest share and the change from
  * the month before. Channels are ordered by their latest share, largest first.
  */
-export function channelTiles(months: Array<{ month: string; shares: Partial<Record<TrafficChannel, number>>; source?: 'manual' }>) {
+export function channelTiles(
+  months: Array<{ month: string; shares: Partial<Record<TrafficChannel, number>>; source?: 'manual' | 'community' }>,
+) {
   if (!months.length) return '<p class="note muted">還沒有 Similarweb 的導流來源資料。</p>';
   const last = months.at(-1) as (typeof months)[number];
   const prev = months.at(-2);
   const tiles = CHANNELS.filter(([key]) => visibleChannel(key))
-    .map(([key, label, hint]) => ({ key, label, hint, now: last.shares[key] ?? (last.source === 'manual' ? null : 0) }))
+    .map(([key, label, hint]) => ({ key, label, hint, now: last.shares[key] ?? (last.source ? null : 0) }))
     .sort((a, b) => (b.now ?? -1) - (a.now ?? -1))
     .map(({ key, label, hint, now }) => {
-      const before = prev ? (prev.shares[key] ?? (prev.source === 'manual' ? null : 0)) : null;
+      const before = prev ? (prev.shares[key] ?? (prev.source ? null : 0)) : null;
       const chart = lineChart(
-        months.map((m) => ({ month: m.month, value: m.shares[key] ?? (m.source === 'manual' ? null : 0) })),
+        months.map((m) => ({ month: m.month, value: m.shares[key] ?? (m.source ? null : 0) })),
         {
           label: `${label}占比`,
           fmt: (v) => `${trafficNumber(v * 100, !v ? 0 : v < 0.01 ? 2 : v < 0.1 ? 1 : 0)}%`,
@@ -1280,11 +1362,23 @@ export function desktopChannelsSection(profiles: TrafficProfile[]) {
 }
 
 /** `tech` is the 網站技術 block (tech-pages.ts techSection). */
-export function sitePage(site: SitePage, canEdit = false, viewer?: TagViewer, tech = '') {
+export function sitePage(
+  site: SitePage,
+  canEdit = false,
+  viewer?: TagViewer,
+  tech = '',
+  expedite?: { month?: string; action?: 'add' | 'remove'; nextAttemptAt?: string | null; notice?: 'add' | 'remove' | 'unavailable' },
+) {
   const ordered = [...site.months].sort((a, b) => a.month.localeCompare(b.month));
-  const visitsAt = (m: SitePage['months'][number]) => m.similarweb ?? m.manual ?? m.sheet;
+  const visitsAt = (m: SitePage['months'][number]) => m.similarweb ?? m.manual ?? m.community ?? m.sheet;
   const originOf = (m: SitePage['months'][number]) =>
-    m.similarweb !== null ? '' : m.manual != null ? '・Similarweb 平台（手動補登）' : '・試算表';
+    m.similarweb !== null
+      ? ''
+      : m.manual != null
+        ? '・Similarweb 平台（手動補登）'
+        : m.community != null
+          ? '・社群貢獻（Similarweb 估算）'
+          : '・試算表';
   const hasManual = site.months.some((m) => m.manual != null);
   const noEstimate = site.months.some((m) => m.noEstimate);
   const latest = [...ordered].reverse().find((m) => visitsAt(m) !== null);
@@ -1313,7 +1407,7 @@ export function sitePage(site: SitePage, canEdit = false, viewer?: TagViewer, te
     .reverse()
     .map(
       (m) =>
-        `<tr><td class="l" data-v="${m.month}">${monthLabel(m.month)}</td>${sortCell('num', m.similarweb, m.noEstimate ? '<span class="muted" title="Similarweb 回傳 0，表示這個月沒有估算">無估算</span>' : vol(m.similarweb))}${hasManual ? volCell(m.manual ?? null) : ''}${volCell(m.sheet)}<td class="num">${pct(m.searchShare)}</td><td class="num">${pct(m.aiShare, 2)}</td><td class="num">${pct(m.taiwanShare)}</td></tr>`,
+        `<tr><td class="l" data-v="${m.month}">${monthLabel(m.month)}</td>${sortCell('num', m.similarweb, m.noEstimate ? '<span class="muted" title="Similarweb 回傳 0，表示這個月沒有估算">無估算</span>' : vol(m.similarweb))}${hasManual ? volCell(m.manual ?? null) : ''}${volCell(m.community ?? null)}${volCell(m.sheet)}<td class="num">${pct(m.searchShare)}</td><td class="num">${pct(m.aiShare, 2)}</td><td class="num">${pct(m.taiwanShare)}</td></tr>`,
     )
     .join('');
   const radarRows = [...site.radar]
@@ -1339,17 +1433,44 @@ export function sitePage(site: SitePage, canEdit = false, viewer?: TagViewer, te
     ? site.watchers.map((w) => `${requesterLabel(w.requester)}・${KIND_LABEL[w.kind] ?? html(w.kind)}`).join('、')
     : '沒有服務追蹤這個網域。';
   const breakdowns = platformBreakdownsSection(site.manualProfiles ?? site.profiles);
+  const expediteButton =
+    canEdit && expedite?.month && expedite.action
+      ? `<form class="inline site-expedite" method="post" action="/status/collection/priority"><input type="hidden" name="domain" value="${html(site.domain)}"><input type="hidden" name="month" value="${html(expedite.month)}"><input type="hidden" name="returnTo" value="site"><button class="quiet" type="submit" name="expedite" value="${expedite.action}" title="${monthLabel(expedite.month)} Similarweb 收集">${expedite.action === 'add' ? '插隊' : '取消插隊'}</button></form>`
+      : '';
+  const expediteNotice =
+    canEdit && expedite?.notice
+      ? {
+          add: `已加入優先抓取。${expedite.nextAttemptAt ? `最早可重試時間為 ${tw(expedite.nextAttemptAt)}。` : ''}`,
+          remove: '已取消插隊。',
+          unavailable: '這個網站目前無法插隊。',
+        }[expedite.notice]
+      : '';
   return layout(
     site.name,
     {
       title: site.name,
       dek: `${favicon(site.domain, site.name)}<a href="https://${html(site.domain)}/" rel="noopener">${displayHtml(site.domain)} ↗</a>${topics.length ? tagLinks(topics, (topic) => `/#topic=${encodeURIComponent(topic)}&hl=${encodeURIComponent(site.domain)}`) : ''}`,
-      actions: `${canEdit ? '' : `<a href="/auth/google?next=${encodeURIComponent(`/site/${site.domain}/`)}">登入編輯</a>`}<a href="/api/v1/sites/${html(site.domain)}">JSON</a>`,
+      actions: `${expediteButton}${canEdit ? '' : `<a href="/auth/google?next=${encodeURIComponent(`/site/${site.domain}/`)}">登入編輯</a>`}<a href="/api/v1/sites/${html(site.domain)}">JSON</a>`,
       tabs: siteTabs(site.domain, 'overview', canEdit),
+      breadcrumbs: siteCrumbs(site),
     },
-    `${stats}
+    `${expediteNotice ? `<p class="flash" role="status">${expediteNotice}</p>` : ''}${stats}
 ${viewer ? tagPanel(site.domain, site.tags, viewer) : ''}
 ${section('每月造訪', `<div class="chart-box">${visitsChart}</div>`)}
+${
+  site.months.some((m) => m.provenance)
+    ? section(
+        '社群來源紀錄',
+        `<ul>${site.months
+          .filter((m) => m.provenance)
+          .map(
+            (m) =>
+              `<li>${monthLabel(m.month)} · ${html(m.provenance!.sourceNode)}（管理者信任設定，非獨立查證） · ${tw(m.provenance!.fetchedAt)} · ${m.provenance!.adopted ? '已採用' : '保留，優先採用本站自動或人工資料'} · <a href="/api/v1/contributors/${html(site.domain)}?month=${m.month}">來源與衝突紀錄</a></li>`,
+          )
+          .join('')}</ul>`,
+      )
+    : ''
+}
 ${similarwebSection(site)}
 ${breakdowns}
 ${desktopChannelsSection(site.manualProfiles ?? site.profiles)}
@@ -1365,10 +1486,10 @@ ${section(
       ? `<p class="note">Similarweb 的免費資料沒有這個網站的造訪量估算（回傳 0），登入 Similarweb 平台後可能查得到：<a href="${html(proUrl(site.domain))}" rel="noopener">在 Similarweb 平台查看 ↗</a>${canEdit ? `・<a href="/site/${html(site.domain)}/manual/">補登數字</a>` : ''}。</p>`
       : ''
   }${table(
-    `<th class="l" aria-sort="descending">月份</th><th class="num">Similarweb</th>${hasManual ? '<th class="num" title="從 Similarweb 平台手動補登">人工補登</th>' : ''}<th class="num">試算表</th><th class="num">搜尋占比</th><th class="num">AI 占比</th><th class="num">台灣占比</th>`,
+    `<th class="l" aria-sort="descending">月份</th><th class="num">Similarweb</th>${hasManual ? '<th class="num" title="從 Similarweb 平台手動補登">人工補登</th>' : ''}<th class="num">社群</th><th class="num">試算表</th><th class="num">搜尋占比</th><th class="num">AI 占比</th><th class="num">台灣占比</th>`,
     monthRows,
     '沒有月份資料。',
-    hasManual ? 7 : 6,
+    hasManual ? 8 : 7,
   )}`,
 )}
 ${
@@ -1390,6 +1511,7 @@ ${
 ${tech}
 ${section('Similarweb 追蹤與抓取', `<p class="body">${watchers}</p><p class="note">${fetchState}</p>`)}`,
     {
+      nav: 'table',
       tips: true,
       method: `${TRAFFIC_METHOD}${methodPart(
         '每月造訪',
@@ -1488,10 +1610,15 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     0,
   );
   const nextAt = policy.resumeAt ?? status.queue[0]?.expectedAt ?? null;
+  const distributed = status.distributed?.mode === 'distributed';
+  const sourceSchedules = status.distributed?.policies.filter((p) => p.enabled).map((p) => p.schedule) ?? [];
+  const automatic = sourceSchedules.filter((s) => s.automaticRestart);
+  const distributedLabel = automatic.length ? '各節點獨立排程' : '派工限制待檢視';
+  const earliestSource = automatic.map((s) => s.restartAt!).sort()[0];
   const hero = `<section class="status-panel status-current" aria-labelledby="sw-heading">
-    <header class="status-heading"><h2 id="sw-heading">${icon('activity')}Similarweb 流量</h2><span class="status-badge${policy.reason === 'provider-cooldown' && recovery?.source !== 'local-recovery' ? ' warning' : ''}">${icon(policy.reason === 'disabled' ? 'pause' : policy.reason || isRecovery ? 'clock' : 'activity')}${stateLabel}</span></header>
-    <p class="status-explanation">${policyMessage}</p>
-    <div class="status-next"><span>${icon('clock')}下次最早可送出</span><strong>${policy.reason === 'disabled' ? '已暫停' : nextAt ? tw(nextAt) : status.due ? '由排程安排' : '目前無待抓網域'}</strong></div>
+    <header class="status-heading"><h2 id="sw-heading">${icon('activity')}Similarweb 流量</h2><span class="status-badge${policy.reason === 'provider-cooldown' && recovery?.source !== 'local-recovery' ? ' warning' : ''}">${icon(policy.reason === 'disabled' ? 'pause' : policy.reason || isRecovery ? 'clock' : 'activity')}${distributed ? distributedLabel : stateLabel}</span></header>
+    <p class="status-explanation">${distributed ? '各來源依自己的頻率、退避與恢復驗證執行；重新開始時間見各節點。' : policyMessage}</p>
+    <div class="status-next"><span>${icon('clock')}下次最早可送出</span><strong>${distributed ? (earliestSource ? tw(earliestSource) : '待檢視，尚無確定重啟時間') : policy.reason === 'disabled' ? '已暫停' : nextAt ? tw(nextAt) : status.due ? '由排程安排' : '目前無待抓網域'}</strong></div>
     <p class="status-caption">最近請求／預留 ${time(activity.similarweb.lastRequestAt)} · 時間為台北時間</p>
     <dl class="status-counts"><div><dt>24h 已存</dt><dd>${saved24}</dd></div><div><dt>拒絕</dt><dd${refused24 ? ' class="down"' : ''}>${refused24}</dd></div><div><dt title="錯誤或未取得有效資料，不含拒絕">其他失敗</dt><dd>${errors24}</dd></div><div><dt title="已預留，但尚未確認有效回應">待確認</dt><dd>${pending24}</dd></div></dl>
   </section>`;
@@ -1499,6 +1626,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     ? `<section class="status-panel status-collection" aria-labelledby="collection-heading"><header class="status-heading"><h2 id="collection-heading">${icon('layers')}${monthLabel(collection.month)} 收集進度</h2><a href="${collectionHref}">逐站明細 ${icon('arrow')}</a></header>
       <div class="status-progress-number"><strong>${collection.complete.toLocaleString('en-US')}</strong><span> / ${collection.total.toLocaleString('en-US')} 個完整</span><b>${collection.total ? Math.round((collection.complete / collection.total) * 100) : 0}%</b></div>
       <progress max="${collection.total || 1}" value="${collection.complete}" aria-label="${monthLabel(collection.month)} 完整網域">${collection.complete} / ${collection.total}</progress>
+      <div class="status-next status-completion"><span>${icon('clock')}預計完成時間（估算）</span><strong>${status.throughput?.conditionalCompletionAt ? tw(status.throughput.conditionalCompletionAt) : '無法估算'}</strong></div>
       <p><a href="/status/collection/?month=${collection.month}&state=all&source=none">查看本月尚未有資料的網站</a></p>
       <p class="status-caption">${collection.withVisits} 個有造訪量 · ${collection.partial} 個缺其他欄位 · ${collection.manualNeeded} 個需補登</p>
       <div class="status-priorities">${collection.priorities
@@ -1510,6 +1638,96 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
         .join('')}</div>
       <p class="status-caption">最新收到：流量 ${policy.latestMonth ? monthLabel(policy.latestMonth) : '尚無'} · 組成 ${policy.latestProfileMonth ? monthLabel(policy.latestProfileMonth) : '尚無'}</p></section>`
     : `<section class="status-panel"><h2>${icon('layers')}資料月份</h2><p>最新流量 ${policy.latestMonth ? monthLabel(policy.latestMonth) : '尚無資料'} · 組成 ${policy.latestProfileMonth ? monthLabel(policy.latestProfileMonth) : '尚無資料'}</p><a href="${collectionHref}">查看月份收集 ${icon('arrow')}</a></section>`;
+
+  const nodes = [
+    ...(status.contributors.local ? [status.contributors.local] : []),
+    ...status.contributors.nodes.filter((node) => node.state !== 'disabled'),
+  ];
+  const nodeTime = (at: string) => {
+    const rounded = new Date(Math.ceil(Date.parse(at) / 1000) * 1000);
+    return tw(rounded.toISOString()) + ':' + String(rounded.getUTCSeconds()).padStart(2, '0');
+  };
+  const nodeRows = nodes
+    .map((node, index) => {
+      const scoped = status.distributed?.policies.find((p) => p.node === node.id),
+        p = scoped?.policy,
+        s = scoped?.schedule;
+      const last = node.lastRequest,
+        latest = node.contribution.latest;
+      const pending = last?.outcome === 'pending' && !last.expired;
+      const forecast = scoped?.nextRequest;
+      const nextDomain = pending ? last.domain : forecast?.domain;
+      const nextTime = pending ? last.requestedAt : (forecast?.expectedAt ?? s?.restartAt);
+      const start = nextTime
+        ? nodeTime(nextTime)
+        : !node.online
+          ? '節點離線，待連線'
+          : s?.reviewRequired
+            ? '待檢視，尚無重啟時間'
+            : s?.reason === 'distributed-canary-expired'
+              ? '試行到期，待檢視'
+              : s?.restartAt
+                ? nodeTime(s.restartAt)
+                : s?.reason === 'disabled'
+                  ? '未啟用'
+                  : '由排程安排';
+      const interval = p?.minIntervalSeconds ?? policy.minIntervalSeconds,
+        hourly = p?.hourly.limit ?? policy.hourly.limit;
+      const rate = p?.rateExperiment as
+        | {
+            mode?: string;
+            stage?: number;
+            phase?: string;
+            reason?: string;
+            remaining?: number;
+            progress?: { elapsedHours?: number; pausedHours?: number; observationPaused?: boolean };
+          }
+        | null
+        | undefined;
+      const detailId = 'node-detail-' + index;
+      const outcome =
+        last?.outcome === 'ok'
+          ? '已存資料'
+          : last?.outcome === 'refused'
+            ? '拒絕'
+            : last?.outcome === 'pending'
+              ? '待確認'
+              : last?.outcome === 'no-data'
+                ? '無有效資料'
+                : '錯誤';
+      return `<tbody data-node-group="${html(node.id)}"><tr class="status-node ns-row" data-node="${html(node.id)}"><th scope="row" class="ns-node"><span class="ns-name"><i class="ns-dot"></i>${node.id === 'local' ? '本機 local' : html(node.id)}</span><small class="ns-small">${node.online ? '在線' : '離線'}</small></th>
+    <td><span class="ns-number">${hourly} 次 / 小時</span><small class="ns-small">至少間隔 ${Math.floor(interval / 60)} 分 ${interval % 60} 秒</small></td>
+    <td><span class="${s?.reviewRequired ? 'ns-warning' : 'ns-number'}">${start}</span><small class="ns-small">${pending ? '任務執行中' : !node.online ? '待節點連線後抓取' : s?.automaticRestart ? (p?.reason === 'provider-cooldown' ? '拒絕後冷卻 · 到時自動恢復驗證' : p?.reason === 'request-spacing' ? '正常間隔 · 自動排程' : '最早允許，自動依此節點排程') : s?.notBeforeAt ? '最早等待至 ' + nodeTime(s.notBeforeAt) : '重新開始時間待確認'}</small></td>
+    <td class="ns-domain">${nextDomain ? '<a href="/site/' + html(nextDomain) + '/">' + html(nextDomain) + '</a>' : '<span class="ns-muted">等待派工</span>'}<small class="ns-small">${pending ? '已預留任務' : nextDomain ? '預計抓取' : '目前無可預估網域'}</small></td>
+    <td class="num ns-total">${node.last24h.successfulRequests}</td><td class="ns-more"><button class="ns-expand" type="button" aria-label="展開 ${html(node.id)} 詳細資訊" aria-controls="${detailId}" aria-expanded="false">＋</button></td></tr>
+    <tr id="${detailId}" class="ns-detail" hidden><td colspan="6"><div class="ns-detail-grid"><div>最近實際任務<b>${last ? '<a href="/site/' + html(last.domain) + '/">' + html(last.domain) + '</a>' : '尚無任務'}</b>${last ? time(last.requestedAt) + ' · ' + outcome + ' · HTTP ' + last.httpStatus : ''}<br>最近回報 ${time(node.lastSeenAt)}</div>
+    <div>${rate?.mode === 'production' ? '此節點自動調速' : '此節點試行'}<b>${rate ? 'stage ' + rate.stage + ' · ' + html(rate.phase) : '基準速率'}</b>${rate?.mode === 'production' ? '持續運作 · 最高 4 次 / 小時' : rate ? '試行剩餘 ' + rate.remaining + ' / 120 筆' : ''}${rate?.progress ? '<br>有效觀察 ' + rate.progress.elapsedHours?.toFixed(1) + 'h · 暫停 ' + rate.progress.pausedHours?.toFixed(1) + 'h' : ''}${p?.recovery ? '<br>恢復驗證 ' + p.recovery.successes + ' / ' + p.recovery.requiredSuccesses + ' · 24h 探查 ' + p.recovery.used + ' / ' + p.recovery.limit : ''}</div>
+    <div class="status-node-source">24h 成功 / 拒絕<b>${node.last24h.successfulRequests} / ${node.last24h.refused}</b>已提供 ${node.contribution.domains} 站${latest ? '<br><a href="' + (node.id === 'local' ? '/site/' + html(latest.domain) + '/' : '/api/v1/contributors/' + html(latest.domain) + '?month=' + latest.month) + '">' + monthLabel(latest.month) + ' · ' + html(latest.domain) + '</a>' : ''}</div></div></td></tr></tbody>`;
+    })
+    .join('');
+  const held = status.distributed?.policies.filter((p) => p.enabled && p.schedule.reviewRequired) ?? [];
+  const contributors = `<section class="status-contributors" aria-labelledby="contributors-heading"><header class="status-heading"><h2 id="contributors-heading">${icon('layers')}資料收集節點</h2><span class="status-caption">${nodes.filter((n) => n.schedulingEnabled && n.online).length} / ${nodes.filter((n) => n.schedulingEnabled).length} 個節點在線</span><div class="ns-tools"><input type="search" aria-label="搜尋節點" placeholder="搜尋節點" data-node-search></div></header>
+  ${
+    held.length
+      ? '<div class="ns-alert">受影響節點 ' +
+        held.map((p) => html(p.node)).join('、') +
+        ' · 重新開始：尚無確定時間，須檢視現有限制。' +
+        (held.some((p) => p.gate?.resumeAt)
+          ? '最低等待至 ' +
+            tw(
+              held
+                .map((p) => p.gate?.resumeAt)
+                .filter((d): d is string => !!d)
+                .sort()
+                .at(-1)!,
+            )
+          : '') +
+        '</div>'
+      : ''
+  }
+  <div class="ns-box"><table id="status-contributors" class="ns-table" data-pin="none"><thead><tr><th>節點 / 連線</th><th>目前頻率上限</th><th>下一次時間 · 台北時間</th><th>下一個網域</th><th>24h 成功</th><th aria-label="詳細資訊"></th></tr></thead>${nodeRows}</table></div>
+  <p class="ns-foot"><span>各節點獨立計時；預計網域依目前佇列推算，派工前更新。</span></p></section>
+  <script>(()=>{const section=document.querySelector('.status-contributors');section?.addEventListener('click',e=>{const b=e.target.closest('.ns-expand');if(!b)return;const detail=document.getElementById(b.getAttribute('aria-controls'));detail.hidden=!detail.hidden;b.setAttribute('aria-expanded',String(!detail.hidden));b.textContent=detail.hidden?'＋':'−';});section?.querySelector('[data-node-search]')?.addEventListener('input',e=>{const term=e.target.value.toLowerCase();section.querySelectorAll('[data-node-group]').forEach(g=>{g.hidden=!g.dataset.nodeGroup.toLowerCase().includes(term)});});})();</script>`;
 
   // Keep provider outcomes separate from DB-only scheduler checks. A reservation is not a confirmed request.
   const recent = [...status.requests].sort((a, b) => b.at.localeCompare(a.at) || b.sendId - a.sendId).slice(0, 12);
@@ -1526,8 +1744,9 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
             : r.outcome === 'no-data'
               ? '無有效資料'
               : '錯誤';
-      const route =
-        r.egressRoute === 'direct'
+      const route = r.sourceNode
+        ? `社群節點 ${r.sourceNode}`
+        : r.egressRoute === 'direct'
           ? '台灣（原出口）'
           : r.egressRoute === 'vessel-tokyo'
             ? '日本'
@@ -1545,12 +1764,13 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       ]
         .map(([label, value]) => `<div><dt>${label}</dt><dd>${html(value)}</dd></div>`)
         .join('');
-      return `<tr><td class="l">${time(r.at)}</td>${siteCell(r.domain, r.domain)}<td class="l"><span class="status-result${refused || (!saved && r.outcome !== 'pending') ? ' down' : saved ? ' up' : ''}">${icon(saved ? 'check' : refused ? 'pause' : 'clock')}${outcome}</span>${r.httpStatus !== null ? `<span class="status-http">HTTP ${r.httpStatus}</span>` : ''}${r.quotaExceeded ? '<span class="status-http down">quota exceeded</span>' : ''}</td><td class="l status-months">${r.latestMonth ? monthLabel(r.latestMonth) : '—'}<span class="muted"> / </span>${r.latestProfileMonth ? monthLabel(r.latestProfileMonth) : '—'}</td><td class="l"><details class="status-request-detail"><summary aria-label="${html(r.domain)} ${html(tw(r.at))} 回應證據">詳情</summary><dl>${evidence}</dl>${!r.diagnosticsRecorded ? '<p>此筆未保存診斷標頭，無法事後補判。</p>' : ''}</details></td></tr>`;
+      const executor = r.sourceNode ? html(r.sourceNode) : r.egressRoute ? '主站' : '未記錄';
+      return `<tr><td class="l">${time(r.at)}</td>${siteCell(r.domain, r.domain)}<td class="l status-executor">${executor}</td><td class="l"><span class="status-result${refused || (!saved && r.outcome !== 'pending') ? ' down' : saved ? ' up' : ''}">${icon(saved ? 'check' : refused ? 'pause' : 'clock')}${outcome}</span>${r.httpStatus !== null ? `<span class="status-http">HTTP ${r.httpStatus}</span>` : ''}${r.quotaExceeded ? '<span class="status-http down">quota exceeded</span>' : ''}</td><td class="l status-months">${r.latestMonth ? monthLabel(r.latestMonth) : '—'}<span class="muted"> / </span>${r.latestProfileMonth ? monthLabel(r.latestProfileMonth) : '—'}</td><td class="l"><details class="status-request-detail"><summary aria-label="${html(r.domain)} ${html(tw(r.at))} 回應證據">詳情</summary><dl>${evidence}</dl>${!r.diagnosticsRecorded ? '<p>此筆未保存診斷標頭，無法事後補判。</p>' : ''}</details></td></tr>`;
     })
     .join('');
   const requests = `<section class="status-recent" aria-labelledby="requests-heading"><header class="status-heading"><h2 id="requests-heading">最近 Similarweb 請求 <small>最新在前 · 最多 12 筆</small></h2><a href="/api/v1/status">完整 JSON ${icon('arrow')}</a></header>
-    ${table('<th class="l" aria-sort="descending">送出／預留時間 ↓</th><th class="l">網域</th><th class="l">結果</th><th class="l">流量 / 組成月份</th><th class="l">診斷</th>', requestRows, '尚無請求或預留紀錄；排程檢查不代表已向 Similarweb 送出。', 5, 'status-requests', { sortable: false, pin: false, className: 'status-table' })}
-    <p class="status-caption">僅列自動資料請求；人工補登見<a href="${collectionHref}">月份收集</a>。預留不代表已收到回應，HTTP 200 仍可能因額度訊息被拒絕。</p></section>`;
+    ${table('<th class="l" aria-sort="descending">送出／預留時間 ↓</th><th class="l">網域</th><th class="l">執行節點</th><th class="l">結果</th><th class="l">流量 / 組成月份</th><th class="l">診斷</th>', requestRows, '尚無請求或預留紀錄；排程檢查不代表已向 Similarweb 送出。', 6, 'status-requests', { sortable: false, pin: false, className: 'status-table' })}
+    <p class="status-caption">列出主站與社群節點的自動資料請求；人工補登見<a href="${collectionHref}">月份收集</a>。預留不代表已收到回應，HTTP 200 仍可能因額度訊息被拒絕。</p></section>`;
   const others = `<section class="status-other" aria-labelledby="other-heading"><header class="status-heading"><h2 id="other-heading">其他資料來源</h2><span class="status-caption">各自排程，不使用 Similarweb 額度</span></header>${table(
     '<th class="l">來源</th><th class="l">最近活動</th><th class="l">頻率</th>',
     `<tr><td class="l"><a href="/tech/">${icon('layers')}網站技術掃描</a></td><td class="l">24h ${activity.websiteTechnology.last24hAutomaticDomainScans} 站 · ${time(activity.websiteTechnology.lastRunAt)}</td><td class="l">每 ${activity.websiteTechnology.intervalHours} 小時一批</td></tr>
@@ -1570,7 +1790,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     )
     .join('');
   const details = `<details class="status-diagnostics"><summary>排程與診斷 <span>本機限速、恢復探查、最近排程檢查</span></summary><div class="status-diagnostics-body">
-    <h3>本機限速</h3><p>全站共用每小時 ${policy.hourly.limit} 筆，至少間隔 ${policy.minIntervalSeconds} 秒；目前計入 ${policy.hourly.used} 筆。本週已計入 ${policy.weekly.used} 筆${policy.weekly.limit === null ? '，伺服器週額度未確認' : `，本機每週上限 ${policy.weekly.limit} 筆`}。近 24 小時共 ${requests24} 筆請求／預留紀錄。</p>
+    <h3>本機限速</h3><p>${distributed ? '各節點的頻率、使用量與退避分別計算；明確共用範圍的限制仍適用。以下是相容摘要：' : '全站共用'}每小時 ${policy.hourly.limit} 筆，至少間隔 ${policy.minIntervalSeconds} 秒；目前計入 ${policy.hourly.used} 筆。本週已計入 ${policy.weekly.used} 筆${policy.weekly.limit === null ? '，伺服器週額度未確認' : `，本機每週上限 ${policy.weekly.limit} 筆`}。近 24 小時共 ${requests24} 筆請求／預留紀錄。</p>
     <p>最新流量：${policy.latestMonth ? monthLabel(policy.latestMonth) : '尚無資料'}；最新組成：${policy.latestProfileMonth ? monthLabel(policy.latestProfileMonth) : '尚無資料'}。${policy.waitingForMonth ? `新網域先抓目前可用的月份；新月份依既有 ${policy.probeIntervalHours} 小時探查間隔確認。` : ''}追蹤 ${status.watched} 個網域，${status.due} 個到期；逐站安排見<a href="${collectionHref}">月份收集</a>。</p>
     ${recovery ? `<h3>恢復探查</h3><p>狀態 ${html(recovery.phase)} · 連續有效回應 ${recovery.successes} / ${recovery.requiredSuccesses} · 連續拒絕 ${recovery.refusals} 次。滾動 24 小時已用 ${recovery.used} / ${recovery.limit} 次，恢復觀察至少間隔 ${recovery.intervalMinutes} 分鐘。${recovery.budgetResumesAt ? `探查名額最早恢復：${tw(recovery.budgetResumesAt)}。` : ''}${recovery.providerRetryAt ? `上游 Retry-After：${tw(recovery.providerRetryAt)}。` : ''}</p>` : ''}
     <h3>最近排程紀錄</h3><p class="status-caption">只讀本站的檢查不消耗 Similarweb 額度，也不能視為抓取成功。</p>${table('<th class="l">時間 ↓</th><th class="l">活動</th><th class="num">請求／預留</th><th class="num">成功 / 錯誤</th><th class="l">備註</th>', runs, '尚無排程紀錄。', 5, '', { sortable: false, pin: false, className: 'status-table' })}
@@ -1582,7 +1802,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       title: '資料更新狀態',
       dek: '抓取狀態、月份進度與最近回應。查看本頁只讀取本站資料。',
     },
-    `<div class="status-dashboard"><div class="status-overview">${hero}${progress}</div>${requests}${others}${details}</div>`,
+    `<div class="status-dashboard"><div class="status-overview">${hero}${progress}</div>${contributors}${requests}${others}${details}</div>`,
     {
       nav: 'status',
       method: methodPart(
@@ -1612,7 +1832,7 @@ export function whoSlot(
         : ''
     }<span>${html([...label][0]?.toUpperCase() ?? '')}</span></span>`;
   const links = admin ? '<a role="menuitem" href="/watch/">追蹤網域</a><a role="menuitem" href="/sites/">網站與標籤管理</a>' : '';
-  return `<div class="account" data-account><button type="button" class="account-button" aria-label="帳號：${html(label)}" aria-expanded="false" aria-haspopup="menu">${avatar(36)}</button>
+  return `<div class="account" data-account><button type="button" class="account-button" aria-label="帳號：${html(label)}" aria-expanded="false" aria-haspopup="menu">${avatar(32)}</button>
 <div class="account-menu" role="menu" hidden><div class="account-who">${avatar(40)}<div><p class="account-name">${html(label)}</p>${
     user.name ? `<p class="account-sub">${html(user.email)}</p>` : ''
   }<p class="account-sub account-role">${admin ? '管理員' : '讀者'}</p></div></div>${links}<form method="post" action="/auth/logout"><button type="submit" role="menuitem">登出</button></form></div></div>${ACCOUNT_SCRIPT}`;
@@ -1664,18 +1884,57 @@ export const sourceOf = (requester: string) => (requester === 'sheet' ? 'manual'
 export const SOURCE_LABEL: Record<string, string> = { tag: '媒體（tag）', blog: '部落格（blog）', manual: '手動' };
 const requesterLabel = (r: string) => html(REQUESTER_LABEL[r] ?? r);
 
+const WATCH_TAG_SCRIPT = `<script>
+(() => {
+  const form = document.querySelector('.watch-form');
+  const search = form.querySelector('[data-tag-search]');
+  const status = form.querySelector('[data-tag-count]');
+  const empty = form.querySelector('[data-tag-empty]');
+  const options = [...form.querySelectorAll('.watch-tag')];
+  const wide = matchMedia('(min-width: 900px)');
+  const normalize = (value) => value.normalize('NFKC').trim().toLocaleLowerCase();
+  const refresh = () => {
+    const query = wide.matches ? '' : normalize(search.value);
+    let selected = 0, matches = 0;
+    for (const option of options) {
+      const { checked, value } = option.control;
+      const match = normalize(value).includes(query);
+      option.hidden = !match && !checked;
+      selected += Number(checked);
+      matches += Number(match);
+    }
+    status.textContent = form.elements.tagMode.value === 'auto' ? '加入時自動套用標籤' : '已選 ' + selected + ' 個標籤';
+    empty.hidden = !query || matches > 0;
+  };
+  search.addEventListener('input', refresh);
+  search.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.isComposing) event.preventDefault();
+  });
+  form.addEventListener('change', refresh);
+  wide.addEventListener('change', refresh);
+  search.hidden = false;
+  status.hidden = false;
+  refresh();
+})();
+</script>`;
+
 export function watchPage({
   editor,
   loginEnabled,
+  signedIn = false,
   manual,
   others,
   flash,
   list = null,
   queue = new Map(),
   refused = null,
+  topicsByDomain = new Map(),
+  tagChoices = [],
+  draft = null,
 }: {
   editor: { email: string } | null;
   loginEnabled: boolean;
+  signedIn?: boolean;
   manual: WatchRow[];
   others: Array<{ requester: string; domains: number }>;
   flash: string | null;
@@ -1685,6 +1944,9 @@ export function watchPage({
   queue?: Map<string, QueueEntry>;
   /** Similarweb has refused every run since then, so the queue has no times. */
   refused?: Date | null;
+  topicsByDomain?: ReadonlyMap<string, { topics: string[] }>;
+  tagChoices?: [tag: string, sites: number][];
+  draft?: { domain: string; tags: string[]; back: string | null; note: string } | null;
 }) {
   const queued = (w: WatchRow) => {
     const e = queue.get(w.domain);
@@ -1703,23 +1965,30 @@ export function watchPage({
             ? '抓取中'
             : (queued(w) ?? '<span class="muted">排隊中</span>');
   // Who added a domain is an editor's email: shown to signed-in editors only.
-  const rowHtml = (
-    w: WatchRow,
-    removable: boolean,
-  ) => `<tr><td class="l" data-v="${html(w.domain)}"><span class="site-identity">${favicon(w.domain, w.domain)}<a class="site-name" href="/site/${html(w.domain)}/">${displayHtml(w.domain)}</a></span></td>
-<td class="l prose-cell" data-v="${html(w.note ?? '')}">${tableDescription(w.note && w.note !== w.domain ? w.note : '')}</td>
+  const rowHtml = (w: WatchRow, removable: boolean) => {
+    const topics = topicsByDomain.get(w.domain)?.topics ?? [];
+    return `<tr><td class="l" data-v="${html(w.domain)}"><span class="site-identity">${favicon(w.domain, w.domain)}<a class="site-name" href="/site/${html(w.domain)}/">${displayHtml(w.domain)}</a></span></td>
+${sortCell('l', topics.join('、'), topics.length ? tagLinks(topics, (tag) => `/#topic=${encodeURIComponent(tag)}`) : '')}
 ${sortCell('num', w.latestVisits, w.latestMonth ? `${vol(w.latestVisits === null ? null : w.latestVisits / 1e6)} <span class="muted">${monthLabel(w.latestMonth)}</span>` : '')}
 ${sortCell('l', w.lastSuccessAt?.toISOString() ?? null, state(w))}${sortCell('l', w.requestedAt.toISOString(), `<span class="site-domain">${tw(w.requestedAt.toISOString())}</span>`)}${editor ? `<td class="l"><span class="radar">${html(w.addedBy)}</span></td>` : ''}
 <td>${removable ? `<form class="inline" method="post" action="/watch/remove" onsubmit="return confirm('停止追蹤 ${displayHtml(w.domain)}？')"><input type="hidden" name="domain" value="${html(w.domain)}"><button type="submit" class="quiet">移除</button></form>` : ''}</td></tr>`;
-  const head = `<th class="l">網域</th><th class="l">備註</th><th class="num">最新造訪量</th><th class="l">最近成功</th><th class="l">加入時間</th>${editor ? '<th class="l">加入者</th>' : ''}<th data-nosort><span class="sr-only">操作</span></th>`;
+  };
+  const head = `<th class="l">網域</th><th class="l">標籤</th><th class="num">最新造訪量</th><th class="l">最近成功</th><th class="l">加入時間</th>${editor ? '<th class="l">加入者</th>' : ''}<th data-nosort><span class="sr-only">操作</span></th>`;
   const cols = editor ? 7 : 6;
   const services = others.filter((o) => o.requester !== 'sheet');
   const form = editor
-    ? `<form class="form" method="post" action="/watch/"><label>網域或網址，一行一個（最多 200 個）
-<textarea name="domains" rows="5" required placeholder="example.com.tw&#10;https://news.example.com/"></textarea></label>
-<div class="row"><label>備註 <input name="note" maxlength="255" size="28" placeholder="為什麼要追蹤（選填）"></label>
-<button type="submit" class="primary">加入追蹤</button></div></form>`
-    : `<p class="flash">${loginEnabled ? `<a href="/auth/google?next=/watch/">登入</a>後可以加入或移除網域。` : '登入尚未設定。'}</p>`;
+    ? `<form class="watch-form" method="post" action="/watch/">
+<label class="watch-url">網站網址<input name="domain" type="text" inputmode="url" maxlength="253" autocomplete="url" required placeholder="https://example.com.tw/"${draft ? ` value="${html(draft.domain)}" readonly` : ''}></label>
+${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` : ''}${draft?.note ? `<input type="hidden" name="note" value="${html(draft.note)}">` : ''}
+<fieldset class="watch-tag-mode"><legend>標籤方式</legend>
+<label><input type="radio" name="tagMode" value="auto"${draft ? '' : ' checked'}> 自動加標籤</label>
+<label><input type="radio" name="tagMode" value="manual"${draft ? ' checked' : ''}> 手動選擇</label></fieldset>
+<fieldset class="watch-tag-picker"><legend>標籤 <small>共 ${tagChoices.length} 個</small></legend>
+<input data-tag-search type="search" aria-label="搜尋標籤" placeholder="搜尋標籤" autocomplete="off" hidden>
+<div class="watch-tag-options">${tagChoices.map(([tag, count]) => `<label class="chip-filter watch-tag"><input type="checkbox" class="sr-only" name="tag" value="${html(tag)}"${draft?.tags.includes(tag) ? ' checked' : ''}>${html(tag)}<span aria-hidden="true">${count.toLocaleString('zh-TW')}</span></label>`).join('')}</div>
+<p class="watch-tag-empty" data-tag-empty hidden>沒有符合的標籤。</p><small>不選就不加新標籤；已有標籤會保留。</small></fieldset>
+<div class="watch-submit"><button type="submit" class="primary">加入追蹤</button><span data-tag-count role="status" hidden></span></div></form>${WATCH_TAG_SCRIPT}`
+    : `<p class="flash">僅限指定管理員加入或移除網域。${loginEnabled && !signedIn ? '管理員請<a href="/auth/google?next=/watch/">登入</a>。' : ''}</p>`;
   const listSection = list
     ? (() => {
         const got = list.rows.filter((w) => w.latestMonth).length;
@@ -1733,6 +2002,7 @@ ${sortCell('l', w.lastSuccessAt?.toISOString() ?? null, state(w))}${sortCell('l'
     {
       title: '追蹤網域',
       dek: '加入網站並定期更新流量資料',
+      toolbar: `<form class="toolbar-form" method="get" action="/status/collection/">${unupdatedFilter(false, true)}<noscript><button type="submit">套用</button></noscript></form>`,
     },
     `${flash ? `<p class="flash">${displayHtml(flash)}</p>` : ''}${form}
 <section class="block"><h2>手動追蹤<small>${manual.length} 個</small></h2>${table(head, manual.map((w) => rowHtml(w, !!editor)).join(''), '還沒有手動加入的網域。', cols)}</section>
@@ -1750,6 +2020,10 @@ const clueBadge = (clue: Candidate['clue']) =>
     ? `<span class="tag clue" title="${clue === 'tw' ? '.tw 網域' : '簡介是繁體中文'}">${clue === 'tw' ? '台灣網域' : '繁中簡介'}</span>`
     : '';
 const addedFlash = (n: number) => (n > 0 ? `<p class="flash" role="status">已加入 ${n} 個網域，已排進抓取佇列。</p>` : '');
+const defaultTagCells = (tags: string[]) =>
+  sortCell('l', tags.join('、'), tags.length ? tagLinks(tags, (tag) => `/tag/?topic=${encodeURIComponent(tag)}`) : '—');
+const candidateWatchAction = (domain: string, back: string, note: string) =>
+  `<div class="candidate-watch"><form class="inline add-watch" method="post" action="/watch/"><input type="hidden" name="back" value="${html(back)}"><input type="hidden" name="domain" value="${html(domain)}"><input type="hidden" name="tagMode" value="auto"><input type="hidden" name="note" value="${html(note)}"><button type="submit" class="quiet">加入追蹤</button></form><a href="/watch/?${html(new URLSearchParams({ domain, back, note }).toString())}" aria-label="調整 ${html(domain)} 的標籤">調整標籤</a></div>`;
 /** Add buttons post in the background and turn into a note, so the page keeps its place; without JavaScript the form submits and returns here. */
 const ADD_WATCH_SCRIPT = `<script>
 document.addEventListener('submit', async (e) => {
@@ -1766,7 +2040,7 @@ document.addEventListener('submit', async (e) => {
     const done = document.createElement('span');
     done.className = 'muted';
     done.textContent = '已加入 ✓';
-    form.replaceWith(done);
+    form.closest('.candidate-watch').replaceWith(done);
   } catch {
     HTMLFormElement.prototype.submit.call(form);
   }
@@ -1783,6 +2057,7 @@ export function discoverPage({
   taiwanOnly = false,
   fetched,
   tracked,
+  suggestions = new Map(),
 }: {
   /** Domains just added from a form that came back to this page without JavaScript. */
   added?: number;
@@ -1795,16 +2070,15 @@ export function discoverPage({
   /** Tracked sites similarsites.com has answered for, of all tracked sites. */
   fetched: { answered: number; tracked: number };
   tracked: Set<string>;
+  suggestions?: ReadonlyMap<string, string[]>;
 }) {
   const head =
-    '<th class="l">候選網站</th><th class="l" title=".tw 網域，或簡介是繁體中文">台灣線索</th><th class="l">類別</th><th class="num" title="有幾個追蹤中的網站把它列為相似">推薦數</th><th class="num">相似度</th><th class="num">月造訪</th><th class="l">推薦它的站</th><th data-nosort><span class="sr-only">操作</span></th>';
+    '<th class="l">候選網站</th><th class="l" title=".tw 網域，或簡介是繁體中文">台灣線索</th><th class="l">類別</th><th class="l">預設標籤</th><th class="num" title="有幾個追蹤中的網站把它列為相似">推薦數</th><th class="num">相似度</th><th class="num">月造訪</th><th class="l">推薦它的站</th><th data-nosort><span class="sr-only">操作</span></th>';
   const self = discoverHref(minVotes, taiwanOnly);
   const row = (c: Candidate) => {
-    const add = editor
-      ? `<form class="inline add-watch" method="post" action="/watch/"><input type="hidden" name="back" value="${html(self)}"><input type="hidden" name="domains" value="${html(c.domain)}"><input type="hidden" name="note" value="similarsites 候選（${c.votes} 站推薦）"><button type="submit" class="quiet">加入追蹤</button></form>`
-      : '';
+    const add = editor ? candidateWatchAction(c.domain, self, `similarsites 候選（${c.votes} 站推薦）`) : '';
     return `<tr><td class="l" data-v="${html(c.domain)}"><span class="site-identity">${favicon(c.domain, c.domain)}<span class="site-name">${displayHtml(c.domain)}</span></span></td>
-${sortCell('l', c.clue ? 1 : 0, clueBadge(c.clue))}<td class="l">${c.category ? html(categoryLabel(c.category)) : ''}</td>${sortCell('num', c.votes, `${c.votes} 個`)}${sortCell(
+${sortCell('l', c.clue ? 1 : 0, clueBadge(c.clue))}<td class="l">${c.category ? html(categoryLabel(c.category)) : ''}</td>${defaultTagCells(suggestions.get(c.domain) ?? [])}${sortCell('num', c.votes, `${c.votes} 個`)}${sortCell(
       'num',
       c.avgGrade,
       `<span class="grade" title="平均 ${(c.avgGrade * 100).toFixed(0)}%，最高 ${(c.bestGrade * 100).toFixed(0)}%"><i style="width:${Math.round(c.avgGrade * 100)}%"></i></span> ${(c.avgGrade * 100).toFixed(0)}%`,
@@ -1832,7 +2106,8 @@ ${sortCell('l', c.clue ? 1 : 0, clueBadge(c.clue))}<td class="l">${c.category ? 
     },
     `${addedFlash(added)}${editor || !loginEnabled ? '' : '<p class="flash"><a href="/auth/google?next=/discover/">登入</a>後可以直接加入追蹤。</p>'}
 <section class="block"><h2>候選名單<small>${found.length} 個</small></h2>
-${table(head, found.map(row).join(''), '還沒有候選。先執行 tools/similarsites.ts 抓取資料。', 8)}</section>${ADD_WATCH_SCRIPT}`,
+<p class="note">加入追蹤時會自動套用預設標籤。線索不足時先標「其他」，也可以在加入前調整。</p>
+${table(head, found.map(row).join(''), '還沒有候選。先執行 tools/similarsites.ts 抓取資料。', 9)}</section>${ADD_WATCH_SCRIPT}`,
     {
       nav: 'discover',
       method: `<p>相似網站來自 similarsites.com 每個網站頁面列出的 20 個相似網站與相似度，每個追蹤中的網站約每月查一次。候選是這些相似網站中本站還沒有流量資料的網域；不會自動加入。「月造訪」是 similarsites.com 的估算，與本站 Similarweb 數字來源相近但不保證相同。</p>${methodPart(
@@ -1852,6 +2127,7 @@ export function similarPage({
   listing,
   tracked,
   names,
+  suggestions = new Map(),
 }: {
   added?: number;
   site: { domain: string; name: string };
@@ -1860,6 +2136,7 @@ export function similarPage({
   listing: SimilarListing;
   tracked: Set<string>;
   names: Map<string, string>;
+  suggestions?: ReadonlyMap<string, string[]>;
 }) {
   const head =
     '<th class="l">網站</th><th class="l">網域</th><th class="l">簡介</th><th class="l">類別</th><th class="l" title=".tw 網域，或簡介是繁體中文">台灣線索</th><th class="num">相似度</th><th class="num">月造訪</th><th class="num">國內排名</th><th data-nosort><span class="sr-only">操作</span></th>';
@@ -1867,7 +2144,7 @@ export function similarPage({
     tracked.has(d)
       ? `<a class="quiet" href="/site/${html(d)}/">查看流量</a>`
       : editor
-        ? `<form class="inline add-watch" method="post" action="/watch/"><input type="hidden" name="back" value="/site/${html(site.domain)}/similar/"><input type="hidden" name="domains" value="${html(d)}"><input type="hidden" name="note" value="${html(`${site.domain} 的相似網站`)}"><button type="submit" class="quiet">加入追蹤</button></form>`
+        ? candidateWatchAction(d, `/site/${site.domain}/similar/`, `${site.domain} 的相似網站`)
         : '<span class="muted">尚未追蹤</span>';
   const row = (e: SimilarListing['similar'][number]) => {
     const name = names.get(e.similar);
@@ -1882,7 +2159,7 @@ export function similarPage({
         : `<span class="site-name">${displayHtml(name ?? e.similar)}</span>`
     }</span></td>
 <td class="l"><span class="site-domain">${displayHtml(e.similar)}</span></td><td class="l">${blurb ? `<p class="site-blurb">${displayHtml(blurb)}</p>` : ''}</td>
-<td class="l">${e.category ? html(categoryLabel(e.category)) : ''}</td>${sortCell('l', clue ? 1 : 0, clueBadge(clue))}${sortCell(
+<td class="l">${e.category ? html(categoryLabel(e.category)) : ''}${suggestions.get(e.similar)?.length ? tagLinks(suggestions.get(e.similar) ?? [], (tag) => `/tag/?topic=${encodeURIComponent(tag)}`) : ''}</td>${sortCell('l', clue ? 1 : 0, clueBadge(clue))}${sortCell(
       'num',
       e.grade,
       `<span class="grade" title="相似度 ${(e.grade * 100).toFixed(0)}%"><i style="width:${Math.round(e.grade * 100)}%"></i></span> ${(e.grade * 100).toFixed(0)}%`,
@@ -1904,6 +2181,7 @@ export function similarPage({
       title: site.name,
       dek: `${favicon(site.domain, site.name)}<a href="https://${html(site.domain)}/" rel="noopener">${displayHtml(site.domain)} ↗</a>`,
       tabs: siteTabs(site.domain, 'similar', !!editor),
+      breadcrumbs: siteCrumbs(site, '相似網站'),
     },
     `${addedFlash(added)}${section(
       `相似網站<small>${listing.similar.length} 個${untracked ? `，${untracked} 個尚未追蹤` : ''}</small>`,
@@ -1914,7 +2192,7 @@ export function similarPage({
       }${table(head, listing.similar.map(row).join(''), '還沒有取得這個網站的相似網站，similarsites.com 可能沒有收錄它。', 9)}`,
     )}${reverse}${ADD_WATCH_SCRIPT}`,
     {
-      nav: null,
+      nav: 'table',
       method: `<p>相似網站名單來自 similarsites.com（Similarweb 旗下），每個網站最多 20 個。簡介、類別、月造訪與國內排名都是 similarsites.com 的估算，與本站 Similarweb 數字來源相近，但不保證相同。加入追蹤前，這些網站沒有本站的流量資料。</p>${methodPart(
         '相似網站',
         `<p>similarsites.com 依瀏覽行為與內容認定與 ${displayHtml(site.domain)} 相似的網站，${

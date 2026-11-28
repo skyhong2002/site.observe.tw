@@ -40,6 +40,7 @@ const entries: Collection['entries'] = ['empty.tw', 'partial.tw', 'ready.tw', 'o
   cruxRank: null,
   rareTags: [],
   queueScore: 0,
+  expeditedAt: null,
   ...coverageFields(null, []),
   complete: false,
   status: 'pending',
@@ -51,6 +52,10 @@ const entries: Collection['entries'] = ['empty.tw', 'partial.tw', 'ready.tw', 'o
   automatic: true,
   hasAutomatic: i === 1 || i === 2,
   hasManual: false,
+  hasCommunity: false,
+  communityProvenance: null,
+  decision: null,
+  enrolledAt: '2026-11-01T00:00:00Z',
   automaticVisitsAt: null,
   automaticProfileAt: null,
   manualUpdatedAt: null,
@@ -155,7 +160,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           );
         }
       }
-      await page.getByRole('searchbox', { name: '搜尋網站名稱或網域' }).fill('partial');
+      await page.locator('main').getByRole('searchbox', { name: '搜尋網站名稱或網域' }).fill('partial');
       await page.getByRole('button', { name: '查看', exact: true }).click();
       expect(await page.locator('#report-collection tbody tr').count()).toBe(1);
       expect(await page.locator('#report-collection thead th').count()).toBe(7);

@@ -1,7 +1,10 @@
+import { communityProfile, loadCommunity } from './contributor.ts';
 import { latestCruxRanks } from './crux.ts';
 import { type Pool, rows } from './db.ts';
+import { collectorControl } from './distributed-collectors.ts';
 import { loadManualMonths, manualProfile } from './manual.ts';
 import { monthView, shiftMonth } from './metrics.ts';
+import { baselineQueue, DISTRIBUTED_CYCLE, distributedQueue, optimizedQueue, queueDecision } from './queue-plan.ts';
 import type { RunConfig } from './scheduler.ts';
 import { type TrafficProfile, trafficChannels } from './similarweb.ts';
 
@@ -54,6 +57,12 @@ export function coverageFields(visits: number | null, profiles: Array<Partial<Tr
 
 export async function syncCollections(pool: Pool, config: RunConfig, now = new Date()) {
   const month = collectionMonth(config, now);
+  if (config.queueOptimization)
+    await pool.query('INSERT IGNORE INTO queue_canaries (id, started_at, expires_at) VALUES (?, ?, ?)', [
+      config.queueCanary,
+      now,
+      new Date(now.getTime() + config.queueCanaryHours * 3_600_000),
+    ]);
   await pool.query('INSERT IGNORE INTO collection_months (month, created_at) VALUES (?, ?)', [month, now]);
   await pool.query(
     `INSERT IGNORE INTO collection_domains (month, domain, enrolled_at)
@@ -75,8 +84,17 @@ export async function collectionMonths(pool: Pool, config: RunConfig, now = new 
 }
 
 export async function loadCollection(pool: Pool, config: RunConfig, month = collectionMonth(config), now = new Date()) {
+  const currentMonth = collectionMonth(config, now);
+  const [canary] = config.queueOptimization
+    ? await rows<{ rolled_back_at: Date | null; expires_at: Date }>(
+        pool,
+        'SELECT rolled_back_at, expires_at FROM queue_canaries WHERE id = ?',
+        [config.queueCanary],
+      )
+    : [];
+  const optimized = config.queueOptimization && !!canary && !canary.rolled_back_at && canary.expires_at > now;
   if (!validCollectionMonth(month)) throw Error('Invalid collection month');
-  const [domains, traffic, profiles, manual, overrides, attempts, states, before, provider, [allocation], requests, crux] =
+  const [domains, traffic, profiles, manual, overrides, attempts, states, before, provider, [allocation], requests, crux, community] =
     await Promise.all([
       rows<{ domain: string; sources: string | null }>(
         pool,
@@ -97,15 +115,23 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
       ),
       loadManualMonths(pool, { months: [month] }),
       rows<{ domain: string; priority: number }>(pool, 'SELECT domain, priority FROM collection_priorities'),
-      rows<{ domain: string; attempts: number; old_month_attempts: number; last_attempt_at: Date | null; last_result: string | null }>(
+      rows<{
+        domain: string;
+        attempts: number;
+        old_month_attempts: number;
+        last_attempt_at: Date | null;
+        last_result: string | null;
+        enrolled_at: Date;
+        expedited_at: Date | null;
+      }>(
         pool,
-        'SELECT domain, attempts, old_month_attempts, last_attempt_at, last_result FROM collection_domains WHERE month = ?',
+        'SELECT domain, attempts, old_month_attempts, last_attempt_at, last_result, enrolled_at, expedited_at FROM collection_domains WHERE month = ?',
         [month],
       ),
       rows<{ domain: string; next_attempt_at: Date | null }>(pool, 'SELECT domain, next_attempt_at FROM fetch_state'),
       monthView(pool, shiftMonth(month, -1)),
       rows<{ domain: string; month: string }>(pool, 'SELECT domain, MAX(month) AS month FROM traffic_profiles GROUP BY domain'),
-      rows<{ n: number }>(pool, "SELECT COUNT(*) AS n FROM sends WHERE target_month = ? AND outcome <> 'refused'", [month]),
+      rows<{ n: number }>(pool, 'SELECT COUNT(*) AS n FROM sends WHERE target_month = ?', [month]),
       rows<{ domain: string; at: Date; outcome: string; http_status: number | null }>(
         pool,
         `SELECT s.domain, s.at, s.outcome, s.http_status FROM sends s
@@ -113,7 +139,9 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
         [month],
       ),
       latestCruxRanks(pool),
+      loadCommunity(pool, [month]),
     ]);
+  const communityRows = new Map(community.map((r) => [r.domain, r]));
   const visits = new Map(traffic.map((r) => [r.domain, Number(r.visits)]));
   const profile = new Map(profiles.map((r) => [r.domain, parse<Partial<TrafficProfile>>(r.profile)]));
   const hands = new Map(manual.map((r) => [r.domain, r]));
@@ -151,9 +179,11 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
   const entries = domains
     .map(({ domain, sources }) => {
       const hand = hands.get(domain);
-      const coverage = coverageFields(visits.get(domain) || hand?.visits || null, [
+      const contribution = communityRows.get(domain);
+      const coverage = coverageFields(visits.get(domain) || hand?.visits || contribution?.payload.visits || null, [
         profile.get(domain) ?? null,
         hand ? manualProfile(hand) : null,
+        contribution ? communityProfile(contribution) : null,
       ]);
       const attempt = tried.get(domain);
       const request = lastRequests.get(domain);
@@ -162,14 +192,25 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
       // A newer month on another domain does not prove this domain has advanced.
       const latestMonth = latest.get(domain);
       const unavailable = !coverage.fields.visits
-        ? month < shiftMonth([latestMonth ?? '', collectionMonth(config, now)].sort().at(-1)!, -2)
+        ? month < shiftMonth([latestMonth ?? '', currentMonth].sort().at(-1)!, -2)
         : !!latestMonth && latestMonth > month;
       const complete = coverage.missing.length === 0;
+      const updated = Math.max(Date.parse(trafficAt.get(domain) ?? '') || 0, Date.parse(profileAt.get(domain) ?? '') || 0);
+      const refresh =
+        optimized &&
+        complete &&
+        !hand &&
+        !contribution &&
+        updated > 0 &&
+        now.getTime() - updated >= config.collectionRefreshHours * 3_600_000 &&
+        (!latestMonth || latestMonth <= month) &&
+        budgetAttempts < config.collectionMaxAttempts;
       const manualNeeded = !complete && (unavailable || budgetAttempts >= config.collectionMaxAttempts);
       const retryHours = !targetPublished && attempt?.last_result === 'old-month' ? config.probeIntervalHours : config.collectionRetryHours;
       const retryAt = count && attempt?.last_attempt_at ? new Date(attempt.last_attempt_at.getTime() + retryHours * 3_600_000) : null;
       const nextAt = Math.max(next.get(domain)?.getTime() ?? 0, retryAt?.getTime() ?? 0);
       const priority = pinned.get(domain) ?? (core.has(domain) ? 2 : domestic(domain) ? 3 : 4);
+      const expeditedAt = attempt?.expedited_at;
       const status = complete
         ? ('complete' as const)
         : manualNeeded
@@ -187,6 +228,7 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
         priority,
         priorityLabel: PRIORITY_LABELS[priority],
         priorityOverride: pinned.get(domain) ?? 0,
+        expeditedAt: month === currentMonth && expeditedAt && expeditedAt <= now ? expeditedAt.toISOString() : null,
         score: score(domain),
         /** Tags held by at most RARE_TAG_SITES collected sites; they multiply queueScore. */
         rareTags: rareTags(domain),
@@ -201,9 +243,14 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
         lastAttemptAt: attempt?.last_attempt_at?.toISOString() ?? null,
         lastResult: attempt?.last_result ?? null,
         nextAttemptAt: nextAt > now.getTime() && !manualNeeded && !complete ? new Date(nextAt).toISOString() : null,
-        automatic: !complete && !manualNeeded && nextAt <= now.getTime(),
+        automatic: (!complete || refresh) && !manualNeeded && nextAt <= now.getTime(),
+        enrolledAt: attempt?.enrolled_at?.toISOString() ?? `${month.slice(0, 4)}-${month.slice(4)}-01T00:00:00Z`,
         hasAutomatic: profile.has(domain) || (visits.get(domain) ?? 0) > 0,
         hasManual: !!hand,
+        hasCommunity: !!contribution,
+        communityProvenance: contribution
+          ? { sourceNode: contribution.sourceNode, fetchedAt: contribution.fetchedAt, payloadHash: contribution.payloadHash }
+          : null,
         automaticVisitsAt: trafficAt.get(domain) ?? null,
         automaticProfileAt: profileAt.get(domain) ?? null,
         manualUpdatedAt: hand?.updatedAt ?? null,
@@ -214,6 +261,7 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
     })
     .sort(
       (a, b) =>
+        byExpedite(a, b) ||
         Number(a.hasManual) - Number(b.hasManual) ||
         a.priority - b.priority ||
         Number(a.attempts > 0) - Number(b.attempts > 0) ||
@@ -223,17 +271,24 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
         (a.lastAttemptAt ?? '').localeCompare(b.lastAttemptAt ?? '') ||
         a.domain.localeCompare(b.domain),
     );
-  // Reserve every fifth slot for retries; new work still gets most of the allowance.
-  const fresh = entries.filter((e) => e.automatic && !e.attempts);
-  const retry = entries.filter((e) => e.automatic && e.attempts);
-  const queue: typeof entries = [];
-  while (fresh.length || retry.length)
-    queue.push(
-      ((Number(allocation?.n ?? 0) + queue.length + 1) % 5 === 0 && retry.length ? retry.shift() : (fresh.shift() ?? retry.shift()))!,
-    );
-  // Manual coverage lowers urgency even when a reserved retry slot is due.
-  // Stable sorting preserves the allocation order within each group.
-  queue.sort((a, b) => Number(a.hasManual) - Number(b.hasManual));
+  let queue = baselineQueue(entries, Number(allocation?.n ?? 0));
+  if (optimized) queue = optimizedQueue(entries, Number(allocation?.n ?? 0), now);
+  const distributed = config.distributedCollectors && (await collectorControl(pool)).mode === 'distributed';
+  if (distributed) queue = distributedQueue(entries, Number(allocation?.n ?? 0), now);
+  queue.sort(byExpedite);
+  const decisions = new Map(
+    queue.map((e) => [
+      e.domain,
+      {
+        ...queueDecision(e, now),
+        policy: distributed ? 'distributed-v2' : optimized ? 'fair-v1' : 'baseline',
+        canary: config.queueCanary,
+        reservedCycle: distributed ? DISTRIBUTED_CYCLE : ['missing', 'partial', 'missing', 'retry', 'refresh'],
+      },
+    ]),
+  );
+  const explainedEntries = entries.map((e) => ({ ...e, decision: decisions.get(e.domain) ?? null }));
+  const explainedQueue = queue.map((e) => ({ ...e, decision: decisions.get(e.domain)! }));
   const summary = {
     total: entries.length,
     complete: entries.filter((e) => e.complete).length,
@@ -253,22 +308,48 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
   return {
     month,
     summary,
-    entries,
-    queue,
+    entries: explainedEntries,
+    queue: explainedQueue,
     settings: { coreDomains: config.coreDomains, maxAttempts: config.collectionMaxAttempts, retryHours: config.collectionRetryHours },
   };
 }
 export type Collection = Awaited<ReturnType<typeof loadCollection>>;
 export type CollectionEntry = Collection['entries'][number];
 
+function byExpedite(a: { expeditedAt: string | null }, b: { expeditedAt: string | null }) {
+  if (a.expeditedAt === b.expeditedAt) return 0;
+  if (!a.expeditedAt) return 1;
+  if (!b.expeditedAt) return -1;
+  return a.expeditedAt.localeCompare(b.expeditedAt);
+}
+
 export async function recordCollectionAttempt(pool: Pool, month: string, domain: string, at: Date, outcome: string) {
   // Refusals belong to the provider-wide cooldown, not a domain's retry budget.
   if (outcome === 'refused') return;
+  // A request registered after dispatch belongs to a future attempt.
   await pool.query(
     `INSERT INTO collection_domains (month, domain, enrolled_at, attempts, old_month_attempts, last_attempt_at, last_result) VALUES (?, ?, ?, 1, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE attempts = attempts + 1, old_month_attempts = old_month_attempts + VALUES(old_month_attempts), last_attempt_at = VALUES(last_attempt_at), last_result = VALUES(last_result)`,
-    [month, domain, at, outcome === 'old-month' ? 1 : 0, at, outcome],
+     ON DUPLICATE KEY UPDATE attempts = attempts + 1, old_month_attempts = old_month_attempts + VALUES(old_month_attempts),
+       last_attempt_at = VALUES(last_attempt_at), last_result = VALUES(last_result),
+       expedited_at = IF(expedited_at <= ?, NULL, expedited_at)`,
+    [month, domain, at, outcome === 'old-month' ? 1 : 0, at, outcome, at],
   );
+}
+
+export function canExpedite(entry: CollectionEntry) {
+  return !entry.complete && entry.status !== 'manual-needed';
+}
+
+export async function setCollectionExpedite(pool: Pool, month: string, domain: string, expedited: boolean, at: Date) {
+  if (expedited) {
+    await pool.query(
+      `INSERT INTO collection_domains (month, domain, enrolled_at, expedited_at) VALUES (?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE expedited_at = COALESCE(expedited_at, VALUES(expedited_at))`,
+      [month, domain, at, at],
+    );
+  } else {
+    await pool.query('UPDATE collection_domains SET expedited_at = NULL WHERE month = ? AND domain = ?', [month, domain]);
+  }
 }
 
 export async function setCollectionPriority(pool: Pool, domain: string, priority: number, by: string) {
@@ -287,7 +368,7 @@ export const publicCollection = (collection: Collection) => ({
   month: collection.month,
   summary: collection.summary,
   settings: collection.settings,
-  entries: collection.entries.map(({ score: _score, queueScore: _queueScore, fields, ...entry }) => ({
+  entries: collection.entries.map(({ score: _score, queueScore: _queueScore, expeditedAt: _expeditedAt, fields, ...entry }) => ({
     ...entry,
     availableFields: Object.keys(fields).filter((key) => fields[key]),
   })),

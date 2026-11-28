@@ -1,25 +1,12 @@
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
-
-// Site icons for the tables. Each domain's icon is fetched once, on the server,
-// from Google's favicon service and kept on disk, so visitors only ever ask this
-// site. A domain without an icon is remembered too, and the pages fall back to
-// the name's first letter.
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { ICON_MAX_BYTES, type Icon, rasterIcon, siteIconFetcher } from './site-icon.ts';
 
 const SOURCE = (domain: string) => `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`;
 const FALLBACK_SOURCE = (domain: string) => `https://favicon.yandex.net/favicon/${encodeURIComponent(domain)}`;
-/** Yandex's blank placeholder is 70 bytes; a real icon is larger. */
-const FALLBACK_MIN_BYTES = 100;
 const FRESH_MS = 30 * 24 * 3600_000;
-const MISSING_RETRY_MS = 7 * 24 * 3600_000;
-const MAX_BYTES = 200_000;
-const TIMEOUT_MS = 8000;
-/** At most this many icons are fetched at once, however many rows a page shows. */
+const MISSING_RETRY_MS = 24 * 3600_000;
 const PARALLEL = 6;
-
-export interface Icon {
-  body: Buffer;
-  type: string;
-}
 
 export function iconStore(
   dir = new URL(
@@ -28,42 +15,75 @@ export function iconStore(
   ),
   request: typeof fetch = fetch,
   now = () => Date.now(),
+  direct = siteIconFetcher(),
 ) {
   const inFlight = new Map<string, Promise<Icon | null>>();
   let running = 0;
   const waiting: Array<() => void> = [];
   const slot = async () => {
     if (running >= PARALLEL) await new Promise<void>((resolve) => waiting.push(resolve));
-    running++;
+    else running++;
   };
   const release = () => {
-    running--;
-    waiting.shift()?.();
+    const next = waiting.shift();
+    if (next) next();
+    else running--;
   };
   const file = (domain: string, ext: string) => new URL(`${domain}.${ext}`, dir);
   const age = async (url: URL) => {
     try {
       return now() - (await stat(url)).mtimeMs;
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       return null;
     }
   };
+  const recentlyMissing = async (domain: string) => {
+    const missing = await age(file(domain, 'miss'));
+    return missing !== null && missing < MISSING_RETRY_MS;
+  };
 
-  async function fetchFrom(url: string, minBytes: number): Promise<Icon | null> {
-    const res = await request(url, { signal: AbortSignal.timeout(TIMEOUT_MS), redirect: 'follow' });
-    const type = res.headers.get('content-type') ?? '';
-    const body = Buffer.from(await res.arrayBuffer());
-    return res.ok && type.startsWith('image/') && body.length >= minBytes && body.length <= MAX_BYTES
-      ? { body, type: type.split(';')[0] }
-      : null;
+  async function fetchFrom(url: string, minBytes = 1): Promise<Icon | null> {
+    try {
+      const signal = AbortSignal.timeout(3500);
+      let res = await request(url, { signal, redirect: 'manual' });
+      for (let hop = 0; res.status >= 300 && res.status < 400 && hop < 3; hop++) {
+        const location = res.headers.get('location');
+        await res.body?.cancel();
+        if (!location) return null;
+        const next = new URL(location, url);
+        if (
+          next.protocol !== 'https:' ||
+          next.port ||
+          next.username ||
+          next.password ||
+          (!['www.google.com', 'favicon.yandex.net'].includes(next.hostname) && !next.hostname.endsWith('.gstatic.com'))
+        )
+          return null;
+        url = next.href;
+        res = await request(url, { signal, redirect: 'manual' });
+      }
+      if (!res.ok || !res.headers.get('content-type')?.startsWith('image/') || !res.body) {
+        await res.body?.cancel();
+        return null;
+      }
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+        size += chunk.length;
+        if (size > ICON_MAX_BYTES) return null;
+        chunks.push(chunk);
+      }
+      return size >= minBytes ? rasterIcon(Buffer.concat(chunks, size)) : null;
+    } catch {
+      return null;
+    }
   }
 
   async function fetchIcon(domain: string): Promise<Icon | null> {
     await slot();
     try {
-      // Google answers 404 with a generic globe for a domain it has no icon for; Yandex then often has one, and
-      // answers 200 with its own 70-byte blank for the rest, which is not an icon.
-      return (await fetchFrom(SOURCE(domain), 1)) ?? (await fetchFrom(FALLBACK_SOURCE(domain), FALLBACK_MIN_BYTES));
+      return (await fetchFrom(SOURCE(domain))) ?? (await fetchFrom(FALLBACK_SOURCE(domain), 100)) ?? (await direct(domain));
     } finally {
       release();
     }
@@ -72,26 +92,31 @@ export function iconStore(
   async function load(domain: string): Promise<Icon | null> {
     const png = file(domain, 'png');
     const pngAge = await age(png);
-    if (pngAge !== null && pngAge < FRESH_MS) return { body: await readFile(png), type: 'image/png' };
-    const missingAge = await age(file(domain, 'none'));
-    if (missingAge !== null && missingAge < MISSING_RETRY_MS) return null;
-    let icon: Icon | null;
-    try {
-      icon = await fetchIcon(domain);
-    } catch {
-      // A network failure keeps an older icon and tries again on a later visit.
-      return pngAge !== null ? { body: await readFile(png), type: 'image/png' } : null;
-    }
+    const cached = pngAge === null ? null : rasterIcon(await readFile(png));
+    if (cached && pngAge !== null && pngAge < FRESH_MS) return cached;
+    if (await recentlyMissing(domain)) return cached;
+    const found = await fetchIcon(domain);
     await mkdir(dir, { recursive: true });
-    if (icon) await writeFile(png, icon.body);
-    else await writeFile(file(domain, 'none'), '');
-    return icon ?? (pngAge !== null ? { body: await readFile(png), type: 'image/png' } : null);
+    if (!found) {
+      await writeFile(file(domain, 'miss'), '');
+      return cached;
+    }
+    const temp = new URL(`${randomUUID()}.tmp`, dir);
+    try {
+      await writeFile(temp, found.body);
+      await rename(temp, png);
+    } finally {
+      await unlink(temp).catch(() => {});
+    }
+    return found;
   }
 
-  /** The icon for a domain already checked with publicDomain(), or null when it has none. */
-  return (domain: string) => {
+  const get = (domain: string) => {
     const pending = inFlight.get(domain) ?? load(domain).finally(() => inFlight.delete(domain));
     inFlight.set(domain, pending);
     return pending;
   };
+  return Object.assign(get, {
+    missing: async (domain: string) => (await age(file(domain, 'png'))) === null && !(await recentlyMissing(domain)),
+  });
 }

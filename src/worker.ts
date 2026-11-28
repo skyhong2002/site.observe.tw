@@ -1,8 +1,17 @@
+import { CollectorClocks } from './collector-clocks.ts';
+import { advanceRateTrial } from './collector-rate.ts';
+import { collectorSchedule } from './collector-schedule.ts';
+import { communityEnabled, contributorTrust } from './contributor.ts';
+import { configuredNodes } from './contributor-jobs.ts';
+import { recoverContributorRefusals } from './contributor-recovery.ts';
+import { contributorTransport } from './contributor-transport.ts';
 import { cruxConfig, runCrux } from './crux.ts';
 import { createPool } from './db.ts';
+import { advanceCollectorMode, collectorControl, collectorEnabled, collectorGate, collectorIds } from './distributed-collectors.ts';
 import { experimentalRequest } from './egress-experiment.ts';
 import { fetchPolicy } from './fetch-policy.ts';
 import { runRadar } from './radar.ts';
+import { releaseRevision } from './release.ts';
 import { runConfig, runOnce } from './scheduler.ts';
 import { browserFetcher } from './tech-browser.ts';
 import { runTech, techConfig } from './tech-scan.ts';
@@ -12,8 +21,12 @@ import { nextPacedRun } from './worker-timing.ts';
 // Homepage scans have their own persisted daily interval. Radar retains its daily schedule.
 // CrUX checks BigQuery once a day for a new month (metadata only) and downloads it whole.
 
-const pool = createPool();
-const similarwebRequest = experimentalRequest(pool);
+const pool = createPool(undefined, { size: 12 });
+const contributorNodes = communityEnabled() ? configuredNodes() : [];
+if (contributorNodes.some((node) => !contributorTrust()[node])) throw Error('Automatic contributors require explicit contributor trust');
+const contributors = contributorTransport(pool, contributorNodes, releaseRevision() ?? 'development', experimentalRequest(pool));
+if (runConfig().distributedCollectors && !runConfig().adaptiveBackoff)
+  throw Error('Distributed collectors require persistent adaptive backoff');
 const minute = runConfig().runMinute;
 const radarHour = Number(process.env.TRAFFIC_RADAR_HOUR ?? 3);
 const cruxHour = cruxConfig().hour;
@@ -43,18 +56,19 @@ const log = <T>(job: string, work: Promise<T>) =>
       console.log(
         JSON.stringify({
           at: new Date().toISOString(),
+          sourceCommit: releaseRevision(),
           job,
           activity: sent ? 'upstream-fetch' : 'schedule-check',
           destination: !sent
             ? 'local-database'
-            : job === 'similarweb'
+            : job.startsWith('similarweb')
               ? 'data.similarweb.com'
               : job === 'radar'
                 ? 'api.cloudflare.com'
                 : job === 'crux'
                   ? 'bigquery.googleapis.com'
                   : 'website-homepages',
-          usesSimilarwebQuota: job === 'similarweb' && sent > 0,
+          usesSimilarwebQuota: job.startsWith('similarweb') && sent > 0,
           result,
         }),
       );
@@ -62,14 +76,75 @@ const log = <T>(job: string, work: Promise<T>) =>
     })
     .catch((error) => console.error(JSON.stringify({ at: new Date().toISOString(), job, error: String(error?.stack ?? error) })));
 
+type NodeResult = { sent: number; ok: number; failed: number; due: number };
+const nodeClocks = new CollectorClocks<NodeResult>(
+  async (node) => {
+    const work = async (): Promise<NodeResult> => {
+      const config = runConfig();
+      if (!(await collectorEnabled(pool, node))) return { sent: 0, ok: 0, failed: 0, due: 0 };
+      if (node !== 'local') {
+        const [heartbeat] = await pool.query(
+          'SELECT source_node FROM contributor_nodes WHERE source_node=? AND last_seen_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 60 SECOND)',
+          [node],
+        );
+        if (!(heartbeat as unknown[]).length) return { sent: 0, ok: 0, failed: 0, due: 0 };
+      }
+      const scoped = { ...config, collectorNode: node, budget: Math.min(1, config.budget) };
+      if (await collectorGate(pool, scoped)) return { sent: 0, ok: 0, failed: 0, due: 0 };
+      const transport = contributorTransport(pool, node === 'local' ? [] : [node], releaseRevision() ?? 'development', fetch, node);
+      const r = await runOnce(pool, { config: scoped, request: transport.request, save: transport.save });
+      return {
+        sent: 'sent' in r ? (r.sent ?? 0) : 0,
+        ok: 'ok' in r ? (r.ok ?? 0) : 0,
+        failed: 'failed' in r ? (r.failed ?? 0) : 0,
+        due: 'due' in r ? (r.due ?? 0) : 0,
+      };
+    };
+    return (await log('similarweb:' + node, work())) ?? { sent: 0, ok: 0, failed: 0, due: 0 };
+  },
+  async (node, result) => {
+    await advanceRateTrial(pool, runConfig(), collectorIds());
+    await scheduleNode(node, result?.due === 0);
+  },
+);
+
+const scheduleNode = async (node: string, idle = false) => {
+  if (stopping) return;
+  const config = { ...runConfig(), collectorNode: node };
+  const now = new Date();
+  const [policy, gate, enabled, control] = await Promise.all([
+    fetchPolicy(pool, config, now),
+    collectorGate(pool, config, now),
+    collectorEnabled(pool, node),
+    collectorControl(pool),
+  ]);
+  const schedule = collectorSchedule(policy, gate, enabled, control.expires_at, now, !!control.continuous_at);
+  const next = schedule.restartAt
+    ? new Date(Math.max(now.getTime() + 1000, Date.parse(schedule.restartAt), idle ? nextRun(now).getTime() : 0))
+    : null;
+  nodeClocks.schedule(node, next);
+};
+
 const schedulePaced = async (idle = false) => {
   const generation = ++pacedGeneration;
   clearTimeout(pacedTimer);
-  if (stopping || idle) return;
+  if (stopping || (idle && !runConfig().distributedCollectors)) return;
   try {
     const config = runConfig();
     if (!config.minIntervalSeconds) return;
-    const next = nextPacedRun(config, await fetchPolicy(pool, config));
+    let next: Date | null;
+    if (config.distributedCollectors) {
+      if (config.rateTrial) {
+        const activeNodes = [];
+        for (const node of collectorIds()) if (await collectorEnabled(pool, node)) activeNodes.push(node);
+        // Starting/evaluating a trial is database-only; the normal pacing timer still owns requests.
+        await advanceRateTrial(pool, config, activeNodes);
+      }
+      if ((await collectorControl(pool)).mode === 'distributed') {
+        await Promise.all(collectorIds().map((node) => scheduleNode(node)));
+        return;
+      } else next = nextPacedRun(config, await fetchPolicy(pool, config));
+    } else next = nextPacedRun(config, await fetchPolicy(pool, config));
     if (!next || stopping || generation !== pacedGeneration) return;
     pacedTimer = setTimeout(
       async () => {
@@ -84,10 +159,50 @@ const schedulePaced = async (idle = false) => {
   }
 };
 const similarwebRun = async () => {
-  const result = await log('similarweb', runOnce(pool, { config: runConfig(), request: similarwebRequest }));
+  const result = await log(
+    'similarweb',
+    recoverContributorRefusals(pool, runConfig()).then(async () => {
+      const config = runConfig();
+      if (!config.distributedCollectors) return runOnce(pool, { config, request: contributors.request, save: contributors.save });
+      // A crashed pending send remains charged and its domain waits a day, never instant fallback.
+      await pool.query(
+        `UPDATE collector_claims c JOIN sends s ON c.send_id=s.id SET c.until_at=GREATEST(c.until_at,DATE_ADD(s.at,INTERVAL 1 DAY)) WHERE s.outcome='pending' AND s.at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)`,
+      );
+      await pool.query(`UPDATE sends SET outcome='error' WHERE outcome='pending' AND at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)`);
+      const control = await advanceCollectorMode(pool, config);
+      if (control.mode === 'legacy-drain')
+        return runOnce(pool, { config: { ...config, legacyDrain: true }, request: contributors.request, save: contributors.save });
+      const activeNodes = [];
+      for (const node of collectorIds()) if (await collectorEnabled(pool, node)) activeNodes.push(node);
+      await advanceRateTrial(pool, config, activeNodes);
+      const results = await Promise.allSettled(collectorIds().map((node) => nodeClocks.run(node)));
+      let sent = 0,
+        ok = 0,
+        failed = 0,
+        due = 0;
+      for (const result of results) {
+        if (result.status === 'rejected') {
+          console.error(JSON.stringify({ job: 'distributed-node', error: String(result.reason) }));
+          failed++;
+          continue;
+        }
+        const r = result.value;
+        if ('sent' in r) sent += r.sent ?? 0;
+        if ('ok' in r) ok += r.ok ?? 0;
+        if ('failed' in r) failed += r.failed ?? 0;
+        if ('due' in r) due += r.due ?? 0;
+      }
+      if (!sent)
+        await pool.query('INSERT INTO runs(started_at,finished_at,budget,note) VALUES(UTC_TIMESTAMP(),UTC_TIMESTAMP(),?,?)', [
+          config.budget,
+          'distributed-v2 schedule check',
+        ]);
+      return { sent, ok, failed, due: due || (sent ? 1 : 0) };
+    }),
+  );
   await schedulePaced(!!result && 'due' in result && result.due === 0);
 };
-/** Homepages for /tech/; a WAF page gets a second try in a browser started for this run only. */
+/** Homepages for /tech/; only network errors/timeouts may get a browser retry; WAF/429 stop immediately. */
 const techRun = async () => {
   const browser = browserFetcher();
   try {
@@ -114,6 +229,7 @@ const stop = async () => {
   clearTimeout(timer);
   clearTimeout(pacedTimer);
   pacedGeneration++;
+  await nodeClocks.stop();
   await running;
   await pacedRunning;
   await pool.end();

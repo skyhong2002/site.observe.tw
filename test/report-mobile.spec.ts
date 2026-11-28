@@ -1,0 +1,216 @@
+import { existsSync } from 'node:fs';
+import { chromium } from 'playwright-core';
+import { expect, it } from 'vitest';
+import { buildApp } from '../src/app.ts';
+import type { Pool } from '../src/db.ts';
+
+it.skipIf(!existsSync(chromium.executablePath()))(
+  'fits the first three ranking rows at 390px, preserves explicit months, and reopens desktop filters',
+  async () => {
+    const app = buildApp({} as Pool, { login: null, logger: false });
+    const browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(3000);
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    const cov = (month: string, complete: number) => ({
+      month,
+      scope: 'tracked',
+      tracked: 5,
+      withVisits: 5,
+      complete,
+      lastUpdatedAt: '2026-11-01T00:00:00.000Z',
+    });
+    const data = {
+      generatedAt: '2026-11-17T00:00:00Z',
+      months: ['202609', '202610'],
+      coverage: { 202609: cov('202609', 5), 202610: cov('202610', 1) },
+      coverageThreshold: 0.8,
+      fields: [],
+      topics: ['新聞', '科技', '非台灣'],
+      filterTopics: [
+        { topic: '新聞', sites: 4 },
+        { topic: '非台灣', sites: 1 },
+        { topic: '科技', sites: 2 },
+        ...['影音', '職場', '地方新聞', '教育', '投資與理財'].map((topic) => ({ topic, sites: 1 })),
+      ],
+      sources: [{ source: 'manual', domains: 5 }],
+      radar: {},
+      crux: {},
+      sites: Object.fromEntries(
+        Array.from({ length: 5 }, (_, i) => [
+          `site${i}.tw`,
+          {
+            name: `測試網站 ${i}`,
+            group: null,
+            topics: i === 4 ? ['非台灣', '科技'] : i === 0 ? ['新聞', '科技'] : ['新聞'],
+            src: ['sheet'],
+            m: { 202609: [10 - i, 1, 0, 1, 0, 1, 0, null, 0], 202610: [10 - i, 1, 0, 1, 3, 1, 0, null, 0] },
+          },
+        ]),
+      ),
+    };
+    await page.route('**/api/v1/history**', (route) => route.fulfill({ json: data }));
+    await page.route('**/icon/**', (route) => route.fulfill({ status: 404, body: '' }));
+    try {
+      const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      await page.goto(address);
+      await page.waitForSelector('.ranking-table tbody tr:nth-child(3)');
+      expect(errors).toEqual([]);
+      expect(await page.locator('#to').inputValue()).toBe('202609');
+      expect(await page.locator('.change-compare').count()).toBe(0);
+      expect(await page.locator('.mobile-filter-drawer').evaluate((el: unknown) => (el as { open: boolean }).open)).toBe(false);
+      const third = await page.locator('.ranking-table tbody tr:nth-child(3)').boundingBox();
+      expect(third!.y + third!.height).toBeLessThanOrEqual(844);
+      const bounds = await page.locator('.ranking-table').boundingBox();
+      expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(390);
+      expect(await page.locator('#show-all-sites').count()).toBe(0);
+      await page.locator('.mobile-filter-drawer summary').click();
+      await page.locator('[data-pick-topic=""]').click();
+      await page.waitForFunction("document.querySelectorAll('.ranking-table tbody tr').length === 5");
+      expect(await page.locator('#tag-action').count()).toBe(0);
+      const tag = page.locator('[data-pick-topic="新聞"]');
+      const tech = page.locator('[data-pick-topic="科技"]');
+      const waitForFilter = async (topic: string, label: string, count: number) => {
+        await page.waitForFunction(
+          `document.querySelector('[data-pick-topic="${topic}"]')?.getAttribute('aria-label') === '${topic}：${label}' && document.querySelectorAll('.ranking-table tbody tr').length === ${count}`,
+        );
+      };
+      // Keyboard and pointer activation cycle through inclusion, exclusion, and neutral.
+      await tag.focus();
+      await page.keyboard.press('Enter');
+      await waitForFilter('新聞', '已包含', 4);
+      await tech.click();
+      await waitForFilter('科技', '已包含', 5);
+      const csv = new URL((await page.locator('#csv').getAttribute('href'))!, address);
+      expect(csv.searchParams.get('topicMode')).toBe('or');
+      expect(csv.searchParams.get('topic')?.split(',')).toEqual(['新聞', '科技']);
+      const mode = page.getByRole('group', { name: '標籤比對方式' });
+      const and = mode.getByRole('radio', { name: /^AND/ });
+      const or = mode.getByRole('radio', { name: /^OR/ });
+      expect(await or.isChecked()).toBe(true);
+      const filtered = page.waitForRequest((request) => {
+        const url = new URL(request.url());
+        return url.pathname === '/api/v1/history' && url.searchParams.get('topicMode') === 'and';
+      });
+      await mode.getByText('AND', { exact: true }).click();
+      await filtered;
+      await waitForFilter('科技', '已包含', 1);
+      expect(await page.locator('.ranking-table tbody tr').getAttribute('data-site')).toBe('site0.tw');
+      const andCsv = new URL((await page.locator('#csv').getAttribute('href'))!, address);
+      expect(andCsv.searchParams.get('topicMode')).toBe('and');
+      expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get('topicMode')).toBe('and');
+      await page.reload();
+      await waitForFilter('科技', '已包含', 1);
+      await page.locator('.mobile-filter-drawer summary').click();
+      expect(await and.isChecked()).toBe(true);
+      await and.focus();
+      await page.keyboard.press('ArrowRight');
+      expect(await or.isChecked()).toBe(true);
+      await waitForFilter('科技', '已包含', 5);
+      await tag.click();
+      await waitForFilter('新聞', '已排除', 1);
+      const chipOrder = () =>
+        page
+          .locator('#topic-strip [data-pick-topic]')
+          .evaluateAll((chips) => chips.map((chip) => chip.getAttribute('data-pick-topic')).filter(Boolean));
+      const fixedControls = () =>
+        page.locator('#topic-strip').evaluate((strip) => [...strip.children].slice(0, 2).map((child) => child.id));
+      expect(await fixedControls()).toEqual(['all-topics', 'topic-mode']);
+      expect((await chipOrder()).slice(0, 3)).toEqual(['科技', '新聞', '非台灣']);
+      await page.getByRole('button', { name: '更多', exact: true }).click();
+      expect(await fixedControls()).toEqual(['all-topics', 'topic-mode']);
+      expect((await chipOrder()).slice(0, 3)).toEqual(['新聞', '科技', '非台灣']);
+      expect(await page.locator('#topic-strip .chip-filter[hidden]').count()).toBe(0);
+      await page.getByRole('button', { name: '收合', exact: true }).click();
+      expect((await chipOrder()).slice(0, 3)).toEqual(['科技', '新聞', '非台灣']);
+      for (const width of [375, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForFunction("document.querySelector('#topic-strip').getBoundingClientRect().height <= 29");
+      }
+      await tag.click();
+      await waitForFilter('新聞', '未選取', 2);
+      expect(await tag.getAttribute('aria-pressed')).toBe('false');
+      await tech.click();
+      await waitForFilter('科技', '已排除', 3);
+      await tech.click();
+      await waitForFilter('科技', '未選取', 5);
+      expect(await tech.getAttribute('aria-pressed')).toBe('false');
+      await page.goto(`${address}/?month=202610`);
+      await page.waitForSelector('.ranking-table tbody tr');
+      expect(await page.locator('#to').inputValue()).toBe('202610');
+      expect(await page.locator('#chips .chip-note').count()).toBe(0);
+      expect(await page.locator('#result-count').innerText()).toContain('已收錄 4 個網站');
+      expect(await page.locator('#result-count').innerText()).not.toContain('全部網站');
+      expect(await page.locator('#result-count').innerText()).not.toContain('對比');
+      expect(await page.locator('.change-compare').innerText()).toBe('對比 2026/09');
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        expect(
+          await page.locator('th.change-cell').evaluate((header) => {
+            const date = header.querySelector('.change-compare')!.getBoundingClientRect();
+            const title = header.querySelector('button')!.getBoundingClientRect();
+            return (
+              date.left > title.right &&
+              date.top >= title.top &&
+              date.bottom <= title.bottom &&
+              date.right <= header.getBoundingClientRect().right
+            );
+          }),
+        ).toBe(true);
+      }
+      expect(
+        await page
+          .locator('#topic-chips')
+          .evaluate((chips) =>
+            ['#more-columns', '#result-count', '#coverage-note'].every((id) =>
+              Boolean(chips.ownerDocument.querySelector(id)!.compareDocumentPosition(chips) & chips.DOCUMENT_POSITION_FOLLOWING),
+            ),
+          ),
+      ).toBe(true);
+      const allColumns = page.getByRole('checkbox', { name: '顯示所有欄位' });
+      await allColumns.check();
+      const table = page.locator('.ranking-table');
+      expect(await table.evaluate((el) => el.parentElement!.scrollWidth > el.parentElement!.clientWidth)).toBe(true);
+      expect(await page.locator('.table-scroll-hint').count()).toBe(0);
+      await allColumns.uncheck();
+      expect(await page.locator('#coverage-summary').innerText()).toBe('資料收集中');
+      expect(await page.locator('#coverage-detail').isVisible()).toBe(false);
+      await page.locator('#coverage-summary').focus();
+      await page.keyboard.press('Enter');
+      expect(await page.locator('#coverage-detail').isVisible()).toBe(true);
+      expect(await page.locator('#coverage-detail').innerText()).toContain('5 / 5');
+      expect(await page.locator('#coverage-detail').innerText()).toContain('欄位完整 1 個（20.0%）');
+      expect(await page.locator('#coverage-detail').innerText()).toContain('未收錄不代表零流量');
+      expect(await page.locator('#coverage-detail a').getAttribute('href')).toBe('/status/collection/?month=202610');
+      await page.locator('#coverage-summary').click();
+      expect(await page.locator('#coverage-detail').isVisible()).toBe(false);
+      expect(await page.locator('#generated').innerText()).not.toContain('2026/11/17');
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.waitForFunction("document.querySelector('.mobile-filter-drawer').open");
+      expect(await page.locator('.mobile-filter-drawer').evaluate((el: unknown) => (el as { open: boolean }).open)).toBe(true);
+      await page.setViewportSize({ width: 320, height: 844 });
+      const topic = '新聞,科技,影音,職場,地方新聞,投資與理財';
+      await page.goto(`${address}/#${new URLSearchParams({ topic })}`);
+      await page.waitForFunction("!document.querySelector('.mobile-filter-drawer').open");
+      await page.locator('.mobile-filter-drawer summary').click();
+      const selected = page.locator('#topic-strip button[aria-pressed="true"]');
+      await selected.nth(6).waitFor();
+      expect(await selected.count()).toBe(7);
+      expect(await selected.evaluateAll((chips) => chips.every((chip) => chip.getClientRects().length > 0))).toBe(true);
+      const selectionLines = await selected.evaluateAll((chips) => new Set(chips.map((chip) => chip.getBoundingClientRect().top)).size);
+      expect(selectionLines).toBeGreaterThan(1);
+      const lastSelectedBottom = await selected.evaluateAll((chips) =>
+        Math.max(...chips.map((chip) => chip.getBoundingClientRect().bottom)),
+      );
+      expect(await page.locator('#topic-strip').evaluate((strip) => strip.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
+        lastSelectedBottom,
+      );
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+      await app.close();
+    }
+  },
+  20000,
+);

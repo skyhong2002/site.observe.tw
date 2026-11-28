@@ -12,20 +12,43 @@
 <body class="report-page">
 <!--header-->
 <main id="main" class="wrap report-main" tabindex="-1">
-  <!--tabs-->
   <div class="page-head">
     <div><h1>網站流量排行</h1><p class="dek">每月 Similarweb 造訪估算，依流量排名，可與任一月份比較<span class="sep" aria-hidden="true">·</span><!--method--></p></div>
     <div class="page-actions"><a id="csv" href="/api/v1/rankings.csv">下載 CSV</a></div>
   </div>
+  <!--tabs-->
   <div class="toolbar">
     <label class="search-field"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="search" type="search" aria-label="搜尋網站名稱或網域" placeholder="搜尋網站名稱或網域" autocomplete="off" disabled><button id="clear-search" type="button" aria-label="清除搜尋" hidden>✕</button></label>
+  </div>
+  <label class="mobile-columns"><input id="more-columns" type="checkbox"> 顯示所有欄位</label>
+  <div class="report-meta">
+    <p class="results-line" id="result-count" role="status" aria-live="polite">正在載入流量資料…</p>
+    <details class="coverage-disclosure" id="coverage-note" hidden>
+      <summary id="coverage-summary">收集進度</summary>
+      <p id="coverage-detail"></p>
+    </details>
+  </div>
+  <details class="mobile-filter-drawer" open><summary>月份、比較與篩選</summary><div class="toolbar">
     <label class="select-field"><span>月份</span><select id="to" disabled><option>載入中…</option></select></label>
     <label class="select-field"><span>比較</span><select id="from" disabled></select></label>
     <button id="reset" type="button" class="quiet" hidden>重設篩選</button>
   </div>
-  <div class="chip-rows" id="chips"></div>
+  <div class="chip-rows" id="chips" hidden>
+    <nav class="chip-row" id="source-chips" aria-label="追蹤來源"></nav>
+    <nav class="chip-row" id="topic-chips" aria-label="網站標籤">
+      <div id="topic-strip">
+        <button type="button" class="chip-filter" id="all-topics" data-pick-topic="" aria-pressed="false">全部標籤</button>
+        <fieldset class="topic-mode" id="topic-mode">
+          <legend class="sr-only">標籤比對方式</legend>
+          <label title="同時符合所有已選標籤"><input class="sr-only" type="radio" name="topic-mode" value="and" aria-label="AND（同時符合所有已選標籤）">AND</label>
+          <label title="符合任一已選標籤"><input class="sr-only" type="radio" name="topic-mode" value="or" aria-label="OR（符合任一已選標籤）" checked>OR</label>
+        </fieldset>
+      </div>
+      <button type="button" class="chip-more" id="topic-more" aria-controls="topic-strip" aria-expanded="false" hidden>更多</button>
+    </nav>
+  </div>
+  </details>
   <section class="block directory" aria-label="網站排行">
-    <p class="results-line" id="result-count" role="status" aria-live="polite">正在載入流量資料…</p>
     <div id="sections" aria-busy="true"><div class="loading-state"><span class="loading-dot"></span>正在整理網站排行…</div></div>
     <noscript><p class="empty">請開啟 JavaScript 使用搜尋，或直接查看<a href="/table/">完整數據</a>。</p></noscript>
   </section>
@@ -42,7 +65,7 @@ const BUMP_MONTHS = 12;
 // GeneHong's sheet is the hand-curated list, so its domains and the ones added on /watch/ are one source: 手動.
 const SOURCE_LABEL = { tag: '媒體', blog: '部落格', manual: '手動追蹤' };
 const SOURCE_OF = { sheet: 'manual' };
-const state = { data: null, from: null, to: null, sort: {}, limit: PAGE_SIZE, endless: false, query: '', active: [], exclude: [], source: null, hl: null, bumpTop: 10 };
+const state = { data: null, from: null, to: null, sort: {}, limit: PAGE_SIZE, endless: false, query: '', active: [], topicMode: 'or', exclude: [], source: null, hl: null, bumpTop: 10 };
 
 // ---------- formatting ----------
 const monthLabel = (m) => `${m.slice(0, 4)} 年 ${Number(m.slice(4))} 月`;
@@ -87,7 +110,7 @@ function cruxText(n) {
 const V = 0, S = 1, A = 2, T = 3, ORIGIN = 4, USED = 5, BASIS = 6, CAPPED = 8;
 /** How the Taiwan share in use was found (BASIS): not measured by Similarweb, so shown with ≈ or <. */
 const BASIS_NOTE = { 1: '編輯者在試算表以 1/N 估算的台灣占比', 2: '沿用這個網站較早月份的台灣占比', 3: 'Similarweb 前 5 大國家沒有台灣：台灣占比不會超過第 5 名，也不會超過 100% 減前 5 名，這是上限' };
-const ORIGIN_NOTE = { 1: '試算表', 2: 'Similarweb 平台補登' };
+const ORIGIN_NOTE = { 1: '試算表', 2: 'Similarweb 平台補登', 3: '社群貢獻（Similarweb 估算）' };
 function calendar(first, last) {
   const out = [];
   let y = Number(first.slice(0, 4)), m = Number(first.slice(4));
@@ -100,6 +123,7 @@ function calendar(first, last) {
 }
 const tagHref = (topic) => {
   const q = new URLSearchParams({ topic, to: state.to, from: state.from });
+  if (state.topicMode === 'and') q.set('topicMode', 'and');
   q.set('exclude', state.exclude.filter((t) => t !== topic).join(','));
   if (state.source) q.set('source', state.source);
   return '#' + esc(q.toString());
@@ -108,7 +132,7 @@ const topicsOf = (s) => s.topics || [];
 const siteHref = (domain) => `/site/${encodeURIComponent(domain)}/`;
 /** The site's icon (/icon/, cached on the server), or the first letter of its name where it has none; hovering it opens the site card (SITE_CARD_SCRIPT). */
 const favicon = (domain, name) =>
-  `<span class="favicon" data-letter="${esc([...window.displayDomainText(name).trim()][0]?.toUpperCase() ?? '')}" data-card="${esc(domain)}"${name.trim() && name.trim() !== domain ? ` data-card-name="${esc(name.trim())}"` : ''} data-card-href="${siteHref(domain)}" aria-hidden="true"><img src="/icon/${encodeURIComponent(domain)}" alt="" width="16" height="16" loading="lazy" onerror="this.remove()"></span>`;
+  `<span class="favicon" data-letter="${esc([...window.displayDomainText(name).trim()][0]?.toUpperCase() ?? '')}" data-card="${esc(domain)}"${name.trim() && name.trim() !== domain ? ` data-card-name="${esc(name.trim())}"` : ''} data-card-href="${siteHref(domain)}" aria-hidden="true"><img src="/icon/${encodeURIComponent(domain)}?v=2" alt="" width="16" height="16" loading="lazy" onerror="this.remove()"></span>`;
 // Every matching site participates in the same ranking.
 const numberRanks = (rows) => rows.map((r, i) => ({ ...r, rank: i + 1 }));
 const inSource = (s) => !state.source || (s.src || []).some((r) => (SOURCE_OF[r] ?? r) === state.source);
@@ -153,13 +177,17 @@ function rowsFor(topic) {
   return numberRanks(out);
 }
 /**
- * The sites the tag filters leave: those carrying every tag in state.active (AND),
+ * The sites the tag filters leave: those matching the selected tags,
  * none carrying an excluded tag. Ranks are recounted among them, as for a single
  * tag. Every redraw (filters, sorting, paging) goes through here.
  */
 function scopedRows(all = rowsFor(null)) {
   if (!state.active.length && !state.exclude.length) return all;
-  return numberRanks(all.filter((r) => state.active.every((t) => r.topics.includes(t)) && !r.topics.some((t) => state.exclude.includes(t))));
+  return numberRanks(all.filter((r) => {
+    const matches = (tag) => r.topics.includes(tag);
+    const included = !state.active.length || (state.topicMode === 'and' ? state.active.every(matches) : state.active.some(matches));
+    return included && !state.exclude.some(matches);
+  }));
 }
 /** The key a tag selection sorts and draws under: the tag itself when alone, else the whole selection. */
 const activeKey = () => (state.active.length ? state.active.join('、') : null);
@@ -282,7 +310,7 @@ function fillSelects() {
   const idx = months.indexOf(state.to);
   const named = new Map([[months[idx - 1], '上個月'], [months[idx - 3], '3 個月前'], [months[idx - 6], '6 個月前'], [prevYear, '去年同月']]);
   const fromSelect = document.getElementById('from');
-  fromSelect.innerHTML = [...months].reverse().filter((m) => m < state.to).map((m) => `<option value="${m}"${m === state.from ? ' selected' : ''}>${monthLabel(m)}${named.has(m) ? `（${named.get(m)}）` : ''}</option>`).join('');
+  fromSelect.innerHTML = [...months].reverse().filter((m) => m < state.to).map((m) => `<option value="${m}"${m === state.from ? ' selected' : ''}>${m.slice(0, 4)}/${m.slice(4)}${named.has(m) ? ` ${named.get(m)}` : ''}</option>`).join('');
   fromSelect.disabled = state.from === state.to;
   if (state.from === state.to) fromSelect.innerHTML = '<option>無更早月份</option>';
 }
@@ -291,12 +319,18 @@ function readHash() {
   const q = new URLSearchParams(location.hash.slice(1));
   const search = new URLSearchParams(location.search);
   if (!q.has('to') && search.has('month')) q.set('to', search.get('month'));
-  for (const k of ['topic', 'source']) if (!q.has(k) && search.has(k)) q.set(k, search.get(k));
+  for (const k of ['topic', 'topicMode', 'source']) if (!q.has(k) && search.has(k)) q.set(k, search.get(k));
   const months = state.data.months;
-  state.to = months.includes(q.get('to')) ? q.get('to') : months.at(-1);
+  const threshold = state.data.coverageThreshold ?? 0.8;
+  const fallbackMonth = [...months].reverse().find((m) => {
+    const c = state.data.coverage?.[m];
+    return c && c.tracked > 0 && c.complete / c.tracked >= threshold;
+  }) ?? months.at(-1);
+  state.to = months.includes(q.get('to')) ? q.get('to') : fallbackMonth;
   const i = months.indexOf(state.to);
   state.from = months.includes(q.get('from')) && q.get('from') < state.to ? q.get('from') : months[i - 1] ?? months[0];
   state.active = [...new Set((q.get('topic') || '').split(',').filter(Boolean))];
+  state.topicMode = q.get('topicMode') === 'and' ? 'and' : 'or';
   // No exclude in the address means the default (leave out 非台灣); exclude= keeps every site.
   state.exclude = q.has('exclude') ? [...new Set(q.get('exclude').split(',').filter(Boolean))] : [...DEFAULT_EXCLUDE];
   const wanted = SOURCE_OF[q.get('source')] ?? q.get('source');
@@ -312,6 +346,7 @@ function readHash() {
 function writeHash() {
   const q = new URLSearchParams({ to: state.to, from: state.from });
   if (state.active.length) q.set('topic', state.active.join(','));
+  if (state.topicMode === 'and') q.set('topicMode', 'and');
   if (!excludesDefault()) q.set('exclude', state.exclude.join(','));
   if (state.source) q.set('source', state.source);
   if (state.hl) q.set('hl', state.hl);
@@ -338,32 +373,66 @@ function sourceCounts() {
   }
   return counts;
 }
-// Sources and tags as chip rows like tag.observe.tw/media/; past the first
-// CHIPS tags the rest fold behind 「更多」 (tables.js) unless a chosen or excluded tag is there.
-// A tag chip goes off → required (several AND together) → leave it out → off; a source chip goes on and off.
-const CHIPS = 15;
+const topicRow = document.getElementById('topic-chips');
+const topicStrip = document.getElementById('topic-strip');
+const topicMore = document.getElementById('topic-more');
+let topicButtons = [];
+const selectedTopic = (chip) => chip.getAttribute('aria-pressed') === 'true';
+function updateTopicMore() {
+  const open = topicRow.classList.contains('open');
+  topicMore.hidden = !open;
+  for (const chip of topicButtons) chip.hidden = false;
+  if (open || !topicRow.clientWidth) return;
+  const extras = [...topicStrip.querySelectorAll('[data-pick-topic]:not(#all-topics)')].filter((chip) => !selectedTopic(chip));
+  const lastSelected = extras[0]?.previousElementSibling;
+  if (!lastSelected || extras.at(-1).offsetTop < lastSelected.offsetTop + lastSelected.offsetHeight) return;
+
+  // Reserve the button's width, then fill only the space on the last selected row.
+  topicMore.hidden = false;
+  const rowEnd = lastSelected.offsetTop + lastSelected.offsetHeight;
+  const firstOverflow = extras.findIndex((chip) => chip.offsetTop >= rowEnd);
+  if (firstOverflow >= 0) for (const chip of extras.slice(firstOverflow)) chip.hidden = true;
+}
+function arrangeTopicChips() {
+  const priority = (chip) => selectedTopic(chip) ? Number(chip.classList.contains('excluded')) : 2;
+  const ordered = topicRow.classList.contains('open') ? topicButtons : [...topicButtons].sort((a, b) => priority(a) - priority(b));
+  topicStrip.append(...ordered);
+  updateTopicMore();
+}
+new ResizeObserver(updateTopicMore).observe(topicRow);
+topicMore.addEventListener('click', () => {
+  const open = topicRow.classList.toggle('open');
+  topicMore.setAttribute('aria-expanded', String(open));
+  topicMore.textContent = open ? '收合' : '更多';
+  arrangeTopicChips();
+});
 /** Tags left out when the page opens, until a visitor brings them back. */
 const DEFAULT_EXCLUDE = ['非台灣'];
 const excludesDefault = () => state.exclude.length === DEFAULT_EXCLUDE.length && DEFAULT_EXCLUDE.every((t) => state.exclude.includes(t));
 function renderChips(topics, sources) {
-  const host = document.getElementById('chips');
-  const wasOpen = host.querySelector('[data-kind="topic"]')?.classList.contains('open');
-  const chip = (kind, value, text, { count = null, on = false, excluded = false, hint = '', extra = false } = {}) =>
-    `<button type="button" class="chip-filter${extra ? ' extra' : ''}${excluded ? ' excluded' : ''}" data-pick-${kind}="${esc(value)}" aria-pressed="${on}"${hint ? ` title="${hint}"` : ''}>${excluded ? '−' : ''}${esc(text)}${count != null ? ` <span>${count.toLocaleString('zh-TW')}</span>` : ''}</button>`;
-  const hidden = topics.length - CHIPS;
-  const open = wasOpen || topics.slice(CHIPS).some((t) => state.active.includes(t.value) || state.exclude.includes(t.value));
-  const tagHint = (t) => (state.active.includes(t) ? '再按一次改為排除' : state.exclude.includes(t) ? '已排除，再按一次取消' : state.active.length ? '再加上這個標籤（同時符合）' : '只看這個標籤');
-  host.innerHTML = `<nav class="chip-row" aria-label="追蹤來源">${chip('source', '', '全部來源', { on: !state.source })}${state.data.sources
+  const allTopics = document.getElementById('all-topics');
+  const topicMode = document.getElementById('topic-mode');
+  const chip = (kind, value, text, { count = null, on = false, excluded = false, hint = '' } = {}) =>
+    `<button type="button" class="chip-filter${excluded ? ' excluded' : ''}" data-pick-${kind}="${esc(value)}" aria-pressed="${on || excluded}" aria-label="${esc(text)}：${excluded ? '已排除' : on ? '已包含' : '未選取'}"${hint ? ` title="${hint}"` : ''}>${excluded ? '−' : ''}${esc(text)}${count != null ? ` <span>${count.toLocaleString('zh-TW')}</span>` : ''}</button>`;
+  const tagHint = (t) => (state.active.includes(t) ? '已包含，再按一次排除' : state.exclude.includes(t) ? '已排除，再按一次取消' : '包含此標籤');
+  document.getElementById('source-chips').innerHTML = `${chip('source', '', '全部來源', { on: !state.source })}${state.data.sources
     .map((o) => chip('source', o.source, SOURCE_LABEL[o.source] ?? o.source, { count: sources.get(o.source) ?? 0, on: state.source === o.source, hint: state.source === o.source ? '再按一次取消' : '' }))
-    .join('')}</nav><nav class="chip-row${open ? ' open' : ''}" data-kind="topic" aria-label="網站標籤">${chip('topic', '', '全部標籤', { on: !state.active.length && !state.exclude.length })}${topics
-    .map((t, i) => chip('topic', t.value, t.text, { count: t.count, on: state.active.includes(t.value), excluded: state.exclude.includes(t.value), hint: tagHint(t.value), extra: i >= CHIPS }))
-    .join('')}${hidden > 0 ? `<button type="button" class="chip-more" data-chip-more data-more="更多（+${hidden}）" data-less="收合">${open ? '收合' : `更多（+${hidden}）`}</button>` : ''}<span class="chip-note">按一下只看該標籤（可多選，需同時符合），再按一下排除，第三下取消</span></nav>`;
+    .join('')}`;
+  allTopics.setAttribute('aria-pressed', String(!state.active.length && !state.exclude.length));
+  topicMode.querySelector(`input[value="${state.topicMode}"]`).checked = true;
+  for (const button of topicButtons) button.remove();
+  topicStrip.insertAdjacentHTML('beforeend', topics
+    .map((t) => chip('topic', t.value, t.text, { count: t.count, on: state.active.includes(t.value), excluded: state.exclude.includes(t.value), hint: tagHint(t.value) }))
+    .join(''));
+  topicButtons = [...topicStrip.querySelectorAll('[data-pick-topic]:not(#all-topics)')];
+  document.getElementById('chips').hidden = false;
+  arrangeTopicChips();
 }
 let renderVersion = 0;
 async function render() {
   const version = ++renderVersion;
   if (limitedTraffic) {
-    const params = new URLSearchParams({ month: state.to, topic: state.active.join(','), exclude: state.exclude.join(','), source: state.source || '', q: state.query });
+    const params = new URLSearchParams({ month: state.to, topic: state.active.join(','), topicMode: state.topicMode, exclude: state.exclude.join(','), source: state.source || '', q: state.query });
     try {
       const response = await fetch(`/api/v1/history?${params}`);
       if (!response.ok) throw Error('無法取得資料');
@@ -383,15 +452,14 @@ async function render() {
     counts.clear();
     for (const item of state.data.filterTopics || []) counts.set(item.topic, item.sites);
   }
+  for (const tag of [...state.active, ...state.exclude]) if (!counts.has(tag)) counts.set(tag, 0);
   const topics = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a));
-  state.active = state.active.filter((t) => counts.has(t));
-  // A tag a month lacks stays excluded, so switching months keeps the choice.
   state.exclude = state.exclude.filter((t) => !state.active.includes(t));
   renderChips(topics.map((t) => ({ value: t, text: t, count: counts.get(t) })), sourceCounts());
   const scoped = scopedRows(all);
   document.getElementById('clear-search').hidden = !state.query;
-  document.getElementById('reset').hidden = !state.active.length && excludesDefault() && !state.source && !state.query;
-  const q = new URLSearchParams({ month: state.to });
+  document.getElementById('reset').hidden = !state.active.length && state.topicMode === 'or' && excludesDefault() && !state.source && !state.query;
+  const q = new URLSearchParams({ month: state.to, topicMode: state.topicMode });
   if (state.from && state.from !== state.to) q.set('from', state.from);
   if (state.active.length) q.set('topic', state.active.join(','));
   // The API leaves nothing out by default, so the download always says what to leave out.
@@ -406,8 +474,8 @@ const COLS = [
   { key: 'rank', label: '#', cls: 'rank', sort: (r) => r.rank, dir: 1, title: '排名（依台灣造訪量）' },
   { key: 'name', label: '網站', cls: 'l name-cell', sort: (r) => r.name, dir: 1 },
   { key: 'twVisits', label: '台灣造訪量', cls: 'num traffic-cell', sort: (r) => r.twVisits, dir: -1, title: '台灣造訪量 ＝ 造訪量 × 台灣占比；排名依此排序' },
-  { key: 'topics', label: '標籤', cls: 'l tags-cell', sort: (r) => (r.topics.length ? r.topics.join('、') : null), dir: 1 },
   { key: 'change', label: '區間變化', cls: 'num change-cell', sort: (r) => (typeof r.change === 'number' ? r.change : null), dir: -1, title: '台灣造訪量與所選比較月份相比' },
+  { key: 'topics', label: '標籤', cls: 'l tags-cell', sort: (r) => (r.topics.length ? r.topics.join('、') : null), dir: 1 },
   { key: 'visits', label: '造訪量', cls: 'num traffic-cell', sort: (r) => r.visits, dir: -1, title: '每月造訪估算' },
   { key: 'twSearch', label: '台灣搜尋', cls: 'num', sort: (r) => r.twSearch, dir: -1, title: '台灣自然搜尋造訪（估算）＝ 造訪量 × 自然搜尋占比 × 台灣占比；假設台灣訪客的導流組成與全站相同' },
   { key: 'twAi', label: '台灣 AI', cls: 'num', sort: (r) => r.twAi, dir: -1, title: '台灣 GenAI 導流造訪（估算）＝ 造訪量 × AI 導流占比 × 台灣占比；假設台灣訪客的導流組成與全站相同' },
@@ -422,7 +490,18 @@ function currentSort() {
 function renderResults(scoped = scopedRows()) {
   const query = state.query.trim().toLocaleLowerCase();
   const rows = scoped.filter((r) => !query || `${r.name} ${r.domain} ${r.displayDomain}`.toLocaleLowerCase().includes(query));
-  document.getElementById('result-count').textContent = `${activeKey() || '全部網站'}${state.exclude.length ? `・排除 ${state.exclude.join('、')}` : ''}・${rows.length.toLocaleString('zh-TW')} 個${query ? '搜尋結果' : '網站'}・${monthLabel(state.to)}${state.from === state.to ? '' : ` 對比 ${monthLabel(state.from)}`}`;
+  const coverage = state.data.coverage?.[state.to];
+  const coverageNote = document.getElementById('coverage-note');
+  if (coverage && coverage.tracked > 0) {
+    const ratio = coverage.complete / coverage.tracked;
+    coverageNote.hidden = false;
+    const collecting = coverage.withVisits < coverage.tracked || coverage.complete < coverage.tracked;
+    document.getElementById('coverage-summary').textContent = collecting ? '資料收集中' : '收集進度';
+    document.getElementById('coverage-detail').innerHTML = `${monthLabel(state.to)} 已取得 ${coverage.withVisits.toLocaleString('zh-TW')} / ${coverage.tracked.toLocaleString('zh-TW')} 個追蹤網站資料，欄位完整 ${coverage.complete.toLocaleString('zh-TW')} 個（${(ratio * 100).toFixed(1)}%）。排行依已收錄的資料計算，未收錄不代表零流量。<a href="/status/collection/?month=${state.to}">查看收集進度</a>`;
+    const stamp = document.getElementById('generated');
+    stamp.textContent = coverage.lastUpdatedAt ? `本月資料最後異動 ${new Date(coverage.lastUpdatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })} · 台北時間` : '本月尚無資料異動時間';
+  } else { coverageNote.hidden = true; document.getElementById('generated').textContent = '本月尚無資料異動時間'; }
+  document.getElementById('result-count').textContent = `${activeKey() ? `${activeKey()}・` : ''}${query ? `${rows.length.toLocaleString('zh-TW')} 個搜尋結果` : `已收錄 ${rows.length.toLocaleString('zh-TW')} 個網站`}・${monthLabel(state.to)}`;
   const host = document.getElementById('sections');
   nearEnd.disconnect();
   host.replaceChildren(section(activeKey(), state.active.length === 1 ? state.active[0] : null, rows));
@@ -451,7 +530,7 @@ function rankingRow(r, cal) {
   if (r.domain === state.hl) tr.className = 'hl';
   const cells = {
     rank: r.rank ?? '—',
-    name: `<span class="site-identity">${favicon(r.domain, r.name)}<a class="site-name" href="${siteHref(r.domain)}" title="${esc(r.name)} · ${esc(r.displayDomain)}">${esc(r.name)}</a>${r.name !== r.displayDomain ? `<span class="site-domain table-lead-extra" title="${esc(r.displayDomain)}">${esc(r.displayDomain)}</span>` : ''}${r.origin === 1 ? '<span class="tag table-lead-extra" title="此月使用試算表數字">表</span>' : r.origin === 2 ? '<span class="tag table-lead-extra" title="Similarweb 免費資料沒有估算，此月使用從 Similarweb 平台補登的數字">人工</span>' : ''}</span>`,
+    name: `<span class="site-identity">${favicon(r.domain, r.name)}<a class="site-name" href="${siteHref(r.domain)}" title="${esc(r.name)} · ${esc(r.displayDomain)}">${esc(r.name)}</a>${r.name !== r.displayDomain ? `<span class="site-domain table-lead-extra" title="${esc(r.displayDomain)}">${esc(r.displayDomain)}</span>` : ''}${r.origin === 1 ? '<span class="tag table-lead-extra" title="此月使用試算表數字">表</span>' : r.origin === 2 ? '<span class="tag table-lead-extra" title="Similarweb 免費資料沒有估算，此月使用從 Similarweb 平台補登的數字">人工</span>' : r.origin === 3 ? '<span class="tag table-lead-extra" title="可信社群節點提交的 Similarweb 估算；詳細來源見網站頁">社群</span>' : ''}</span>`,
     topics: `<span class="tags" title="${esc(r.topics.join('、'))}">${r.topics.map((t) => `<a class="tag" href="${tagHref(t)}">${esc(t)}</a>`).join('')}</span>`,
     twVisits: twCell(r),
     visits: millions(r.visits),
@@ -473,7 +552,7 @@ function section(label, topic, rows) {
   const el = document.createElement('section');
   el.className = 'ranking-section';
   el.setAttribute('aria-label', `${label || '全部網站'}排行`);
-  el.innerHTML = '<div class="scroll"><table class="ranking-table"><thead><tr></tr></thead><tbody></tbody></table></div><div class="table-more"><span role="status"></span><button type="button">瀏覽更多</button></div>';
+  el.innerHTML = '<div class="scroll"><table class="ranking-table" data-hide-scroll-hint><thead><tr></tr></thead><tbody></tbody></table></div><div class="table-more"><span role="status"></span><button type="button">瀏覽更多</button></div>';
   if (limitedTraffic) rows = rows.slice(0, 30);
   const cols = COLS;
   const sort = currentSort();
@@ -487,7 +566,10 @@ function section(label, topic, rows) {
   });
   el.querySelector('thead tr').innerHTML = cols.map((c) => {
     const on = c.key === sort.key;
-    return `<th scope="col" class="${c.cls}"${c.sort ? ` aria-sort="${on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}"` : ''}>${c.sort ? `<button type="button" data-sort="${c.key}"${c.key === 'rank' ? ' aria-label="排名"' : ''}${c.title ? ` title="${c.title}"` : ''}>${c.label}<span class="arrow${on ? ' active' : ''}" aria-hidden="true">${on ? (sort.dir === 1 ? '▲' : '▼') : '↕'}</span></button>` : c.label}</th>`;
+    const comparison = c.key === 'change' && state.from !== state.to
+      ? `<time class="change-compare" datetime="${state.from.slice(0, 4)}-${state.from.slice(4)}">對比 ${state.from.slice(0, 4)}/${state.from.slice(4)}</time>`
+      : '';
+    return `<th scope="col" class="${c.cls}"${c.sort ? ` aria-sort="${on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}"` : ''}>${c.sort ? `<button type="button" data-sort="${c.key}"${c.key === 'rank' ? ' aria-label="排名"' : ''}${c.title ? ` title="${c.title}"` : ''}>${c.label}<span class="arrow${on ? ' active' : ''}" aria-hidden="true">${on ? (sort.dir === 1 ? '▲' : '▼') : '↕'}</span></button>` : c.label}${comparison}</th>`;
   }).join('');
   el.querySelectorAll('[data-sort]').forEach((button) => { button.addEventListener('click', () => {
     const c = COLS.find((x) => x.key === button.dataset.sort);
@@ -669,19 +751,19 @@ document.addEventListener('click', (ev) => {
   if (top) { state.bumpTop = Number(top.dataset.top); drawBumps(); writeHash(); return; }
   const pick = ev.target.closest('[data-pick-topic], [data-pick-source]');
   if (pick) {
-    // A tag goes off → required (several AND together) → left out → off; 「全部標籤」 clears both. A source goes on and off.
+    // Cycle: neutral -> inclusion -> exclusion -> neutral. 「全部標籤」 clears all tag filters.
     if ('pickTopic' in pick.dataset) {
       const topic = pick.dataset.pickTopic;
       if (!topic) {
         state.active = [];
         state.exclude = [];
-      } else if (state.active.includes(topic)) {
-        state.active = state.active.filter((t) => t !== topic);
-        state.exclude = [...state.exclude, topic];
-      } else if (state.exclude.includes(topic)) {
-        state.exclude = state.exclude.filter((t) => t !== topic);
       } else {
-        state.active = [...state.active, topic];
+        const included = state.active.includes(topic);
+        const excluded = state.exclude.includes(topic);
+        state.active = state.active.filter((t) => t !== topic);
+        state.exclude = state.exclude.filter((t) => t !== topic);
+        if (included) state.exclude.push(topic);
+        else if (!excluded) state.active.push(topic);
       }
     } else {
       const source = pick.dataset.pickSource || null;
@@ -704,15 +786,26 @@ document.getElementById('to').addEventListener('change', (ev) => {
   render();
 });
 document.getElementById('from').addEventListener('change', (ev) => { state.from = ev.target.value; resetList(); render(); });
+document.getElementById('topic-mode').addEventListener('change', (ev) => {
+  state.topicMode = ev.target.value;
+  resetList();
+  render();
+});
 document.getElementById('search').addEventListener('input', (ev) => { state.query = ev.target.value; resetList(); render(); });
 document.getElementById('clear-search').addEventListener('click', () => { state.query = ''; resetList(); document.getElementById('search').value = ''; render(); document.getElementById('search').focus(); });
-document.getElementById('reset').addEventListener('click', () => { state.query = ''; state.active = []; state.exclude = [...DEFAULT_EXCLUDE]; state.source = null; resetList(); document.getElementById('search').value = ''; render(); document.getElementById('search').focus(); });
+document.getElementById('reset').addEventListener('click', () => { state.query = ''; state.active = []; state.topicMode = 'or'; state.exclude = [...DEFAULT_EXCLUDE]; state.source = null; resetList(); document.getElementById('search').value = ''; render(); document.getElementById('search').focus(); });
 /** Old links opened a site in a drawer (#…&site=example.com); that is now the site's own page. */
 const leaveForSite = () => {
   const site = new URLSearchParams(location.hash.slice(1)).get('site');
   if (site) location.replace(siteHref(site));
   return !!site;
 };
+document.getElementById('more-columns').addEventListener('change', (ev) => document.body.classList.toggle('show-all-columns', ev.target.checked));
+const filterDrawer = document.querySelector('.mobile-filter-drawer');
+const mobileFilters = matchMedia('(max-width: 640px)');
+const fitFilters = () => { if (filterDrawer) filterDrawer.open = !mobileFilters.matches; };
+fitFilters();
+mobileFilters.addEventListener('change', fitFilters);
 addEventListener('hashchange', () => {
   if (!state.data?.months.length || leaveForSite()) return;
   readHash(); render();
@@ -730,12 +823,12 @@ async function loadData() {
       document.getElementById('to').innerHTML = '<option>尚無資料</option>';
     } else {
       if (leaveForSite()) return;
-      readHash(); render();
+      readHash(); await render();
       document.querySelectorAll('.report-main input, .report-main select').forEach((el) => { el.disabled = false; });
       if (state.from === state.to) document.getElementById('from').disabled = true;
     }
     document.getElementById('sections').setAttribute('aria-busy', 'false');
-    document.getElementById('generated').textContent = `資料更新 ${new Date(data.generatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, dateStyle: 'short', timeStyle: 'short' })} · 台北時間`;
+
   } catch {
     document.getElementById('sections').setAttribute('aria-busy', 'false');
     document.getElementById('result-count').textContent = '資料暫時無法載入';

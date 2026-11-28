@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { buildApp } from '../src/app.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
 import { fetchPolicy } from '../src/fetch-policy.ts';
+import { refreshMissingIcons } from '../src/icon-catalog.ts';
 import { recentMonths } from '../src/manual.ts';
 import { editSites, managedSites } from '../src/metadata.ts';
 import { monthView, ranking, topicSummary } from '../src/metrics.ts';
@@ -72,6 +73,35 @@ describe.skipIf(!url)('with a database', () => {
       "INSERT INTO traffic_profiles (domain, month, profile, first_seen_at, fetched_at) VALUES ('published.tw', '202609', '{}', ?, ?)",
       [new Date('2026-10-20T00:00:00Z'), new Date('2026-10-20T00:00:00Z')],
     );
+
+  it('fills missing icons by priority and immediately serves a newly discovered domain', async () => {
+    const bytes = Buffer.from('ffd8ffe0', 'hex');
+    const found = { body: bytes, type: 'image/jpeg' };
+    const cached = new Set<string>();
+    const icons = Object.assign(
+      vi.fn(async (domain: string) => {
+        cached.add(domain);
+        return found;
+      }),
+      { missing: async (domain: string) => !cached.has(domain) },
+    );
+    const server = buildApp(pool, { login: null, logger: false, icons });
+    expect((await server.inject('/icon/never-added.tw?v=2')).statusCode).toBe(404);
+    expect(icons).not.toHaveBeenCalled();
+    await pool.query("INSERT INTO watches (requester, domain, kind, requested_at) VALUES ('manual','hand-added.tw','watch',NOW())");
+    await pool.query(
+      "INSERT INTO similarsites_edges (domain, similar, similarity_rank, grade, fetched_at) VALUES ('known.tw','just-discovered.tw',1,0.5,NOW())",
+    );
+    expect(await refreshMissingIcons(pool, icons, 1)).toEqual({ tried: 1, found: 1, failed: 0 });
+    expect(icons).toHaveBeenCalledExactlyOnceWith('hand-added.tw');
+    const response = await server.inject('/icon/just-discovered.tw?v=2');
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toBe('image/jpeg');
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    expect(response.rawPayload).toEqual(bytes);
+    expect(await refreshMissingIcons(pool, icons, 6)).toEqual({ tried: 0, found: 0, failed: 0 });
+    await server.close();
+  });
 
   it('sends at most the budget, highest priority first, and stores months and profiles', async () => {
     await published();
@@ -441,6 +471,7 @@ describe.skipIf(!url)('with a database', () => {
       domain: `site-${i}.tw`,
       outcome: i === 15 ? 'pending' : i === 14 ? 'refused' : i === 13 ? 'no-data' : 'ok',
       httpStatus: i === 15 ? null : 200,
+      sourceNode: null,
       egressRoute: null,
       httpClient: null,
       experiment: null,
@@ -714,6 +745,17 @@ describe.skipIf(!url)('with a database', () => {
     // Several tags in topic are ANDed: only a.com.tw carries 新聞 as well as 部落格.
     const both = (await server.inject(`/api/v1/rankings?month=202609&topic=${encodeURIComponent('新聞,部落格')}`)).json();
     expect(both.sites.map((s: { domain: string; rank: number }) => [s.domain, s.rank])).toEqual([['a.com.tw', 1]]);
+    const unionQuery = `month=202609&topic=${encodeURIComponent('新聞,部落格')}&topicMode=or`;
+    const union = (await server.inject(`/api/v1/rankings?${unionQuery}`)).json();
+    expect(union.sites.map((s: { domain: string }) => s.domain).sort()).toEqual(['a.com.tw', 'b.com.tw']);
+    const unionHistory = (await server.inject(`/api/v1/history?${unionQuery}`)).json();
+    expect(Object.keys(unionHistory.sites).sort()).toEqual(['a.com.tw', 'b.com.tw']);
+    const unionCsv = await server.inject(`/api/v1/rankings.csv?${unionQuery}`);
+    expect(unionCsv.body).toContain('a.com.tw');
+    expect(unionCsv.body).toContain('b.com.tw');
+    const excluded = (await server.inject(`/api/v1/rankings?${unionQuery}&exclude=${encodeURIComponent('社群')}`)).json();
+    expect(excluded.sites.map((s: { domain: string }) => s.domain)).toEqual(['b.com.tw']);
+
     expect((await form('/sites/', { domains: 'missing.tw', add: '新聞', remove: '' })).statusCode).toBe(400);
     expect(await rows(pool, 'SELECT * FROM site_metadata_log')).toHaveLength(3);
     // Independent batches must merge against the latest committed tags.
@@ -1100,6 +1142,13 @@ describe.skipIf(!url)('with a database', () => {
 
   it('lets editors sign in with Google and add or remove domains by hand', async () => {
     await published();
+    await pool.query('INSERT INTO site_metadata (domain, name, topics, updated_at, updated_by) VALUES ?', [
+      [
+        ['catalog.com.tw', null, JSON.stringify(['新聞媒體']), new Date(), 'editor@example.com'],
+        ['y.com.tw', 'Existing name', JSON.stringify(['科技']), new Date(), 'editor@example.com'],
+        ['full.com.tw', null, JSON.stringify(Array.from({ length: 100 }, (_, i) => `Tag ${i}`)), new Date(), 'editor@example.com'],
+      ],
+    ]);
     const origin = 'https://traffic.example';
     const login = { clientId: 'cid', clientSecret: 'secret', origin, admins: new Set(['sky9109@gmail.com']) };
     let email = 'sky9109@gmail.com';
@@ -1132,7 +1181,7 @@ describe.skipIf(!url)('with a database', () => {
         .find((c) => c.startsWith('traffic_session=') && !c.startsWith('traffic_session=;'));
       return { location: back.headers.location, cookie: session?.split(';')[0] };
     };
-    const form = (cookie: string | undefined, url: string, body: Record<string, string>, from = origin) =>
+    const form = (cookie: string | undefined, url: string, body: Record<string, string> | URLSearchParams, from = origin) =>
       server.inject({
         method: 'POST',
         url,
@@ -1144,13 +1193,23 @@ describe.skipIf(!url)('with a database', () => {
     email = 'someone@gmail.com';
     const reader = await signIn();
     expect(reader.location).toBe('/watch/');
+    const readerPage = load((await server.inject({ url: '/watch/', headers: { cookie: reader.cookie } })).body);
+    expect(readerPage('.flash').text()).toBe('僅限指定管理員加入或移除網域。');
+    expect(readerPage('.watch-form')).toHaveLength(0);
     expect((await form(reader.cookie, '/watch/', { domains: 'x.com.tw' })).statusCode).toBe(403);
+    expect((await form(reader.cookie, '/watch/remove', { domain: 'x.com.tw' })).statusCode).toBe(403);
     expect((await server.inject({ url: '/sites/', headers: { cookie: reader.cookie } })).statusCode).toBe(403);
     email = 'sky9109@gmail.com';
     const { location, cookie } = await signIn();
     expect(location).toBe('/watch/');
     expect((await server.inject({ url: '/watch/', headers: { cookie } })).body).toContain('加入追蹤');
-    expect((await server.inject('/watch/')).body).not.toContain('加入追蹤');
+    const publicPage = load((await server.inject('/watch/')).body);
+    expect(publicPage('.flash').text()).toBe('僅限指定管理員加入或移除網域。管理員請登入。');
+    expect(publicPage('.flash a').attr('href')).toBe('/auth/google?next=/watch/');
+    expect(publicPage('.watch-form')).toHaveLength(0);
+    const editorPage = load((await server.inject({ url: '/watch/', headers: { cookie } })).body);
+    expect(editorPage('.watch-form [name=tagMode][checked]').val()).toBe('auto');
+    expect(editorPage('.watch-form button[type=submit]').is(':disabled')).toBe(false);
 
     // Signed out, or posted from another site: nothing changes.
     expect((await form(undefined, '/watch/', { domains: 'x.com.tw' })).headers.location).toBe('/auth/google?next=/watch/');
@@ -1191,15 +1250,72 @@ describe.skipIf(!url)('with a database', () => {
         headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded', ...headers },
         payload: new URLSearchParams(body).toString(),
       });
-    const background = await post({ domains: 'w.com.tw', back: '/discover/?min=2' }, { accept: 'application/json' });
+    await pool.query('INSERT INTO similarsites_edges (domain, similar, similarity_rank, grade, category, fetched_at) VALUES ?', [
+      [
+        ['a.com.tw', 'w.com.tw', 1, 0.7, 'Arts_and_Entertainment/TV_Movies_and_Streaming', new Date()],
+        ['b.com.tw', 'w.com.tw', 1, 0.8, 'Arts_and_Entertainment/TV_Movies_and_Streaming', new Date()],
+        ['c.com.tw', 'w.com.tw', 1, 0.9, 'Adult', new Date()],
+      ],
+    ]);
+    const candidatePage = load((await server.inject({ url: '/discover/?min=2', headers: { cookie } })).body);
+    expect(
+      candidatePage('tbody .tags .tag')
+        .map((_, tag) => candidatePage(tag).text())
+        .get(),
+    ).toEqual(['OTT', '娛樂']);
+    const draftUrl = candidatePage('a[aria-label="調整 w.com.tw 的標籤"]').attr('href');
+    expect(draftUrl).toBeTruthy();
+    const draft = load((await server.inject({ url: draftUrl as string, headers: { cookie } })).body);
+    expect(draft('input[name=domain]').val()).toBe('w.com.tw');
+    expect(draft('input[name=tagMode][checked]').val()).toBe('manual');
+    expect(
+      draft('input[name=tag][checked]')
+        .map((_, tag) => draft(tag).val())
+        .get(),
+    ).toEqual(['OTT', '娛樂']);
+    const background = await post(
+      { domain: 'w.com.tw', tagMode: 'auto', tag: 'not used', back: '/discover/?min=2' },
+      { accept: 'application/json' },
+    );
     expect(background.statusCode).toBe(200);
     expect(background.json()).toEqual({ added: 1 });
+    expect((await managedSites(pool)).find((site) => site.domain === 'w.com.tw')?.topics).toEqual(['OTT', '娛樂']);
+    expect((await server.inject({ url: '/discover/?min=2', headers: { cookie } })).body).not.toContain('w.com.tw');
+    await post({ domain: 'optout.edu.tw', tagMode: 'manual' });
+    await post({ domain: 'optout.edu.tw' });
+    expect((await managedSites(pool)).find((site) => site.domain === 'optout.edu.tw')?.topics).toEqual([]);
+    await form(cookie, '/watch/remove', { domain: 'optout.edu.tw' });
     expect((await post({ domains: 'not a domain' }, { accept: 'application/json' })).statusCode).toBe(400);
     expect((await post({ domains: 'v.com.tw', back: '/site/a.com.tw/similar/' })).headers.location).toBe('/site/a.com.tw/similar/?added=1');
     expect((await post({ domains: 'u.com.tw', back: '/discover/?min=2' })).headers.location).toBe('/discover/?min=2&added=1');
     expect((await post({ domains: 't.com.tw', back: '//evil.example/x' })).headers.location).toBe('/watch/?added=1&refused=0');
     expect((await server.inject({ url: '/discover/?min=2&added=1', headers: { cookie } })).body).toContain('已加入 1 個網域');
     for (const d of ['w.com.tw', 'v.com.tw', 'u.com.tw', 't.com.tw']) await form(cookie, '/watch/remove', { domain: d });
+
+    const watch = (domain: string, ...tags: string[]) =>
+      form(cookie, '/watch/', new URLSearchParams([['domain', domain], ...tags.map((tag): [string, string] => ['tag', tag])]));
+    expect((await watch('x.com.tw', '新聞媒體', '未知標籤')).headers.location).toBe('/watch/?error=tag');
+    expect((await watch('x.com.tw y.com.tw', '新聞媒體')).headers.location).toBe('/watch/?error=invalid');
+    expect((await watch('full.com.tw', '新聞媒體')).headers.location).toBe('/watch/?error=tag_limit');
+    expect(await rows(pool, "SELECT domain FROM watches WHERE requester = 'manual'")).toEqual([{ domain: 'y.com.tw' }]);
+    expect(await rows(pool, "SELECT id FROM watch_log WHERE domain = 'full.com.tw'")).toEqual([]);
+
+    expect((await watch('https://www.x.com.tw/news/1', '新聞媒體', '科技', '新聞媒體')).headers.location).toBe('/watch/?added=1');
+    expect((await watch('y.com.tw', '新聞媒體')).headers.location).toBe('/watch/?added=1');
+    const updated = load((await server.inject({ url: '/watch/', headers: { cookie } })).body);
+    expect(updated('.watch-form input[type="checkbox"][name="tag"][value="新聞媒體"]')).toHaveLength(1);
+    expect(updated('.watch-form [name="note"], .watch-form textarea, .watch-form select')).toHaveLength(0);
+    const labelsFor = (domain: string) =>
+      updated('tr')
+        .filter((_, tr) => updated(tr).find('.site-name').text() === domain)
+        .find('.tag')
+        .map((_, a) => updated(a).text())
+        .get();
+    expect(labelsFor('x.com.tw')).toEqual(['其他', '新聞媒體', '科技']);
+    expect(labelsFor('y.com.tw')).toEqual(['科技', '新聞媒體']);
+    expect(updated('tbody').text()).not.toContain('吉進要的');
+    expect(await rows(pool, "SELECT name FROM site_metadata WHERE domain = 'y.com.tw'")).toEqual([{ name: 'Existing name' }]);
+    expect(await rows(pool, "SELECT note FROM watches WHERE requester = 'manual' AND domain = 'x.com.tw'")).toEqual([{ note: null }]);
 
     // Removed from TRAFFIC_ADMIN_EMAILS: editing stops at once.
     login.admins.delete('sky9109@gmail.com');
