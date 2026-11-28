@@ -37,12 +37,12 @@ it('does not invent Taiwan growth when a share or comparable baseline is missing
 });
 
 it('downloads the comparison month selected on the report instead of defaulting to the nearest month', () => {
-  const start = report.indexOf('  const q = new URLSearchParams({ month: state.to });');
+  const start = report.indexOf('  const q = new URLSearchParams({ month: state.to, topicMode: state.topicMode });');
   const end = report.indexOf('  renderResults(scoped);', start);
   const anchor = { href: '' };
   runInNewContext(report.slice(start, end), {
     URLSearchParams,
-    state: { to: '202610', from: '202608', active: ['電商'], exclude: ['非台灣'], source: 'manual', query: '購物' },
+    state: { to: '202610', from: '202608', active: ['電商'], topicMode: 'and', exclude: ['非台灣'], source: 'manual', query: '購物' },
     document: { getElementById: () => anchor },
   });
   const url = new URL(anchor.href, 'https://site.observe.tw');
@@ -50,4 +50,5 @@ it('downloads the comparison month selected on the report instead of defaulting 
   expect(url.searchParams.get('month')).toBe('202610');
   expect(url.searchParams.get('topic')).toBe('電商');
   expect(url.searchParams.get('source')).toBe('manual');
+  expect(url.searchParams.get('topicMode')).toBe('and');
 });

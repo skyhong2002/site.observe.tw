@@ -1,4 +1,5 @@
 import { collectionMonth } from './collection.ts';
+import { collectorRatePolicy } from './collector-rate.ts';
 import { type Pool, rows } from './db.ts';
 import { backoffState, recoveryAllowance } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
@@ -14,10 +15,12 @@ export function utcWeek(now: Date) {
 
 /** Respect a provider's retry time across restarts, as well as the ordinary refusal cooldown. */
 export async function coolingDown(pool: Pool, config: RunConfig, now = new Date()) {
-  const [r] = await rows<{ refused: Date | null; retry: Date | null }>(
-    pool,
-    'SELECT MAX(refused_at) AS refused, MAX(retry_after_at) AS retry FROM fetch_state',
-  );
+  const [r] = config.collectorNode
+    ? [{ refused: null, retry: null }]
+    : await rows<{ refused: Date | null; retry: Date | null }>(
+        pool,
+        'SELECT MAX(refused_at) AS refused, MAX(retry_after_at) AS retry FROM fetch_state',
+      );
   const adaptive = await backoffState(pool, config);
   const until = Math.max(
     adaptive?.phase !== 'closed' ? (adaptive?.next_attempt_at?.getTime() ?? 0) : 0,
@@ -29,15 +32,19 @@ export async function coolingDown(pool: Pool, config: RunConfig, now = new Date(
 
 /** Local policy, not the provider's quota. A runner may supply its own queue's first-fetch count (including manual domains). */
 export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(), initialPending?: number) {
+  const rate = await collectorRatePolicy(pool, config, now);
+  config = { ...config, hourlyBudget: rate.hourlyBudget, minIntervalSeconds: rate.minIntervalSeconds };
   const { start, end } = utcWeek(now);
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
   const target = collectionMonth(config, now);
+  const scope = config.collectorNode ? ' AND node_id=?' : '';
+  const scopeParams = config.collectorNode ? [config.collectorNode] : [];
   const hourStart = new Date(now.getTime() - 3_600_000);
   const [[usage], [latest], [profile], [attempt], [initial], cooling, [hour], [lastSend], recovery] = await Promise.all([
-    rows<{ used: number }>(pool, 'SELECT COUNT(*) AS used FROM sends WHERE at >= ? AND at < ?', [start, end]),
+    rows<{ used: number }>(pool, `SELECT COUNT(*) AS used FROM sends WHERE at >= ? AND at < ?${scope}`, [start, end, ...scopeParams]),
     rows<{ month: string | null }>(pool, 'SELECT MAX(month) AS month FROM traffic_months'),
     rows<{ month: string | null }>(pool, 'SELECT MAX(month) AS month FROM traffic_profiles'),
-    rows<{ at: Date | null }>(pool, 'SELECT MAX(at) AS at FROM sends WHERE at >= ? AND at <= ?', [monthStart, now]),
+    rows<{ at: Date | null }>(pool, `SELECT MAX(at) AS at FROM sends WHERE at >= ? AND at <= ?${scope}`, [monthStart, now, ...scopeParams]),
     initialPending === undefined
       ? rows<{ n: number }>(
           pool,
@@ -47,11 +54,15 @@ export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(
         )
       : Promise.resolve([{ n: initialPending }]),
     coolingDown(pool, config, now),
-    rows<{ used: number; oldest: Date | null }>(pool, 'SELECT COUNT(*) AS used,MIN(at) AS oldest FROM sends WHERE at > ? AND at <= ?', [
-      hourStart,
+    rows<{ used: number; oldest: Date | null }>(
+      pool,
+      `SELECT COUNT(*) AS used,MIN(at) AS oldest FROM sends WHERE at > ? AND at <= ?${scope}`,
+      [hourStart, now, ...scopeParams],
+    ),
+    rows<{ at: Date | null }>(pool, `SELECT MAX(GREATEST(at,COALESCE(permit_at,at))) AS at FROM sends WHERE at <= ?${scope}`, [
       now,
+      ...scopeParams,
     ]),
-    rows<{ at: Date | null }>(pool, 'SELECT MAX(at) AS at FROM sends WHERE at <= ?', [now]),
     recoveryAllowance(pool, config, now),
   ]);
   const used = Number(usage?.used ?? 0);
@@ -86,6 +97,7 @@ export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(
           : (holds.at(0)?.reason ?? null);
   return {
     reason,
+    rateExperiment: rate.experiment,
     resumeAt: disabled ? null : (holds[0]?.at.toISOString() ?? null),
     maxPerRun: reason
       ? 0

@@ -22,6 +22,7 @@ const entries: Collection['entries'] = Array.from({ length: 121 }, (_, i) => ({
   cruxRank: null,
   rareTags: [],
   queueScore: 0,
+  expeditedAt: null,
   ...coverage,
   complete: false,
   status: 'retry-wait',
@@ -33,6 +34,10 @@ const entries: Collection['entries'] = Array.from({ length: 121 }, (_, i) => ({
   automatic: false,
   hasAutomatic: false,
   hasManual: false,
+  hasCommunity: false,
+  communityProvenance: null,
+  decision: null,
+  enrolledAt: '2026-11-01T00:00:00Z',
   automaticVisitsAt: null,
   automaticProfileAt: null,
   manualUpdatedAt: null,
@@ -61,7 +66,7 @@ const collection: Collection = {
 it('lists only sites without automatic or manual data in the selected month', () => {
   const fixture = {
     ...collection,
-    entries: [entries[0], { ...entries[1], hasAutomatic: true }, { ...entries[2], hasManual: true }],
+    entries: [entries[0], { ...entries[1], hasAutomatic: true }, { ...entries[2], hasManual: true }, { ...entries[3], hasCommunity: true }],
   };
   const page = load(collectionPage(fixture, ['202610'], false, 'all', 0, 1, '', 'none'));
   expect(page('h1').text()).toBe('2026/10 尚未有資料的網站');
@@ -91,6 +96,15 @@ it('sorts the whole collection by saved update time before pagination, keeps unk
   expect(sortCollectionEntries(ordered, 'request-desc')[0].domain).toBe(ordered[0].domain);
   expect(sortCollectionEntries(ordered, 'priority')).toEqual(ordered);
   expect(ordered[0].domain).toBe('site-0.example.tw');
+
+  const search = (q: string) =>
+    load(collectionPage(fixture, ['202610'], true, 'all', 0, 1, '', 'all', undefined, 'updated-desc', { search: q }));
+  const byName = search('非常長');
+  expect(byName('#collection-entries tbody tr')).toHaveLength(1);
+  expect(byName('#collection-entries .collection-site a').attr('href')).toBe('/site/site-0.example.tw/');
+  const matching = search('example.tw');
+  expect(new URL(matching('a[rel=next]').attr('href')!, 'https://example.tw').searchParams.get('q')).toBe('example.tw');
+  expect(new URL(matching('th[aria-sort=descending] a').attr('href')!, 'https://example.tw').searchParams.get('q')).toBe('example.tw');
 });
 
 it.skipIf(!existsSync(chromium.executablePath()))(

@@ -106,7 +106,7 @@ export function collectionReportPage(
   const excluded = split(query.exclude ?? '非台灣').filter((tag) => !wanted.includes(tag));
   const watchSource = query.watchSource ?? '';
   const q = (query.q ?? '').trim().toLocaleLowerCase();
-  const source = ['none', 'all', 'automatic', 'manual'].includes(query.source ?? '') ? query.source! : 'none';
+  const source = ['none', 'all', 'automatic', 'manual', 'community'].includes(query.source ?? '') ? query.source! : 'none';
   const needs = ['report', 'all', 'visits'].includes(query.needs ?? '') ? query.needs! : 'all';
   const sort = SORTS.flatMap(([key]) => [`${key}-desc`, `${key}-asc`]).includes(query.sort ?? '') ? query.sort! : 'prevVisits-desc';
   const params = new URLSearchParams({
@@ -142,7 +142,13 @@ export function collectionReportPage(
   const matches = scoped.filter(
     (entry) =>
       (source === 'all' ||
-        (source === 'none' ? !entry.hasAutomatic && !entry.hasManual : source === 'manual' ? entry.hasManual : entry.hasAutomatic)) &&
+        (source === 'none'
+          ? !entry.hasAutomatic && !entry.hasManual && !entry.hasCommunity
+          : source === 'manual'
+            ? entry.hasManual
+            : source === 'community'
+              ? entry.hasCommunity
+              : entry.hasAutomatic)) &&
       (needs === 'all' || (needs === 'visits' ? entry.visits === null : entry.missing.length > 0)) &&
       (!query.state || query.state === 'all' || (query.state === 'missing' ? !entry.complete : entry.status === query.state)) &&
       (!Number(query.priority) || entry.priority === Number(query.priority)),
@@ -214,10 +220,11 @@ export function collectionReportPage(
     'source',
     '當月資料',
     [
-      ['none', '尚無自動或人工資料'],
+      ['none', '尚無自動、人工或社群資料'],
       ['all', '全部'],
       ['automatic', '含自動資料'],
       ['manual', '含人工補登'],
+      ['community', '含可信社群'],
     ],
     source,
   )}${select(
@@ -269,6 +276,7 @@ export function collectionReportPage(
     '報表待補資料',
     {
       title: `${label(month)} 報表待補資料`,
+      breadcrumbs: [['資料更新狀態', '/status/'], ['報表待補資料']],
       dek: '依報表標籤與來源找出待補網站，參考比較月流量決定補登順序。',
       toolbar: form,
       actions: `<a href="/api/v1/rankings.csv?${html(csvParams.toString())}">下載報表 CSV（含比較月）</a><a href="/#${html(reportHash.toString())}">查看此範圍的流量報表</a>`,
@@ -276,6 +284,7 @@ export function collectionReportPage(
     ` ${query.saved ? `<p class="flash" role="status">已儲存 ${html(query.saved)} 的優先級。</p>` : ''}<div class="chip-rows">${chips}</div><p class="results-line">此範圍追蹤 ${scoped.length} 個網站，${scoped.filter((entry) => entry.missing.length).length} 個仍缺報表欄位。<a href="${html(href({ source: 'all', needs: 'report', state: 'all' }))}">查看所有報表缺資料的網站（含部分資料）</a></p><p class="note">參考比較月的造訪量、搜尋S、AI 決定補登順序；k、m、b 分別代表千、百萬、十億次，未知顯示「—」。點「缺幾項」查看缺漏明細。</p>${section('報表待補清單', pager + table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 造訪`)}${numberHeader('prevSearchVisits', '搜尋S')}${numberHeader('prevAiVisits', 'AI')}<th class="l">缺漏</th><th class="l">操作</th>`, rows, '沒有符合條件的網站。', 7, 'report-collection', { sortable: false, className: 'report-collection-table' }) + pager)}<p class="note"><a href="${html(href({ view: 'collection', sort: 'updated-desc' }))}">查看收集排程、完整欄位缺漏與優先級</a></p>`,
     {
       nav: 'missing',
+      search: query.q,
       method:
         '<p>標籤與追蹤來源套用於整份待製作報表；報表缺資料指造訪量、自然搜尋S、AI 或台灣占比仍未知，與需要十個渠道及互動資料的完整收集標準不同。明確的零值不算缺漏。</p><p>下載的 CSV 包含所選標籤、來源與搜尋範圍的整份報表，不限目前顯示的缺漏清單；同一列附當月與比較月數值，只有比較月資料的網站也保留。名次與比較月名次依台灣造訪量排列，造訪量排名、搜尋排行與 AI 排行則分別依各自的全站數值排列。各月排名先在所選標籤與來源範圍內計算，再套用名稱搜尋；缺值留白，所有造訪次數以百萬為單位。</p>',
     },

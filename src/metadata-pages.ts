@@ -3,7 +3,7 @@ import { breakdownFields, breakdownTotals } from './manual-breakdowns.ts';
 import { MANUAL_FORM_SCRIPT } from './manual-form-script.ts';
 import { OCR_IMPORTER, OCR_STYLE } from './manual-ocr.ts';
 import type { ManagedSite } from './metadata.ts';
-import { displayHtml, favicon, html, layout, siteTabs, vol, volText } from './pages.ts';
+import { displayHtml, favicon, html, layout, siteCrumbs, siteTabs, vol, volText } from './pages.ts';
 
 export interface ManualForm {
   months: ManualMonth[];
@@ -36,6 +36,7 @@ const siteHead = (site: Pick<ManagedSite, 'domain' | 'name'>, tab: 'edit' | 'man
   title: site.name,
   dek: `${favicon(site.domain, site.name)}<a href="https://${html(site.domain)}/" rel="noopener">${displayHtml(site.domain)} ↗</a>`,
   tabs: siteTabs(site.domain, tab),
+  breadcrumbs: siteCrumbs(site, tab === 'edit' ? '名稱與標籤' : '人工補登'),
   actions,
 });
 
@@ -244,12 +245,13 @@ ${MANUAL_FORM_SCRIPT}<script type="module" src="${OCR_IMPORTER}"></script>`,
   );
 }
 
-/** Every tag, most used first. */
-export const tagsByUse = (sites: Pick<ManagedSite, 'topics'>[]) => {
+/** Every tag and its site count, most used first. */
+export const tagUsage = (sites: Iterable<Pick<ManagedSite, 'topics'>>) => {
   const count = new Map<string, number>();
   for (const s of sites) for (const t of s.topics) count.set(t, (count.get(t) ?? 0) + 1);
-  return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-TW')).map(([t]) => t);
+  return [...count].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'zh-TW'));
 };
+export const tagsByUse = (sites: Iterable<Pick<ManagedSite, 'topics'>>) => tagUsage(sites).map(([tag]) => tag);
 
 export function manageSitesPage(sites: ManagedSite[], message = '', draft?: { domains?: string; add?: string; remove?: string }) {
   const topics = [...new Set(sites.flatMap((s) => s.topics))].sort((a, b) => a.localeCompare(b, 'zh-TW'));
