@@ -16,6 +16,7 @@ const records = new Map<string, TechRecord>([
       ruleVersion: null,
       sourceUrl: 'https://example.tw/',
       httpStatus: 200,
+      dnsMail: null,
       detections: [
         {
           id: 'gtm',

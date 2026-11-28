@@ -2,13 +2,12 @@ import { type Pool, rows } from './db.ts';
 import type { RunConfig } from './scheduler.ts';
 
 const HOUR = 3600000;
-export const COLLECTOR_MAX_HOURLY = 5;
-export const COLLECTOR_MIN_SPACING = 800;
+export const COLLECTOR_MAX_HOURLY = 4;
+export const COLLECTOR_MIN_SPACING = 1000;
 export const RATE_STAGES = [
   { hourly: 2, spacing: 2000, hours: 4, useful: 6 },
   { hourly: 3, spacing: 1300, hours: 4, useful: 8 },
-  { hourly: 4, spacing: 1000, hours: 6, useful: 16 },
-  { hourly: COLLECTOR_MAX_HOURLY, spacing: COLLECTOR_MIN_SPACING, hours: 6, useful: 24 },
+  { hourly: COLLECTOR_MAX_HOURLY, spacing: COLLECTOR_MIN_SPACING, hours: 6, useful: 16 },
 ] as const;
 type Trial = { trial_id: string; started_at: Date; expires_at: Date; production_at?: Date | null };
 const trialSql = 'SELECT trial_id,started_at,expires_at,production_at FROM collector_rate_trials WHERE trial_id=?';
@@ -221,8 +220,9 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
       else if (!trial.production_at && tagged.length >= state.request_limit) reason = 'trial-request-budget';
       else if (
         state.stage > 0 &&
+        state.stage < RATE_STAGES.length &&
         !block.blocked &&
-        elapsed >= RATE_STAGES[state.stage].hours &&
+        elapsed >= RATE_STAGES[Math.min(state.stage, RATE_STAGES.length - 1)].hours &&
         completed.length >= 6 &&
         (effectiveYield < 0.5 || usefulPerHour < Number(state.previous_useful_per_hour ?? 0) * 0.9)
       )
@@ -235,6 +235,24 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
           state.node_id,
         ]);
         await event(conn, trial.trial_id, state.node_id, now, state.stage, 0, 'freeze', reason, metrics);
+        continue;
+      }
+      // Old stage 3 remains in sends/events only. Start a fresh stage-2 cohort so
+      // its former 5/h samples and clock cannot trigger a false output decline.
+      if (state.stage >= RATE_STAGES.length && nodes.includes(state.node_id)) {
+        const [last] = await rows<{ id: number }>(conn, 'SELECT COALESCE(MAX(id),0) AS id FROM sends');
+        const cappedStage = RATE_STAGES.length - 1;
+        await conn.query(
+          'UPDATE collector_rate_nodes SET stage=?,stage_started_at=?,stage_start_send_id=?,previous_useful_per_hour=NULL,observation_paused_at=NULL,observation_paused_ms=0 WHERE trial_id=? AND node_id=?',
+          [cappedStage, now, last.id, trial.trial_id, state.node_id],
+        );
+        await event(conn, trial.trial_id, state.node_id, now, state.stage, cappedStage, 'cap', 'operator-maximum-four-per-hour', {
+          ...metrics,
+          previousStageStartedAt: state.stage_started_at,
+          previousStageStartSendId: state.stage_start_send_id,
+          previousPausedMs: state.observation_paused_ms,
+          previousPausedAt: state.observation_paused_at,
+        });
         continue;
       }
       if (state.phase === 'reduced' || state.stage >= RATE_STAGES.length - 1 || !nodes.includes(state.node_id)) continue;

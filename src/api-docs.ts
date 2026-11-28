@@ -335,6 +335,7 @@ export const ENDPOINTS: Endpoint[] = [
       { name: 'sites[].observedAt', type: 'string | null', desc: '保留的成功結果是何時讀到的；之後失敗也會保留' },
       { name: 'sites[].origin', type: '"traffic" | "blog" | null', desc: 'blog 是從 blog.observe.tw 併入、本站還沒自己檢查過的結果' },
       { name: 'sites[].detections[]', type: 'object', desc: 'id、name、category、version（只來自 meta generator，否則 unknown）' },
+      { name: 'sites[].dnsMail', type: 'object | null', desc: '與單一網域 API 相同的公開 DNS 郵件線索，不計入技術偵測' },
     ],
   },
   {
@@ -355,6 +356,11 @@ export const ENDPOINTS: Endpoint[] = [
       { name: 'sourceUrl', type: 'string | null', desc: '讀到的頁面（轉址後，去掉查詢字串）' },
       { name: 'ruleVersion', type: 'string | null' },
       { name: 'origin', type: '"traffic" | "blog"' },
+      {
+        name: 'dnsMail',
+        type: 'object | null',
+        desc: 'blocked 時的 MX 查詢：checkedAt、providers（google、microsoft-365）。空陣列是已查但規則未命中；null 是沒有可用查詢結果。',
+      },
       {
         name: 'detections[]',
         type: 'object',

@@ -1,5 +1,12 @@
 # 逐來源調速實驗
 
+最新正式政策：只保留stage0/1/2，依序2/h/2000秒、3/h/1300秒、4/h/1000秒。
+2→3/h與3→4/h仍各需4有效小時及6/8有效網域；stage2不再升速。
+舊stage3只保留在歷史sends/事件。現存stage3即時受4/h/1000秒限制，
+worker會保存cap事件並切換至stage2，開始新的觀察區段；原樣本及時鐘存於歷史。
+拒絕後凍結的來源不解凍，Retry-After、退避、恢復5/24h、rolling用量與所有hold/affinity保留。
+下文舊試行的stage3/5h敘述僅是歷史，不代表現行可用階段。
+
 2026-11-18：已授權在 local、sky-mini、sky-mint 三個既有來源進行有限期調速。
 這些數字是可觀察、可回退的實驗階段，不是已確認的 Similarweb 額度。
 不增加來源、身分或出口；skyhong-blog 維持退出。
@@ -8,8 +15,7 @@
 | --- | ---: | ---: | ---: | ---: |
 | 0：基準 | 2 | 2,000秒 | 4小時 | 6 |
 | 1 | 3 | 1,300秒 | 4小時 | 8 |
-| 2 | 4 | 1,000秒 | 6小時 | 16 |
-| 3：最高 | 5 | 800秒 | 不再升速 | — |
+| 2：最高 | 4 | 1,000秒 | 不再升速 | — |
 
 所有階段均每來源最多一個在途請求。每階段只升一級，不因停機經過很久而一次跳數級。
 每節點獨立達標；其他節點沒有產出不會阻擋已達標節點，也不自動借用其他來源的名額。
@@ -141,7 +147,7 @@ originalTrialExpiresAt 提供。既有 rateExperiment、rateTrialId metadata 名
 正式請求仍保存政策ID與階段以延續有效樣本，不代表開啟新試行。
 
 只有 worker 依原4/4/6小時、6/8/16個有效不同網域等門檻逐級升速。
-每來源仍最高5/h、至少800秒。拒絕、三筆連續error或有效產出下降仍回基準並凍結升速；
+每來源現行最高4/h、至少1000秒（2026-11-21刪除stage3）。拒絕、三筆連續error或有效產出下降仍回基準並凍結升速；
 正常基準派工在合法時間繼續，恢復探查仍5/24h。來源隔離、group/global hold、
 Retry-After、provider/node backoff、rolling使用量、claims/affinity及已退出blog全部保留。
 凍結不會因舊期限經過或正式化自行解除；無資料產出不升速。
@@ -163,7 +169,7 @@ node --env-file=.env tools/adopt-collector-rate-production.ts \
 
 新來源先以獨立ID與金鑰登記；不能借用、清除或重啟退出來源的身分。
 `enroll-production-collector.ts` 只在既有正式政策加入一個明確指定的新來源，
-新來源從stage0、2/h、2000秒與自己的空樣本起步，繼承相同升速門檻及5/h硬上限。
+新來源從stage0、2/h、2000秒與自己的空樣本起步，繼承相同升速門檻及4/h硬上限。
 原來源的階段、樣本、觀察時鐘、backoff、holds/groups、rolling使用量與affinity均保留。
 加入工具驗證原來源清單、新configured active清單、無歷史活動的新ID、精確send cursor及無pending，
 預設唯讀預覽，apply只新增該來源state及enroll事件，不派工、不抓資料。

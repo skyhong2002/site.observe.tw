@@ -1,3 +1,4 @@
+import { COLLECTOR_MAX_HOURLY, COLLECTOR_MIN_SPACING } from './collector-rate.ts';
 import { type Pool, rows } from './db.ts';
 import { collectorControl, collectorEnabled, collectorIds } from './distributed-collectors.ts';
 import type { RunConfig } from './scheduler.ts';
@@ -79,8 +80,8 @@ export async function adoptCollectorRateProduction(
       snapshotSendId: last.id,
       expiresAt: null,
       requestLimitPerSource: null,
-      maxHourly: 5,
-      minimumSpacingSeconds: 800,
+      maxHourly: COLLECTOR_MAX_HOURLY,
+      minimumSpacingSeconds: COLLECTOR_MIN_SPACING,
       stagesAndSamplesPreserved: true,
       protectionsPreserved: true,
     };
