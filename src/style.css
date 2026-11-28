@@ -1683,20 +1683,34 @@ form.inline {
   gap: 6px;
 }
 .watch-url,
-.watch-tag-picker legend {
+.watch-tag-picker legend,
+.watch-tag-mode legend {
   font-size: 14px;
   font-weight: 600;
   color: var(--ink-2);
 }
-.watch-tag-picker {
+.watch-tag-picker,
+.watch-tag-mode {
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
 }
-.watch-tag-picker legend {
+.watch-tag-picker legend,
+.watch-tag-mode legend {
   padding: 0;
   margin-bottom: 6px;
+}
+.watch-tag-mode label {
+  margin-inline-end: 16px;
+}
+.watch-form:has([name="tagMode"][value="auto"]:checked) .watch-tag-picker {
+  display: none;
+}
+.candidate-watch {
+  display: grid;
+  gap: 4px;
+  white-space: nowrap;
 }
 .watch-tag-picker small,
 .watch-submit span,
@@ -1751,16 +1765,8 @@ form.inline {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.watch-tag-empty,
-.watch-tag-error {
+.watch-tag-empty {
   margin: 6px 0 0;
-}
-.watch-tag-error {
-  color: var(--down);
-  font-size: 13px;
-}
-.watch-tag-error:empty {
-  margin: 0;
 }
 .watch-submit {
   display: flex;

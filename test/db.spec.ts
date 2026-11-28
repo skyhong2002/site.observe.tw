@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { buildApp } from '../src/app.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
 import { fetchPolicy } from '../src/fetch-policy.ts';
+import { refreshMissingIcons } from '../src/icon-catalog.ts';
 import { recentMonths } from '../src/manual.ts';
 import { editSites, managedSites } from '../src/metadata.ts';
 import { monthView, ranking, topicSummary } from '../src/metrics.ts';
@@ -72,6 +73,35 @@ describe.skipIf(!url)('with a database', () => {
       "INSERT INTO traffic_profiles (domain, month, profile, first_seen_at, fetched_at) VALUES ('published.tw', '202609', '{}', ?, ?)",
       [new Date('2026-10-20T00:00:00Z'), new Date('2026-10-20T00:00:00Z')],
     );
+
+  it('fills missing icons by priority and immediately serves a newly discovered domain', async () => {
+    const bytes = Buffer.from('ffd8ffe0', 'hex');
+    const found = { body: bytes, type: 'image/jpeg' };
+    const cached = new Set<string>();
+    const icons = Object.assign(
+      vi.fn(async (domain: string) => {
+        cached.add(domain);
+        return found;
+      }),
+      { missing: async (domain: string) => !cached.has(domain) },
+    );
+    const server = buildApp(pool, { login: null, logger: false, icons });
+    expect((await server.inject('/icon/never-added.tw?v=2')).statusCode).toBe(404);
+    expect(icons).not.toHaveBeenCalled();
+    await pool.query("INSERT INTO watches (requester, domain, kind, requested_at) VALUES ('manual','hand-added.tw','watch',NOW())");
+    await pool.query(
+      "INSERT INTO similarsites_edges (domain, similar, similarity_rank, grade, fetched_at) VALUES ('known.tw','just-discovered.tw',1,0.5,NOW())",
+    );
+    expect(await refreshMissingIcons(pool, icons, 1)).toEqual({ tried: 1, found: 1, failed: 0 });
+    expect(icons).toHaveBeenCalledExactlyOnceWith('hand-added.tw');
+    const response = await server.inject('/icon/just-discovered.tw?v=2');
+    expect(response.statusCode).toBe(200);
+    expect(response.headers['content-type']).toBe('image/jpeg');
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
+    expect(response.rawPayload).toEqual(bytes);
+    expect(await refreshMissingIcons(pool, icons, 6)).toEqual({ tried: 0, found: 0, failed: 0 });
+    await server.close();
+  });
 
   it('sends at most the budget, highest priority first, and stores months and profiles', async () => {
     await published();
@@ -1177,6 +1207,9 @@ describe.skipIf(!url)('with a database', () => {
     expect(publicPage('.flash').text()).toBe('僅限指定管理員加入或移除網域。管理員請登入。');
     expect(publicPage('.flash a').attr('href')).toBe('/auth/google?next=/watch/');
     expect(publicPage('.watch-form')).toHaveLength(0);
+    const editorPage = load((await server.inject({ url: '/watch/', headers: { cookie } })).body);
+    expect(editorPage('.watch-form [name=tagMode][checked]').val()).toBe('auto');
+    expect(editorPage('.watch-form button[type=submit]').is(':disabled')).toBe(false);
 
     // Signed out, or posted from another site: nothing changes.
     expect((await form(undefined, '/watch/', { domains: 'x.com.tw' })).headers.location).toBe('/auth/google?next=/watch/');
@@ -1217,9 +1250,41 @@ describe.skipIf(!url)('with a database', () => {
         headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded', ...headers },
         payload: new URLSearchParams(body).toString(),
       });
-    const background = await post({ domains: 'w.com.tw', back: '/discover/?min=2' }, { accept: 'application/json' });
+    await pool.query('INSERT INTO similarsites_edges (domain, similar, similarity_rank, grade, category, fetched_at) VALUES ?', [
+      [
+        ['a.com.tw', 'w.com.tw', 1, 0.7, 'Arts_and_Entertainment/TV_Movies_and_Streaming', new Date()],
+        ['b.com.tw', 'w.com.tw', 1, 0.8, 'Arts_and_Entertainment/TV_Movies_and_Streaming', new Date()],
+        ['c.com.tw', 'w.com.tw', 1, 0.9, 'Adult', new Date()],
+      ],
+    ]);
+    const candidatePage = load((await server.inject({ url: '/discover/?min=2', headers: { cookie } })).body);
+    expect(
+      candidatePage('tbody .tags .tag')
+        .map((_, tag) => candidatePage(tag).text())
+        .get(),
+    ).toEqual(['OTT', '娛樂']);
+    const draftUrl = candidatePage('a[aria-label="調整 w.com.tw 的標籤"]').attr('href');
+    expect(draftUrl).toBeTruthy();
+    const draft = load((await server.inject({ url: draftUrl as string, headers: { cookie } })).body);
+    expect(draft('input[name=domain]').val()).toBe('w.com.tw');
+    expect(draft('input[name=tagMode][checked]').val()).toBe('manual');
+    expect(
+      draft('input[name=tag][checked]')
+        .map((_, tag) => draft(tag).val())
+        .get(),
+    ).toEqual(['OTT', '娛樂']);
+    const background = await post(
+      { domain: 'w.com.tw', tagMode: 'auto', tag: 'not used', back: '/discover/?min=2' },
+      { accept: 'application/json' },
+    );
     expect(background.statusCode).toBe(200);
     expect(background.json()).toEqual({ added: 1 });
+    expect((await managedSites(pool)).find((site) => site.domain === 'w.com.tw')?.topics).toEqual(['OTT', '娛樂']);
+    expect((await server.inject({ url: '/discover/?min=2', headers: { cookie } })).body).not.toContain('w.com.tw');
+    await post({ domain: 'optout.edu.tw', tagMode: 'manual' });
+    await post({ domain: 'optout.edu.tw' });
+    expect((await managedSites(pool)).find((site) => site.domain === 'optout.edu.tw')?.topics).toEqual([]);
+    await form(cookie, '/watch/remove', { domain: 'optout.edu.tw' });
     expect((await post({ domains: 'not a domain' }, { accept: 'application/json' })).statusCode).toBe(400);
     expect((await post({ domains: 'v.com.tw', back: '/site/a.com.tw/similar/' })).headers.location).toBe('/site/a.com.tw/similar/?added=1');
     expect((await post({ domains: 'u.com.tw', back: '/discover/?min=2' })).headers.location).toBe('/discover/?min=2&added=1');
@@ -1229,7 +1294,6 @@ describe.skipIf(!url)('with a database', () => {
 
     const watch = (domain: string, ...tags: string[]) =>
       form(cookie, '/watch/', new URLSearchParams([['domain', domain], ...tags.map((tag): [string, string] => ['tag', tag])]));
-    expect((await watch('x.com.tw')).headers.location).toBe('/watch/?error=tag');
     expect((await watch('x.com.tw', '新聞媒體', '未知標籤')).headers.location).toBe('/watch/?error=tag');
     expect((await watch('x.com.tw y.com.tw', '新聞媒體')).headers.location).toBe('/watch/?error=invalid');
     expect((await watch('full.com.tw', '新聞媒體')).headers.location).toBe('/watch/?error=tag_limit');
@@ -1247,7 +1311,7 @@ describe.skipIf(!url)('with a database', () => {
         .find('.tag')
         .map((_, a) => updated(a).text())
         .get();
-    expect(labelsFor('x.com.tw')).toEqual(['新聞媒體', '科技']);
+    expect(labelsFor('x.com.tw')).toEqual(['其他', '新聞媒體', '科技']);
     expect(labelsFor('y.com.tw')).toEqual(['科技', '新聞媒體']);
     expect(updated('tbody').text()).not.toContain('吉進要的');
     expect(await rows(pool, "SELECT name FROM site_metadata WHERE domain = 'y.com.tw'")).toEqual([{ name: 'Existing name' }]);

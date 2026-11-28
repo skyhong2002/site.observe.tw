@@ -17,6 +17,7 @@ import {
   type TechObservation,
   type TechStatus,
 } from './tech.ts';
+import { type DnsMail, lookupDnsMail, type MailLookup } from './tech-mail.ts';
 import { loadManualTech, type ManualTech } from './tech-manual.ts';
 import type { WappalyzerRules } from './wappalyzer.ts';
 
@@ -97,7 +98,7 @@ function publicLookup(
 
 export type Hop = { status: number; headers: http.IncomingHttpHeaders; body: Buffer; truncated: boolean };
 /** One GET; `cookie` is the Cookie header the redirect chain has collected so far. */
-export type HopGet = (url: URL, maxBytes: number, cookie?: string) => Promise<Hop>;
+export type HopGet = (url: URL, maxBytes: number, cookie?: string, signal?: AbortSignal) => Promise<Hop>;
 
 type Cookie = { name: string; value: string; domain: string; hostOnly: boolean; secure: boolean };
 
@@ -160,7 +161,7 @@ const decoderFor = (encoding: string | undefined): zlib.Gunzip | zlib.Inflate | 
         : null;
 
 /** One GET without following redirects: the status, headers and at most maxBytes of the (decoded) body. */
-export const httpGet: HopGet = (url, maxBytes, cookie) =>
+export const httpGet: HopGet = (url, maxBytes, cookie, signal) =>
   new Promise((resolve, reject) => {
     if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.port) return reject(new ScanFailure('address'));
     if (isIP(url.hostname.replace(/^\[|\]$/g, '')) && !isPublicAddress(url.hostname.replace(/^\[|\]$/g, '')))
@@ -183,6 +184,7 @@ export const httpGet: HopGet = (url, maxBytes, cookie) =>
       );
     };
     const request = (url.protocol === 'https:' ? https : http).get(url, {
+      signal,
       lookup: publicLookup as never,
       agent: false,
       // Some sites (hk.finance.yahoo.com) send more than Node's default 16 KiB of headers.
@@ -328,11 +330,14 @@ export async function scanDomain(
   fetchPage: PageFetcher,
   at = new Date(),
   fallback?: PageFetcher,
-): Promise<TechObservation> {
+  lookupMail: MailLookup = lookupDnsMail,
+): Promise<TechObservation & { dnsMail?: DnsMail | null }> {
   const first = await scanWith(domain, rules, fetchPage, at);
-  if (!fallback || !first.errorCode || !RETRIED.has(first.errorCode)) return first;
-  const second = await scanWith(domain, rules, fallback, at);
-  return second.status === 'detected' || second.status === 'unknown' ? second : first;
+  if (fallback && first.errorCode && RETRIED.has(first.errorCode)) {
+    const second = await scanWith(domain, rules, fallback, at);
+    if (second.status === 'detected' || second.status === 'unknown') return second;
+  }
+  return first.status === 'blocked' ? { ...first, dnsMail: await lookupMail(domain) } : first;
 }
 
 async function scanWith(domain: string, rules: WappalyzerRules, fetchPage: PageFetcher, at: Date): Promise<TechObservation> {
@@ -375,10 +380,11 @@ export interface TechRecord {
   /** 'traffic' for our own scans, 'blog' for observations imported from blog.observe.tw. */
   origin: string;
   detections: TechDetection[];
+  dnsMail: DnsMail | null;
 }
 
 /** Stores one attempt. A success replaces the snapshot; a failure keeps it. An older attempt never overwrites a newer one. */
-export async function saveObservation(pool: Pool, domain: string, o: TechObservation, origin = 'traffic') {
+export async function saveObservation(pool: Pool, domain: string, o: TechObservation & { dnsMail?: DnsMail | null }, origin = 'traffic') {
   const at = new Date(o.at);
   if (o.status === 'detected' || o.status === 'unknown')
     await pool.query(
@@ -394,20 +400,22 @@ export async function saveObservation(pool: Pool, domain: string, o: TechObserva
          rule_version = IF(VALUES(last_attempt_at) >= last_attempt_at, VALUES(rule_version), rule_version),
          detections = IF(VALUES(last_attempt_at) >= last_attempt_at, VALUES(detections), detections),
          origin = IF(VALUES(last_attempt_at) >= last_attempt_at, VALUES(origin), origin),
+         dns_mail = IF(VALUES(last_attempt_at) >= last_attempt_at, NULL, dns_mail),
          last_attempt_at = GREATEST(last_attempt_at, VALUES(last_attempt_at))`,
       [domain, o.status, o.httpStatus, at, at, o.sourceUrl, o.ruleVersion, JSON.stringify(o.detections), origin],
     );
   else
     await pool.query(
-      `INSERT INTO tech_scans (domain, status, error_code, http_status, last_attempt_at, failures, origin) VALUES (?, ?, ?, ?, ?, 1, ?)
+      `INSERT INTO tech_scans (domain, status, error_code, http_status, last_attempt_at, failures, origin, dns_mail) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
        ON DUPLICATE KEY UPDATE
          status = IF(VALUES(last_attempt_at) >= last_attempt_at, VALUES(status), status),
          error_code = IF(VALUES(last_attempt_at) >= last_attempt_at, VALUES(error_code), error_code),
          http_status = IF(VALUES(last_attempt_at) >= last_attempt_at, VALUES(http_status), http_status),
          failures = IF(VALUES(last_attempt_at) >= last_attempt_at, failures + 1, failures),
          origin = IF(VALUES(last_attempt_at) >= last_attempt_at AND observed_at IS NULL, VALUES(origin), origin),
+         dns_mail = IF(VALUES(last_attempt_at) >= last_attempt_at, VALUES(dns_mail), dns_mail),
          last_attempt_at = GREATEST(last_attempt_at, VALUES(last_attempt_at))`,
-      [domain, o.status, o.errorCode, o.httpStatus, at, origin],
+      [domain, o.status, o.errorCode, o.httpStatus, at, origin, o.status === 'blocked' && o.dnsMail ? JSON.stringify(o.dnsMail) : null],
     );
 }
 
@@ -422,6 +430,7 @@ type ScanRow = {
   rule_version: string | null;
   detections: TechDetection[] | string | null;
   origin: string;
+  dns_mail: DnsMail | string | null;
 };
 const recordOf = (r: ScanRow): TechRecord => ({
   domain: r.domain,
@@ -434,6 +443,7 @@ const recordOf = (r: ScanRow): TechRecord => ({
   ruleVersion: r.rule_version,
   origin: r.origin,
   detections: (typeof r.detections === 'string' ? JSON.parse(r.detections) : r.detections) ?? [],
+  dnsMail: r.status === 'blocked' ? (typeof r.dns_mail === 'string' ? JSON.parse(r.dns_mail) : r.dns_mail) : null,
 });
 
 /** The stored record of every domain asked for (all when left out). */
@@ -441,13 +451,35 @@ export async function loadTech(pool: Pool, domains?: string[]) {
   if (domains && !domains.length) return new Map<string, TechRecord>();
   const list = await rows<ScanRow>(
     pool,
-    `SELECT domain, status, error_code, http_status, last_attempt_at, observed_at, source_url, rule_version, detections, origin
+    `SELECT domain, status, error_code, http_status, last_attempt_at, observed_at, source_url, rule_version, detections, origin, dns_mail
      FROM tech_scans ${domains ? 'WHERE domain IN (?)' : ''}`,
     domains ? [domains] : [],
   );
   const manual = await loadManualTech(pool, domains);
   const result = new Map(list.map((r) => [r.domain, { ...recordOf(r), manual: manual.get(r.domain) ?? [] }]));
   return result;
+}
+
+export async function backfillDnsMail(pool: Pool, lookupMail: MailLookup = lookupDnsMail) {
+  const pending = await rows<Pick<ScanRow, 'domain' | 'last_attempt_at'>>(
+    pool,
+    "SELECT domain, last_attempt_at FROM tech_scans WHERE status = 'blocked' AND dns_mail IS NULL ORDER BY last_attempt_at, domain LIMIT 100",
+  );
+  const tally = { attempted: pending.length, saved: 0, matched: 0, unresolved: 0 };
+  for (const { domain, last_attempt_at } of pending) {
+    const mail = await lookupMail(domain);
+    if (!mail) {
+      tally.unresolved++;
+      continue;
+    }
+    const [result] = (await pool.query(
+      "UPDATE tech_scans SET dns_mail = ? WHERE domain = ? AND status = 'blocked' AND last_attempt_at = ? AND dns_mail IS NULL",
+      [JSON.stringify(mail), domain, last_attempt_at],
+    )) as unknown as [{ affectedRows: number }];
+    tally.saved += result.affectedRows;
+    if (mail.providers.length) tally.matched += result.affectedRows;
+  }
+  return tally;
 }
 
 /** Domains every scan covers: each service's standing list and the sheet's. */
@@ -494,6 +526,7 @@ export async function runTech(
     rules = activeRules(),
     fetchPage = homepageFetcher(),
     fallback,
+    lookupMail = lookupDnsMail,
     now = () => new Date(),
     budget = techConfig().budget,
     pauseMs = techConfig().pauseSeconds * 1000,
@@ -506,6 +539,7 @@ export async function runTech(
     fetchPage?: PageFetcher;
     /** The second try for network errors/timeouts; never for refusals (scanDomain). */
     fallback?: PageFetcher;
+    lookupMail?: MailLookup;
     now?: () => Date;
     budget?: number;
     pauseMs?: number;
@@ -541,7 +575,7 @@ export async function runTech(
       }
       if (index) await delay(pauseMs);
       tally.sent++;
-      const observation = await scanDomain(domain, rules, fetchPage, now(), fallback);
+      const observation = await scanDomain(domain, rules, fetchPage, now(), fallback, lookupMail);
       await saveObservation(pool, domain, observation);
       if (observation.status === 'detected' || observation.status === 'unknown') tally.ok++;
       else tally.failed++;

@@ -64,7 +64,7 @@ export async function reduceRateAfter429(
       require(latest?.id === send.id, 'newer refusal requires another review');
       const from = Number(send.stage),
         to = from - 1;
-      require(Number.isInteger(from) && from > 0 && from < RATE_STAGES.length, 'incident stage must be above baseline');
+      require(Number.isInteger(from) && from > 0 && from <= RATE_STAGES.length, 'incident stage must be above baseline');
       const [state] = await rows<{ phase: string; stage: number; reason: string; request_limit: number }>(
         conn,
         'SELECT phase,stage,reason,request_limit FROM collector_rate_nodes WHERE trial_id=? AND node_id=?',

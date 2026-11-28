@@ -45,6 +45,7 @@ import { inTransaction, type Pool, rows } from './db.ts';
 import { collectorPermit, distributedEnabled } from './distributed-collectors.ts';
 import { fetchPolicy } from './fetch-policy.ts';
 import { buildHistory, type History } from './history.ts';
+import { iconDomains, knownIconDomain } from './icon-catalog.ts';
 import { iconStore } from './icons.ts';
 import { type CodeExchange, loginConfig, registerLogin } from './login.ts';
 import {
@@ -93,6 +94,7 @@ import { fetchProblems, runConfig } from './scheduler.ts';
 import { registerSeo } from './seo.ts';
 import { candidates, similarListing } from './similarsites.ts';
 import { aiShare, estimated, publicDomain, searchShare, type TrafficChannel, type TrafficProfile, taiwanShare } from './similarweb.ts';
+import type { Icon } from './site-icon.ts';
 import { loadQueue, serviceStatus } from './status.ts';
 import { loadTraffic } from './store.ts';
 import { STYLE, STYLE_HREF, TABLES_HREF, TABLES_SCRIPT } from './style.ts';
@@ -104,6 +106,7 @@ import { techDomainPage, techOverview, techPage, techSection } from './tech-page
 import { checkNow, knownTechDomains, lastTechRun, loadTech, type TechRecord } from './tech-scan.ts';
 import { aggregateTopics } from './topics.ts';
 import { limitedTraffic, limitRows, publicTraffic, trafficAccess, twoDigits, visibleChannel } from './traffic-access.ts';
+import { watchTagSuggestions } from './watch-tags.ts';
 
 const CACHE_MS = 60_000;
 /** /api/v1/history reads every month; it changes at most hourly (a Similarweb batch). */
@@ -160,7 +163,7 @@ export function buildApp(
     config?: ReturnType<typeof runConfig>;
     login?: ReturnType<typeof loginConfig>;
     exchange?: CodeExchange;
-    icons?: ReturnType<typeof iconStore>;
+    icons?: (domain: string) => Promise<Icon | null>;
     logger?: boolean;
   } = {},
 ) {
@@ -612,10 +615,7 @@ export function buildApp(
   const knownDomains = () => {
     if (!known || Date.now() - known.at > CACHE_MS * 10) {
       // Sites similarsites.com lists as similar are shown as candidates, so they get icons too.
-      const domains = Promise.all([
-        managedSites(pool),
-        rows<{ similar: string }>(pool, 'SELECT DISTINCT similar FROM similarsites_edges'),
-      ]).then(([sites, similar]) => new Set([...sites.map((s) => s.domain), ...similar.map((r) => r.similar)]));
+      const domains = iconDomains(pool).then((domains) => new Set(domains));
       domains.catch(() => {
         known = null;
       });
@@ -625,9 +625,13 @@ export function buildApp(
   };
   app.get<{ Params: { domain: string } }>('/icon/:domain', async (request, reply) => {
     const domain = publicDomain(request.params.domain);
-    const found = domain && (await knownDomains()).has(domain) ? await icons(domain) : null;
-    if (!found) return reply.code(404).header('cache-control', 'public, max-age=86400').send();
-    return reply.type(found.type).header('cache-control', 'public, max-age=604800').send(found.body);
+    const found = domain && ((await knownDomains()).has(domain) || (await knownIconDomain(pool, domain))) ? await icons(domain) : null;
+    if (!found) return reply.code(404).header('cache-control', 'public, max-age=300').send();
+    return reply
+      .type(found.type)
+      .header('x-content-type-options', 'nosniff')
+      .header('cache-control', 'public, max-age=604800')
+      .send(found.body);
   });
   // The shared stylesheet; pages link it with a content hash (style.ts), so it can be cached for long.
   app.get('/style.css', async (_request, reply) =>
@@ -688,7 +692,8 @@ export function buildApp(
     if (!site || !listing) return reply.code(404).send(notFoundPage(request.params.domain));
     const shown = [...new Set([...listing.similar.map((e) => e.similar), ...listing.listedBy.map((l) => l.domain)])];
     const tracked = new Set((await loadTraffic(pool, shown)).keys());
-    const names = new Map((await managedSites(pool)).filter((s) => tracked.has(s.domain)).map((s) => [s.domain, s.name]));
+    const { sites } = await tagContext();
+    const names = new Map([...sites.values()].filter((s) => tracked.has(s.domain)).map((s) => [s.domain, s.name]));
     return similarPage({
       added: Number(request.query.added) || 0,
       site: { domain: site.domain, name: site.name },
@@ -697,6 +702,11 @@ export function buildApp(
       listing,
       tracked,
       names,
+      suggestions: await watchTagSuggestions(
+        pool,
+        listing.similar.filter((edge) => !tracked.has(edge.similar)).map((edge) => edge.similar),
+        sites,
+      ),
     });
   });
   app.get<{ Params: { domain: string }; Querystring: { tags?: string; expedite?: string } }>('/site/:domain/', async (request, reply) => {
@@ -870,51 +880,67 @@ export function buildApp(
     return loginPage(request.query.error, editors.enabled);
   });
   // Editors (TRAFFIC_ADMIN_EMAILS) add and remove domains by hand.
-  app.get<{ Querystring: { added?: string; refused?: string; removed?: string; error?: string; list?: string } }>(
-    '/watch/',
-    async (request, reply) => {
-      const [user, manual, others] = await Promise.all([
-        editors.currentUser(request),
-        watchList(pool, MANUAL),
-        rows<{ requester: string; domains: number }>(
-          pool,
-          'SELECT requester, COUNT(DISTINCT domain) AS domains FROM watches WHERE requester <> ? GROUP BY requester ORDER BY requester',
-          [MANUAL],
-        ),
-      ]);
-      const editor = user && editors.isEditor(user.email) ? user : null;
-      const q = request.query;
-      const listOf = typeof q.list === 'string' && q.list !== 'sheet' && others.some((o) => o.requester === q.list) ? q.list : null;
-      const [{ entries, refusedSince: refused }, { sites }] = await Promise.all([loadQueue(pool, config), tagContext()]);
-      const queue = new Map(entries.map((e) => [e.domain, e]));
-      const flash =
-        q.error === 'tag'
-          ? '請從清單選擇至少一個標籤。'
-          : q.error === 'tag_limit'
-            ? '這個網站的標籤已達上限，請先到網站與標籤管理調整。'
-            : q.error === 'invalid'
-              ? '沒有可以加入的網域。請輸入像 example.com.tw 的網域或完整網址。'
-              : q.added !== undefined
-                ? `已加入 ${Number(q.added) || 0} 個網域${Number(q.refused) ? `，${Number(q.refused)} 行看不懂而略過` : ''}，已排進抓取佇列。`
-                : q.removed
-                  ? `已停止追蹤 ${q.removed}。已抓到的資料會保留。`
-                  : null;
-      reply.type('text/html; charset=utf-8');
-      return watchPage({
-        editor,
-        loginEnabled: editors.enabled,
-        signedIn: !!user,
-        manual: publicTraffic(limitRows(manual)),
-        others: others.map((o) => ({ ...o, domains: Number(o.domains) })),
-        flash,
-        list: listOf ? { requester: listOf, rows: publicTraffic(limitRows(await watchList(pool, listOf))) } : null,
-        queue,
-        refused,
-        topicsByDomain: sites,
-        tagChoices: editor ? tagUsage(sites.values()) : [],
-      });
-    },
-  );
+  const watchBack = (back: unknown) => (typeof back === 'string' && /^\/(?!\/)[^\s\\#]*$/.test(back) ? back : null);
+  app.get<{
+    Querystring: {
+      added?: string;
+      refused?: string;
+      removed?: string;
+      error?: string;
+      list?: string;
+      domain?: string;
+      back?: string;
+      note?: string;
+    };
+  }>('/watch/', async (request, reply) => {
+    const [user, manual, others] = await Promise.all([
+      editors.currentUser(request),
+      watchList(pool, MANUAL),
+      rows<{ requester: string; domains: number }>(
+        pool,
+        'SELECT requester, COUNT(DISTINCT domain) AS domains FROM watches WHERE requester <> ? GROUP BY requester ORDER BY requester',
+        [MANUAL],
+      ),
+    ]);
+    const editor = user && editors.isEditor(user.email) ? user : null;
+    const q = request.query;
+    const listOf = typeof q.list === 'string' && q.list !== 'sheet' && others.some((o) => o.requester === q.list) ? q.list : null;
+    const [{ entries, refusedSince: refused }, { sites }] = await Promise.all([loadQueue(pool, config), tagContext()]);
+    const draftDomain = editor ? publicDomain(q.domain) : null;
+    const draftTags = draftDomain ? ((await watchTagSuggestions(pool, [draftDomain], sites)).get(draftDomain) ?? []) : [];
+    const tagChoices = editor ? tagUsage(sites.values()) : [];
+    for (const tag of draftTags) if (!tagChoices.some(([known]) => known === tag)) tagChoices.push([tag, 0]);
+    const queue = new Map(entries.map((e) => [e.domain, e]));
+    const flash =
+      q.error === 'tag'
+        ? '請使用清單中的標籤。'
+        : q.error === 'tag_limit'
+          ? '這個網站的標籤已達上限，請先到網站與標籤管理調整。'
+          : q.error === 'invalid'
+            ? '沒有可以加入的網域。請輸入像 example.com.tw 的網域或完整網址。'
+            : q.added !== undefined
+              ? `已加入 ${Number(q.added) || 0} 個網域${Number(q.refused) ? `，${Number(q.refused)} 行看不懂而略過` : ''}，已排進抓取佇列。`
+              : q.removed
+                ? `已停止追蹤 ${q.removed}。已抓到的資料會保留。`
+                : null;
+    reply.type('text/html; charset=utf-8');
+    return watchPage({
+      editor,
+      loginEnabled: editors.enabled,
+      signedIn: !!user,
+      manual: publicTraffic(limitRows(manual)),
+      others: others.map((o) => ({ ...o, domains: Number(o.domains) })),
+      flash,
+      list: listOf ? { requester: listOf, rows: publicTraffic(limitRows(await watchList(pool, listOf))) } : null,
+      queue,
+      refused,
+      topicsByDomain: sites,
+      tagChoices,
+      draft: draftDomain
+        ? { domain: draftDomain, tags: draftTags, back: watchBack(q.back), note: typeof q.note === 'string' ? q.note.slice(0, 255) : '' }
+        : null,
+    });
+  });
   // Similar sites (similarsites.com) of tracked sites that are not tracked yet; the add button posts to /watch/.
   app.get<{ Querystring: { min?: string; added?: string; tw?: string } }>('/discover/', async (request, reply) => {
     const minVotes = [1, 2, 3, 5].includes(Number(request.query.min)) ? Number(request.query.min) : 2;
@@ -929,7 +955,8 @@ export function buildApp(
       ),
     ]);
     const listers = [...new Set(found.flatMap((c) => c.listedBy))];
-    const tracked = new Set((await loadTraffic(pool, listers)).keys());
+    const [traffic, { sites }] = await Promise.all([loadTraffic(pool, listers), tagContext()]);
+    const tracked = new Set(traffic.keys());
     reply.type('text/html; charset=utf-8');
     return discoverPage({
       added: Number(request.query.added) || 0,
@@ -940,6 +967,11 @@ export function buildApp(
       taiwanOnly,
       fetched: { answered: Number(counts?.answered ?? 0), tracked: Number(counts?.tracked ?? 0) },
       tracked,
+      suggestions: await watchTagSuggestions(
+        pool,
+        found.map((candidate) => candidate.domain),
+        sites,
+      ),
     });
   });
   const editorPost = async (request: FastifyRequest, reply: FastifyReply) => {
@@ -955,58 +987,64 @@ export function buildApp(
     }
     return editor;
   };
-  app.post<{ Body: { domain?: string; tag?: string | string[]; domains?: string; note?: string; back?: string } }>(
+  app.post<{ Body: { domain?: string; tag?: string | string[]; tagMode?: string; domains?: string; note?: string; back?: string } }>(
     '/watch/',
     async (request, reply) => {
       const editor = await editorPost(request, reply);
       if (!editor) return reply;
       const body = request.body;
-      if (body?.domain !== undefined || body?.tag !== undefined) {
-        const domain = publicDomain(typeof body.domain === 'string' ? body.domain.trim() : null);
-        if (!domain) return reply.redirect('/watch/?error=invalid', 303);
-        const requested = Array.isArray(body.tag) ? body.tag : [body.tag];
-        const { sites } = await tagContext();
-        const available = new Set([...sites.values()].flatMap((site) => site.topics));
-        if (!requested.length || !requested.every((tag): tag is string => typeof tag === 'string' && available.has(tag)))
-          return reply.redirect('/watch/?error=tag', 303);
-        const tags = [...new Set(requested)];
-        try {
-          await inTransaction(pool, async (conn) => {
-            await addWatches(conn, MANUAL, [domain], { by: editor.email });
-            await editSitesInTransaction(conn, editor.email, { domains: [domain], add: tags.join(','), remove: '' });
-          });
-        } catch (error) {
-          if (!(error instanceof EditError)) throw error;
-          return reply.redirect('/watch/?error=tag_limit', 303);
-        }
-        views.clear();
-        historyCache = null;
-        contextCache = null;
-        watchedCache = null;
-        request.log.info({ by: editor.email, added: [domain], tags }, 'manual watch added');
-        return reply.redirect('/watch/?added=1', 303);
-      }
-      const lines = String(request.body?.domains ?? '')
-        .split(/[\s,]+/)
-        .filter(Boolean);
-      const r = lines.length
-        ? await addWatches(pool, MANUAL, lines, {
-            by: editor.email,
-            note: request.body?.note ?? null,
-          })
-        : { error: 'invalid_domains' as const };
-      // The add buttons on the discover and similar-sites pages send JSON requests and stay on their page; the same forms
-      // without JavaScript come back to `back` (a path on this site) with a count.
       const asJson = String(request.headers.accept ?? '').includes('application/json');
-      if ('error' in r || !r.added.length)
-        return asJson ? reply.code(400).send({ error: 'invalid' }) : reply.redirect('/watch/?error=invalid', 303);
-      request.log.info({ by: editor.email, added: r.added }, 'manual watch added');
+      const fail = (error: string) => (asJson ? reply.code(400).send({ error }) : reply.redirect(`/watch/?error=${error}`, 303));
+      const lines =
+        typeof body?.domain === 'string'
+          ? [body.domain.trim()]
+          : body?.domain === undefined && typeof body?.domains === 'string'
+            ? body.domains.split(/[\s,]+/).filter(Boolean)
+            : [];
+      if (!lines.length || lines.length > 200) return fail('invalid');
+      const domains = [...new Set(lines.map(publicDomain).filter((domain): domain is string => !!domain))].sort();
+      if (!domains.length) return fail('invalid');
+      const manual = body?.tagMode === 'manual' || (body?.tagMode === undefined && body?.tag !== undefined);
+      const { sites } = await tagContext();
+      const suggestions = await watchTagSuggestions(pool, domains, sites);
+      let tags: string[] = [];
+      if (manual) {
+        const [domain] = domains;
+        if (lines.length !== 1 || !domain) return fail('invalid');
+        const requested = Array.isArray(body?.tag) ? body.tag : body?.tag === undefined ? [] : [body.tag];
+        const available = new Set([...sites.values()].flatMap((site) => site.topics).concat(suggestions.get(domain) ?? []));
+        if (!requested.every((tag) => typeof tag === 'string' && available.has(tag))) return fail('tag');
+        tags = [...new Set(requested)];
+      }
+      const r = await inTransaction(pool, async (conn) => {
+        const result = await addWatches(conn, MANUAL, lines, { by: editor.email, note: typeof body?.note === 'string' ? body.note : null });
+        if (!('error' in result)) {
+          if (manual && tags.length) await editSitesInTransaction(conn, editor.email, { domains, add: tags.join(','), remove: '' });
+          else
+            await editSitesInTransaction(conn, editor.email, {
+              defaults: manual ? new Map(domains.map((domain) => [domain, []])) : suggestions,
+              allowEmpty: manual,
+            });
+        }
+        return result;
+      }).catch((error: unknown) => {
+        if (!(error instanceof EditError)) throw error;
+        return null;
+      });
+      if (!r) return fail('tag_limit');
+      if ('error' in r || !r.added.length) return fail('invalid');
+      views.clear();
+      coverageCache.clear();
+      historyCache = null;
+      contextCache = null;
+      watchedCache = null;
+      request.log.info({ by: editor.email, added: r.added, tagMode: manual ? 'manual' : 'auto' }, 'manual watch added');
       if (asJson) return { added: r.added.length };
-      const back = /^\/(?!\/)[^\s\\]*$/.test(request.body?.back ?? '') ? (request.body?.back as string) : null;
+      const back = watchBack(body?.back);
       return reply.redirect(
         back
           ? `${back}${back.includes('?') ? '&' : '?'}added=${r.added.length}`
-          : `/watch/?added=${r.added.length}&refused=${r.refused.length}`,
+          : `/watch/?added=${r.added.length}${body?.domain === undefined ? `&refused=${r.refused.length}` : ''}`,
         303,
       );
     },

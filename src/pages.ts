@@ -471,7 +471,7 @@ const cardData = (domain: string, name = domain, { note = '', href = `/site/${do
 export const favicon = (domain: string, name: string, { titled = true }: { titled?: boolean } = {}) =>
   `<span class="favicon" data-letter="${html([...displayDomainText(name).trim()][0]?.toUpperCase() ?? '')}" style="--hue:${tileHue(domain)}"${
     titled ? cardData(domain, name) : ''
-  } aria-hidden="true"><img src="/icon/${html(domain)}" alt="" width="16" height="16" loading="lazy" onerror="this.remove()"></span>`;
+  } aria-hidden="true"><img src="/icon/${html(domain)}?v=2" alt="" width="16" height="16" loading="lazy" onerror="this.remove()"></span>`;
 /**
  * A site shown by its logo alone, for places where its name would be too small to read: the name, the domain and
  * any note go in the tooltip. Untracked sites have no page, so they are not links and get a dashed edge.
@@ -1701,7 +1701,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     <td class="ns-domain">${nextDomain ? '<a href="/site/' + html(nextDomain) + '/">' + html(nextDomain) + '</a>' : '<span class="ns-muted">等待派工</span>'}<small class="ns-small">${pending ? '已預留任務' : nextDomain ? '預計抓取' : '目前無可預估網域'}</small></td>
     <td class="num ns-total">${node.last24h.successfulRequests}</td><td class="ns-more"><button class="ns-expand" type="button" aria-label="展開 ${html(node.id)} 詳細資訊" aria-controls="${detailId}" aria-expanded="false">＋</button></td></tr>
     <tr id="${detailId}" class="ns-detail" hidden><td colspan="6"><div class="ns-detail-grid"><div>最近實際任務<b>${last ? '<a href="/site/' + html(last.domain) + '/">' + html(last.domain) + '</a>' : '尚無任務'}</b>${last ? time(last.requestedAt) + ' · ' + outcome + ' · HTTP ' + last.httpStatus : ''}<br>最近回報 ${time(node.lastSeenAt)}</div>
-    <div>${rate?.mode === 'production' ? '此節點自動調速' : '此節點試行'}<b>${rate ? 'stage ' + rate.stage + ' · ' + html(rate.phase) : '基準速率'}</b>${rate?.mode === 'production' ? '持續運作 · 最高 5 次 / 小時' : rate ? '試行剩餘 ' + rate.remaining + ' / 120 筆' : ''}${rate?.progress ? '<br>有效觀察 ' + rate.progress.elapsedHours?.toFixed(1) + 'h · 暫停 ' + rate.progress.pausedHours?.toFixed(1) + 'h' : ''}${p?.recovery ? '<br>恢復驗證 ' + p.recovery.successes + ' / ' + p.recovery.requiredSuccesses + ' · 24h 探查 ' + p.recovery.used + ' / ' + p.recovery.limit : ''}</div>
+    <div>${rate?.mode === 'production' ? '此節點自動調速' : '此節點試行'}<b>${rate ? 'stage ' + rate.stage + ' · ' + html(rate.phase) : '基準速率'}</b>${rate?.mode === 'production' ? '持續運作 · 最高 4 次 / 小時' : rate ? '試行剩餘 ' + rate.remaining + ' / 120 筆' : ''}${rate?.progress ? '<br>有效觀察 ' + rate.progress.elapsedHours?.toFixed(1) + 'h · 暫停 ' + rate.progress.pausedHours?.toFixed(1) + 'h' : ''}${p?.recovery ? '<br>恢復驗證 ' + p.recovery.successes + ' / ' + p.recovery.requiredSuccesses + ' · 24h 探查 ' + p.recovery.used + ' / ' + p.recovery.limit : ''}</div>
     <div class="status-node-source">24h 成功 / 拒絕<b>${node.last24h.successfulRequests} / ${node.last24h.refused}</b>已提供 ${node.contribution.domains} 站${latest ? '<br><a href="' + (node.id === 'local' ? '/site/' + html(latest.domain) + '/' : '/api/v1/contributors/' + html(latest.domain) + '?month=' + latest.month) + '">' + monthLabel(latest.month) + ' · ' + html(latest.domain) + '</a>' : ''}</div></div></td></tr></tbody>`;
     })
     .join('');
@@ -1890,7 +1890,6 @@ const WATCH_TAG_SCRIPT = `<script>
   const search = form.querySelector('[data-tag-search]');
   const status = form.querySelector('[data-tag-count]');
   const empty = form.querySelector('[data-tag-empty]');
-  const error = form.querySelector('[data-tag-error]');
   const options = [...form.querySelectorAll('.watch-tag')];
   const wide = matchMedia('(min-width: 900px)');
   const normalize = (value) => value.normalize('NFKC').trim().toLocaleLowerCase();
@@ -1904,9 +1903,8 @@ const WATCH_TAG_SCRIPT = `<script>
       selected += Number(checked);
       matches += Number(match);
     }
-    status.textContent = '已選 ' + selected + ' 個標籤';
+    status.textContent = form.elements.tagMode.value === 'auto' ? '加入時自動套用標籤' : '已選 ' + selected + ' 個標籤';
     empty.hidden = !query || matches > 0;
-    if (selected) error.textContent = '';
   };
   search.addEventListener('input', refresh);
   search.addEventListener('keydown', (event) => {
@@ -1914,12 +1912,6 @@ const WATCH_TAG_SCRIPT = `<script>
   });
   form.addEventListener('change', refresh);
   wide.addEventListener('change', refresh);
-  form.addEventListener('submit', (event) => {
-    if (options.some((option) => option.control.checked)) return;
-    event.preventDefault();
-    error.textContent = '請選擇至少一個標籤。';
-    (wide.matches ? options[0]?.control : search)?.focus();
-  });
   search.hidden = false;
   status.hidden = false;
   refresh();
@@ -1938,6 +1930,7 @@ export function watchPage({
   refused = null,
   topicsByDomain = new Map(),
   tagChoices = [],
+  draft = null,
 }: {
   editor: { email: string } | null;
   loginEnabled: boolean;
@@ -1953,6 +1946,7 @@ export function watchPage({
   refused?: Date | null;
   topicsByDomain?: ReadonlyMap<string, { topics: string[] }>;
   tagChoices?: [tag: string, sites: number][];
+  draft?: { domain: string; tags: string[]; back: string | null; note: string } | null;
 }) {
   const queued = (w: WatchRow) => {
     const e = queue.get(w.domain);
@@ -1984,13 +1978,16 @@ ${sortCell('l', w.lastSuccessAt?.toISOString() ?? null, state(w))}${sortCell('l'
   const services = others.filter((o) => o.requester !== 'sheet');
   const form = editor
     ? `<form class="watch-form" method="post" action="/watch/">
-<label class="watch-url">網站網址<input name="domain" type="text" inputmode="url" maxlength="253" autocomplete="url" required placeholder="https://example.com.tw/"></label>
+<label class="watch-url">網站網址<input name="domain" type="text" inputmode="url" maxlength="253" autocomplete="url" required placeholder="https://example.com.tw/"${draft ? ` value="${html(draft.domain)}" readonly` : ''}></label>
+${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` : ''}${draft?.note ? `<input type="hidden" name="note" value="${html(draft.note)}">` : ''}
+<fieldset class="watch-tag-mode"><legend>標籤方式</legend>
+<label><input type="radio" name="tagMode" value="auto"${draft ? '' : ' checked'}> 自動加標籤</label>
+<label><input type="radio" name="tagMode" value="manual"${draft ? ' checked' : ''}> 手動選擇</label></fieldset>
 <fieldset class="watch-tag-picker"><legend>標籤 <small>共 ${tagChoices.length} 個</small></legend>
 <input data-tag-search type="search" aria-label="搜尋標籤" placeholder="搜尋標籤" autocomplete="off" hidden>
-<div class="watch-tag-options">${tagChoices.map(([tag, count]) => `<label class="chip-filter watch-tag"><input type="checkbox" class="sr-only" name="tag" value="${html(tag)}">${html(tag)}<span aria-hidden="true">${count.toLocaleString('zh-TW')}</span></label>`).join('')}</div>
-<p class="watch-tag-empty" data-tag-empty hidden>沒有符合的標籤。</p>
-<p class="watch-tag-error" data-tag-error role="alert"></p></fieldset>
-<div class="watch-submit"><button type="submit" class="primary"${tagChoices.length ? '' : ' disabled'}>加入追蹤</button><span data-tag-count role="status" hidden></span></div></form>${WATCH_TAG_SCRIPT}`
+<div class="watch-tag-options">${tagChoices.map(([tag, count]) => `<label class="chip-filter watch-tag"><input type="checkbox" class="sr-only" name="tag" value="${html(tag)}"${draft?.tags.includes(tag) ? ' checked' : ''}>${html(tag)}<span aria-hidden="true">${count.toLocaleString('zh-TW')}</span></label>`).join('')}</div>
+<p class="watch-tag-empty" data-tag-empty hidden>沒有符合的標籤。</p><small>不選就不加新標籤；已有標籤會保留。</small></fieldset>
+<div class="watch-submit"><button type="submit" class="primary">加入追蹤</button><span data-tag-count role="status" hidden></span></div></form>${WATCH_TAG_SCRIPT}`
     : `<p class="flash">僅限指定管理員加入或移除網域。${loginEnabled && !signedIn ? '管理員請<a href="/auth/google?next=/watch/">登入</a>。' : ''}</p>`;
   const listSection = list
     ? (() => {
@@ -2023,6 +2020,10 @@ const clueBadge = (clue: Candidate['clue']) =>
     ? `<span class="tag clue" title="${clue === 'tw' ? '.tw 網域' : '簡介是繁體中文'}">${clue === 'tw' ? '台灣網域' : '繁中簡介'}</span>`
     : '';
 const addedFlash = (n: number) => (n > 0 ? `<p class="flash" role="status">已加入 ${n} 個網域，已排進抓取佇列。</p>` : '');
+const defaultTagCells = (tags: string[]) =>
+  sortCell('l', tags.join('、'), tags.length ? tagLinks(tags, (tag) => `/tag/?topic=${encodeURIComponent(tag)}`) : '—');
+const candidateWatchAction = (domain: string, back: string, note: string) =>
+  `<div class="candidate-watch"><form class="inline add-watch" method="post" action="/watch/"><input type="hidden" name="back" value="${html(back)}"><input type="hidden" name="domain" value="${html(domain)}"><input type="hidden" name="tagMode" value="auto"><input type="hidden" name="note" value="${html(note)}"><button type="submit" class="quiet">加入追蹤</button></form><a href="/watch/?${html(new URLSearchParams({ domain, back, note }).toString())}" aria-label="調整 ${html(domain)} 的標籤">調整標籤</a></div>`;
 /** Add buttons post in the background and turn into a note, so the page keeps its place; without JavaScript the form submits and returns here. */
 const ADD_WATCH_SCRIPT = `<script>
 document.addEventListener('submit', async (e) => {
@@ -2039,7 +2040,7 @@ document.addEventListener('submit', async (e) => {
     const done = document.createElement('span');
     done.className = 'muted';
     done.textContent = '已加入 ✓';
-    form.replaceWith(done);
+    form.closest('.candidate-watch').replaceWith(done);
   } catch {
     HTMLFormElement.prototype.submit.call(form);
   }
@@ -2056,6 +2057,7 @@ export function discoverPage({
   taiwanOnly = false,
   fetched,
   tracked,
+  suggestions = new Map(),
 }: {
   /** Domains just added from a form that came back to this page without JavaScript. */
   added?: number;
@@ -2068,16 +2070,15 @@ export function discoverPage({
   /** Tracked sites similarsites.com has answered for, of all tracked sites. */
   fetched: { answered: number; tracked: number };
   tracked: Set<string>;
+  suggestions?: ReadonlyMap<string, string[]>;
 }) {
   const head =
-    '<th class="l">候選網站</th><th class="l" title=".tw 網域，或簡介是繁體中文">台灣線索</th><th class="l">類別</th><th class="num" title="有幾個追蹤中的網站把它列為相似">推薦數</th><th class="num">相似度</th><th class="num">月造訪</th><th class="l">推薦它的站</th><th data-nosort><span class="sr-only">操作</span></th>';
+    '<th class="l">候選網站</th><th class="l" title=".tw 網域，或簡介是繁體中文">台灣線索</th><th class="l">類別</th><th class="l">預設標籤</th><th class="num" title="有幾個追蹤中的網站把它列為相似">推薦數</th><th class="num">相似度</th><th class="num">月造訪</th><th class="l">推薦它的站</th><th data-nosort><span class="sr-only">操作</span></th>';
   const self = discoverHref(minVotes, taiwanOnly);
   const row = (c: Candidate) => {
-    const add = editor
-      ? `<form class="inline add-watch" method="post" action="/watch/"><input type="hidden" name="back" value="${html(self)}"><input type="hidden" name="domains" value="${html(c.domain)}"><input type="hidden" name="note" value="similarsites 候選（${c.votes} 站推薦）"><button type="submit" class="quiet">加入追蹤</button></form>`
-      : '';
+    const add = editor ? candidateWatchAction(c.domain, self, `similarsites 候選（${c.votes} 站推薦）`) : '';
     return `<tr><td class="l" data-v="${html(c.domain)}"><span class="site-identity">${favicon(c.domain, c.domain)}<span class="site-name">${displayHtml(c.domain)}</span></span></td>
-${sortCell('l', c.clue ? 1 : 0, clueBadge(c.clue))}<td class="l">${c.category ? html(categoryLabel(c.category)) : ''}</td>${sortCell('num', c.votes, `${c.votes} 個`)}${sortCell(
+${sortCell('l', c.clue ? 1 : 0, clueBadge(c.clue))}<td class="l">${c.category ? html(categoryLabel(c.category)) : ''}</td>${defaultTagCells(suggestions.get(c.domain) ?? [])}${sortCell('num', c.votes, `${c.votes} 個`)}${sortCell(
       'num',
       c.avgGrade,
       `<span class="grade" title="平均 ${(c.avgGrade * 100).toFixed(0)}%，最高 ${(c.bestGrade * 100).toFixed(0)}%"><i style="width:${Math.round(c.avgGrade * 100)}%"></i></span> ${(c.avgGrade * 100).toFixed(0)}%`,
@@ -2105,7 +2106,8 @@ ${sortCell('l', c.clue ? 1 : 0, clueBadge(c.clue))}<td class="l">${c.category ? 
     },
     `${addedFlash(added)}${editor || !loginEnabled ? '' : '<p class="flash"><a href="/auth/google?next=/discover/">登入</a>後可以直接加入追蹤。</p>'}
 <section class="block"><h2>候選名單<small>${found.length} 個</small></h2>
-${table(head, found.map(row).join(''), '還沒有候選。先執行 tools/similarsites.ts 抓取資料。', 8)}</section>${ADD_WATCH_SCRIPT}`,
+<p class="note">加入追蹤時會自動套用預設標籤。線索不足時先標「其他」，也可以在加入前調整。</p>
+${table(head, found.map(row).join(''), '還沒有候選。先執行 tools/similarsites.ts 抓取資料。', 9)}</section>${ADD_WATCH_SCRIPT}`,
     {
       nav: 'discover',
       method: `<p>相似網站來自 similarsites.com 每個網站頁面列出的 20 個相似網站與相似度，每個追蹤中的網站約每月查一次。候選是這些相似網站中本站還沒有流量資料的網域；不會自動加入。「月造訪」是 similarsites.com 的估算，與本站 Similarweb 數字來源相近但不保證相同。</p>${methodPart(
@@ -2125,6 +2127,7 @@ export function similarPage({
   listing,
   tracked,
   names,
+  suggestions = new Map(),
 }: {
   added?: number;
   site: { domain: string; name: string };
@@ -2133,6 +2136,7 @@ export function similarPage({
   listing: SimilarListing;
   tracked: Set<string>;
   names: Map<string, string>;
+  suggestions?: ReadonlyMap<string, string[]>;
 }) {
   const head =
     '<th class="l">網站</th><th class="l">網域</th><th class="l">簡介</th><th class="l">類別</th><th class="l" title=".tw 網域，或簡介是繁體中文">台灣線索</th><th class="num">相似度</th><th class="num">月造訪</th><th class="num">國內排名</th><th data-nosort><span class="sr-only">操作</span></th>';
@@ -2140,7 +2144,7 @@ export function similarPage({
     tracked.has(d)
       ? `<a class="quiet" href="/site/${html(d)}/">查看流量</a>`
       : editor
-        ? `<form class="inline add-watch" method="post" action="/watch/"><input type="hidden" name="back" value="/site/${html(site.domain)}/similar/"><input type="hidden" name="domains" value="${html(d)}"><input type="hidden" name="note" value="${html(`${site.domain} 的相似網站`)}"><button type="submit" class="quiet">加入追蹤</button></form>`
+        ? candidateWatchAction(d, `/site/${site.domain}/similar/`, `${site.domain} 的相似網站`)
         : '<span class="muted">尚未追蹤</span>';
   const row = (e: SimilarListing['similar'][number]) => {
     const name = names.get(e.similar);
@@ -2155,7 +2159,7 @@ export function similarPage({
         : `<span class="site-name">${displayHtml(name ?? e.similar)}</span>`
     }</span></td>
 <td class="l"><span class="site-domain">${displayHtml(e.similar)}</span></td><td class="l">${blurb ? `<p class="site-blurb">${displayHtml(blurb)}</p>` : ''}</td>
-<td class="l">${e.category ? html(categoryLabel(e.category)) : ''}</td>${sortCell('l', clue ? 1 : 0, clueBadge(clue))}${sortCell(
+<td class="l">${e.category ? html(categoryLabel(e.category)) : ''}${suggestions.get(e.similar)?.length ? tagLinks(suggestions.get(e.similar) ?? [], (tag) => `/tag/?topic=${encodeURIComponent(tag)}`) : ''}</td>${sortCell('l', clue ? 1 : 0, clueBadge(clue))}${sortCell(
       'num',
       e.grade,
       `<span class="grade" title="相似度 ${(e.grade * 100).toFixed(0)}%"><i style="width:${Math.round(e.grade * 100)}%"></i></span> ${(e.grade * 100).toFixed(0)}%`,

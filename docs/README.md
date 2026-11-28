@@ -23,6 +23,12 @@
 
 資料庫是 tag-db（MariaDB，`127.0.0.1:13306`）裡獨立的 `traffic_observe`，帳號 `traffic_observe` 只能存取自己的資料庫；測試用 `traffic_observe_test`（測試會清空，絕不能指向正式庫）。`npm run db:migrate` 套用 `src/migrations/*.sql`。
 
+## 追蹤與預設標籤
+
+- `/watch/` 預設自動加標籤；`/discover/` 會先顯示候選的預設標籤，點「加入追蹤」才儲存。可點「調整標籤」取消或加選，也可不加任何標籤。
+- 建議以已保存的 Similarweb／SimilarSites 類別、簡介與網域線索對應現有分類。完全無法判斷時使用「其他」，不為標籤另外連線抓取網站。已有標籤或曾手動清空的網站不會被自動覆寫。
+- 發掘工具發佈新候選前會先嘗試抓 favicon。網站服務也分批補抓已知網域的缺漏；找不到圖示服務的結果時會讀網站宣告的圖示或 `/favicon.ico`。圖示持久存於 `data/icons/`；找不到可用圖示時仍顯示首字母，隔天可重試。
+
 ## 抓取規則（`src/scheduler.ts`、`src/collection.ts`）
 
 - `TRAFFIC_COLLECTION_ENABLED=1` 啟用通用月份收集。`TRAFFIC_TARGET_MONTH=auto` 每月自動以 UTC 上一個月為目標，也可指定已結束的 `YYYYMM`。worker 把定期追蹤網域登記到 `collection_domains`；跨月及重啟保留缺漏，不清除歷史。編輯可在 `/status/collection/` 建立其他月份清單，舊月份也可人工補登。
@@ -148,6 +154,8 @@ Similarweb 冷卻或等待新月份時，只保留每小時的排程檢查，不
 `/watch/` 可以一次貼多行網域或網址，並附上備註；和其他定期清單一樣每月更新。這些網域以請求者 `manual` 存進 `watches`，記下 `added_by`，每次加入或移除都寫進 `watch_log`。表單只接受本站 `Origin` 送出的 POST。移除只會停止抓取，已經抓到的資料會保留。
 
 ## 網站技術（`/tech/`）
+
+首頁仍被擋時，另外查公開 DNS 的 MX 紀錄，只辨識指向 Google 或 Microsoft 365 的收信主機。`dnsMail`（查詢時間、符合的供應商）只當作網域層級線索，不改首頁狀態、不覆蓋首頁快照，也不計入技術排行。只查原網域，不推測上層網域，不查 TXT/SPF。套用 `0026_tech_dns_mail.sql` 並部署後，可用 `node --env-file=.env tools/backfill-tech-dns-mail.ts` 補查最多 100 筆既有被擋紀錄，不會再抓首頁。
 
 2026-10-25 從 blog.observe.tw 的 `/tech/` 搬過來，範圍擴大到所有網域。blog 以前只看自己爬蟲已經拿到的頁面；這裡改成自己去抓每個網域的首頁，blog 不再自己偵測，改讀 `POST /internal/v1/tech`。
 

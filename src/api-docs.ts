@@ -29,7 +29,7 @@ interface Endpoint {
   /** Path and query of a working example. */
   example: string;
   /** Media type of a successful answer. */
-  type: 'application/json' | 'text/csv' | 'image/png';
+  type: 'application/json' | 'text/csv' | 'image/*';
   fields: Field[];
 }
 
@@ -335,6 +335,7 @@ export const ENDPOINTS: Endpoint[] = [
       { name: 'sites[].observedAt', type: 'string | null', desc: '保留的成功結果是何時讀到的；之後失敗也會保留' },
       { name: 'sites[].origin', type: '"traffic" | "blog" | null', desc: 'blog 是從 blog.observe.tw 併入、本站還沒自己檢查過的結果' },
       { name: 'sites[].detections[]', type: 'object', desc: 'id、name、category、version（只來自 meta generator，否則 unknown）' },
+      { name: 'sites[].dnsMail', type: 'object | null', desc: '與單一網域 API 相同的公開 DNS 郵件線索，不計入技術偵測' },
     ],
   },
   {
@@ -355,6 +356,11 @@ export const ENDPOINTS: Endpoint[] = [
       { name: 'sourceUrl', type: 'string | null', desc: '讀到的頁面（轉址後，去掉查詢字串）' },
       { name: 'ruleVersion', type: 'string | null' },
       { name: 'origin', type: '"traffic" | "blog"' },
+      {
+        name: 'dnsMail',
+        type: 'object | null',
+        desc: 'blocked 時的 MX 查詢：checkedAt、providers（google、microsoft-365）。空陣列是已查但規則未命中；null 是沒有可用查詢結果。',
+      },
       {
         name: 'detections[]',
         type: 'object',
@@ -415,11 +421,11 @@ export const ENDPOINTS: Endpoint[] = [
     id: 'icon',
     group: '歷史與網站',
     path: '/icon/{domain}',
-    summary: '網站圖示（64×64 PNG）',
-    detail: '只回應本站已知的網域；圖示由伺服器向 Google favicon 服務抓取並快取 30 天。沒有圖示時回 404。',
+    summary: '網站圖示',
+    detail: '只回應本站已知的網域；圖示由伺服器抓取並保存，回應採實際圖片格式。沒有可用圖示時回 404。',
     params: [{ name: 'domain', in: 'path', type: 'string', desc: '網域', required: true }],
     example: '/icon/udn.com',
-    type: 'image/png',
+    type: 'image/*',
     fields: [],
   },
   {
@@ -746,7 +752,7 @@ export const openApi = (origin: string) => ({
                               .map((f) => [f.name, { type: schemaType(f.type), description: [f.type, f.desc].filter(Boolean).join('：') }]),
                           ),
                         }
-                      : { type: 'string', ...(e.type === 'image/png' ? { format: 'binary' } : {}) },
+                      : { type: 'string', ...(e.type === 'image/*' ? { format: 'binary' } : {}) },
                 },
               },
             },

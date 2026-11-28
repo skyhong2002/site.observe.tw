@@ -85,6 +85,62 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
       now: later(2),
     });
   };
+  it('never promotes a fully qualified maximum stage beyond stage 2', async () => {
+    await adopt();
+    await pool.query("UPDATE collector_rate_nodes SET stage=2 WHERE node_id='local'");
+    await sample('local', 2, 24, later(3));
+    await advanceRateTrial(pool, base(), ['local'], later(7));
+    expect(await collectorRatePolicy(pool, config(), later(7))).toMatchObject({
+      hourlyBudget: 4,
+      minIntervalSeconds: 1000,
+      experiment: { stage: 2, nextStage: null, maxHourly: 4, minimumSpacingSeconds: 1000 },
+    });
+    expect((await rateTrialStatus(pool, base(), later(7)))?.stages.map((s) => s.hourly)).toEqual([2, 3, 4]);
+    expect(await rows(pool, "SELECT id FROM collector_rate_events WHERE action='promote' AND to_stage>2")).toHaveLength(0);
+  });
+  it('caps a legacy stage 3 once without unfreezing refusals or changing stored protections and history', async () => {
+    await adopt();
+    await pool.query("UPDATE collector_rate_nodes SET stage=3 WHERE node_id='local'");
+    await sample('local', 3, 7, later(3));
+    await pool.query("UPDATE collector_rate_nodes SET phase='frozen',reason='provider-refusal',ended_at=? WHERE node_id='node-a'", [
+      later(2),
+    ]);
+    await pool.query(
+      "INSERT INTO collector_backoff(node_id,phase,provider_retry_at,next_attempt_at,updated_at) VALUES ('node-a','open',?,?,?)",
+      [later(10), later(10), later(2)],
+    );
+    await pool.query("INSERT INTO collector_holds VALUES ('all','review',NULL,?,NULL)", [later(2)]);
+    await pool.query("INSERT INTO collector_claims(domain,node_id,until_at,affinity) VALUES ('blocked.tw','node-a',?,1)", [later(10)]);
+    const protectedTables = [
+      'collector_control',
+      'collector_rate_trials',
+      'collector_backoff',
+      'collector_holds',
+      'collector_groups',
+      'collector_claims',
+      'sends',
+    ];
+    const before = await Promise.all(protectedTables.map((t) => rows(pool, `SELECT * FROM ${t}`)));
+    const frozen = await rows(pool, "SELECT * FROM collector_rate_nodes WHERE node_id='node-a'");
+    // The read path immediately clamps reservations and permits before normalization.
+    expect(await collectorRatePolicy(pool, config(), later(4))).toMatchObject({
+      hourlyBudget: 4,
+      minIntervalSeconds: 1000,
+      experiment: { stage: 2, storedStage: 3 },
+    });
+    await advanceRateTrial(pool, base(), ['local', 'node-a'], later(4));
+    expect(await rows(pool, "SELECT stage,stage_started_at,stage_start_send_id FROM collector_rate_nodes WHERE node_id='local'")).toEqual([
+      { stage: 2, stage_started_at: later(4), stage_start_send_id: 7 },
+    ]);
+    expect(await rows(pool, "SELECT * FROM collector_rate_nodes WHERE node_id='node-a'")).toEqual(frozen);
+    expect(await Promise.all(protectedTables.map((t) => rows(pool, `SELECT * FROM ${t}`)))).toEqual(before);
+    expect(await rows(pool, "SELECT from_stage,to_stage,action,reason FROM collector_rate_events WHERE action='cap'")).toEqual([
+      { from_stage: 3, to_stage: 2, action: 'cap', reason: 'operator-maximum-four-per-hour' },
+    ]);
+    await advanceRateTrial(pool, base(), ['local', 'node-a'], later(5));
+    expect(await rows(pool, "SELECT id FROM collector_rate_events WHERE action='cap'")).toHaveLength(1);
+    expect(await collectorGate(pool, config(), later(5))).toMatchObject({ reason: 'review', resumeAt: null });
+  });
   it('adopts the current stages and samples without changing deadlines, budgets, history, affinity or recovery', async () => {
     await sample('local', 0, 6, later(1));
     await pool.query('UPDATE collector_control SET continuous_at=?', [at]);
@@ -115,13 +171,13 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
     expect(page).not.toContain('試行剩餘');
   });
   it('keeps production at its qualified rate after 120 requests and the former 48-hour expiry', async () => {
-    await pool.query("UPDATE collector_rate_nodes SET stage=3 WHERE node_id='local'");
-    await sample('local', 3, 121, later(1));
+    await pool.query("UPDATE collector_rate_nodes SET stage=2 WHERE node_id='local'");
+    await sample('local', 2, 121, later(1));
     await adopt();
     await advanceRateTrial(pool, base(), ['local'], later(49));
     expect(await collectorRatePolicy(pool, config(), later(49))).toMatchObject({
-      hourlyBudget: 5,
-      minIntervalSeconds: 800,
+      hourlyBudget: 4,
+      minIntervalSeconds: 1000,
       experiment: {
         mode: 'production',
         expiresAt: null,
@@ -129,7 +185,7 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
         requests: 121,
         remaining: null,
         requestLimit: null,
-        stage: 3,
+        stage: 2,
         tagRequests: true,
       },
     });
@@ -205,7 +261,7 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
     expect(await rows(pool, "SELECT id FROM collector_rate_events WHERE action='enroll'")).toHaveLength(0);
   });
   it('still freezes only a refused production source and preserves Retry-After and shared holds', async () => {
-    await pool.query('UPDATE collector_rate_nodes SET stage=3');
+    await pool.query('UPDATE collector_rate_nodes SET stage=2');
     await adopt();
     const error = new TrafficFetchError(429, 'refused', later(60));
     await recordCollectorRefusal(pool, config(), 'blocked.tw', error, later(49));
@@ -214,7 +270,7 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
       hourlyBudget: 2,
       experiment: { mode: 'production', phase: 'frozen', reason: 'provider-refusal', tagRequests: false },
     });
-    expect((await collectorRatePolicy(pool, config('node-a'), later(49))).hourlyBudget).toBe(5);
+    expect((await collectorRatePolicy(pool, config('node-a'), later(49))).hourlyBudget).toBe(4);
     expect((await fetchPolicy(pool, config(), later(49))).resumeAt).toBe(later(60).toISOString());
     await pool.query("INSERT INTO collector_holds VALUES ('all','review',NULL,?,NULL)", [later(49)]);
     await advanceRateTrial(pool, base(), ['local', 'node-a'], later(60));
@@ -469,8 +525,8 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
     expect((await collectorRatePolicy(pool, config('node-a'), later(5))).experiment).toHaveProperty('reason', 'three-consecutive-errors');
   });
   it('enforces the 120-request experiment budget without erasing or resetting sends', async () => {
-    await pool.query("UPDATE collector_rate_nodes SET stage=3 WHERE node_id='local'");
-    await sample('local', 3, 120, later(1));
+    await pool.query("UPDATE collector_rate_nodes SET stage=2 WHERE node_id='local'");
+    await sample('local', 2, 120, later(1));
     expect((await collectorRatePolicy(pool, config(), later(2))).hourlyBudget).toBe(2);
     await advanceRateTrial(pool, base(), ['local', 'node-a'], later(2));
     expect((await collectorRatePolicy(pool, config(), later(2))).experiment).toMatchObject({
@@ -481,15 +537,15 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
     });
     expect((await rows<{ n: number }>(pool, 'SELECT COUNT(*) AS n FROM sends'))[0].n).toBe(120);
   });
-  it('clamps at five per hour and preserves existing rolling usage on promotion and rollback', async () => {
-    await pool.query("UPDATE collector_rate_nodes SET stage=3 WHERE node_id='local'");
-    await sample('local', 3, 2, later(2));
+  it('clamps at four per hour and preserves existing rolling usage on promotion and rollback', async () => {
+    await pool.query("UPDATE collector_rate_nodes SET stage=2 WHERE node_id='local'");
+    await sample('local', 2, 2, later(2));
     const elevated = await fetchPolicy(pool, config(), later(2.5));
-    expect(elevated.hourly).toMatchObject({ limit: 5, used: 2 });
-    expect(elevated.minIntervalSeconds).toBe(800);
+    expect(elevated.hourly).toMatchObject({ limit: 4, used: 2 });
+    expect(elevated.minIntervalSeconds).toBe(1000);
     expect(elevated.rateExperiment).toMatchObject({
-      maxHourly: 5,
-      minimumSpacingSeconds: 800,
+      maxHourly: 4,
+      minimumSpacingSeconds: 1000,
       requestLimit: 120,
       requests: 2,
       remaining: 118,
@@ -500,8 +556,8 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
     expect(baseline.maxPerRun).toBe(0);
   });
   it('applies the actual elevated spacing at permits and the baseline spacing after a freeze', async () => {
-    await pool.query("UPDATE collector_rate_nodes SET stage=3 WHERE node_id='local'");
-    await sample('local', 3, 1, new Date(later(1).getTime() - 850000));
+    await pool.query("UPDATE collector_rate_nodes SET stage=2 WHERE node_id='local'");
+    await sample('local', 2, 1, new Date(later(1).getTime() - 1050000));
     const [insert] = await pool.query("INSERT INTO sends(domain,at,outcome,node_id) VALUES ('pending.tw',?,'pending','local')", [later(1)]);
     const id = (insert as { insertId: number }).insertId;
     expect(await collectorPermit(pool, 'local', id, base(), later(1))).toHaveProperty('startBy');
@@ -509,12 +565,12 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
     await freezeRateNode(pool, config(), 'review', later(1));
     expect(await collectorPermit(pool, 'local', id, base(), later(1))).toBeNull();
   });
-  it('keeps the five-per-hour ceiling without a trial and blocks a permit until the new spacing elapses', async () => {
+  it('keeps the four-per-hour ceiling without a trial and blocks a permit until the new spacing elapses', async () => {
     expect(
       await collectorRatePolicy(pool, { ...config(), rateTrial: null, hourlyBudget: 20, minIntervalSeconds: 1 }, later(1)),
-    ).toMatchObject({ hourlyBudget: 5, minIntervalSeconds: 800 });
-    await pool.query("UPDATE collector_rate_nodes SET stage=3 WHERE node_id='local'");
-    await sample('local', 3, 1, new Date(later(1).getTime() - 780000));
+    ).toMatchObject({ hourlyBudget: 4, minIntervalSeconds: 1000 });
+    await pool.query("UPDATE collector_rate_nodes SET stage=2 WHERE node_id='local'");
+    await sample('local', 2, 1, new Date(later(1).getTime() - 980000));
     const [insert] = await pool.query("INSERT INTO sends(domain,at,outcome,node_id) VALUES ('new-spacing.tw',?,'pending','local')", [
       later(1),
     ]);
@@ -524,7 +580,7 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
     ).toHaveProperty('startBy');
   });
   it('does not bypass an operator zero budget or extend the existing canary deadline', async () => {
-    await pool.query('UPDATE collector_rate_nodes SET stage=3');
+    await pool.query('UPDATE collector_rate_nodes SET stage=2');
     expect((await fetchPolicy(pool, { ...config(), hourlyBudget: 0 }, later(1))).maxPerRun).toBe(0);
     const before = (await rateTrialStatus(pool, base()))?.expires_at;
     await advanceRateTrial(pool, base(), ['local', 'node-a'], later(49));

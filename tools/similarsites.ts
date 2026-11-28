@@ -3,6 +3,7 @@
 //   node --env-file=.env tools/similarsites.ts --candidates [--min-votes N] [--top N]            only print candidates
 // Stops at the first 403/429 so a refusal is never hammered.
 import { createPool } from '../src/db.ts';
+import { iconStore } from '../src/icons.ts';
 import { candidates, dueDomains, requestSimilarSites, saveSimilarSites } from '../src/similarsites.ts';
 
 const args = process.argv.slice(2);
@@ -17,6 +18,7 @@ const value = (name: string, fallback: number) => {
 const pool = createPool(undefined, { size: 2 });
 try {
   if (!flag('candidates')) {
+    const icons = iconStore();
     const delay = value('delay-ms', 2500);
     const olderThan = new Date(Date.now() - value('max-age-days', 30) * 86_400_000);
     const due = await dueDomains(pool, olderThan, value('limit', 100_000));
@@ -27,6 +29,9 @@ try {
       if (result.status === 'failed' && (result.httpStatus === 403 || result.httpStatus === 429)) {
         console.log(`refused with ${result.httpStatus} at ${domain}; stopping after ${done}`);
         break;
+      }
+      if (result.status === 'ok') {
+        await Promise.allSettled(result.edges.map(async ({ similar }) => ((await icons.missing(similar)) ? icons(similar) : null)));
       }
       await saveSimilarSites(pool, domain, result);
       done++;

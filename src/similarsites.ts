@@ -174,6 +174,7 @@ export async function candidates(
             SUBSTRING_INDEX(GROUP_CONCAT(e.domain ORDER BY e.grade DESC SEPARATOR ','), ',', 5) AS listed_by
      FROM similarsites_edges e
      WHERE e.similar NOT IN (SELECT DISTINCT domain FROM traffic_months)
+       AND NOT EXISTS (SELECT 1 FROM watches w WHERE w.domain = e.similar AND w.requester = 'manual' AND w.kind = 'watch')
      GROUP BY e.similar HAVING votes >= ?
      ORDER BY votes DESC, average DESC LIMIT ?`,
     // Filtering by clue happens after the query, so look further down the list.
