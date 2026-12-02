@@ -1,8 +1,10 @@
 import {
   type CollectionEntry,
+  collectionCycle,
   collectionMonth,
   collectionMonths,
   coverageFields,
+  DEFAULT_SIMILARWEB_RELEASE_DAY,
   loadCollection,
   recordCollectionAttempt,
   syncCollections,
@@ -11,6 +13,7 @@ import {
 import { type Pool, rows } from './db.ts';
 import { collectorEnabled, collectorGate, recordCollectorRefusal, reserveDomain } from './distributed-collectors.ts';
 import { fetchPolicy, policyNote } from './fetch-policy.ts';
+import { shiftMonth } from './metrics.ts';
 import { finishRecovery, refuseProvider, reserveRecovery } from './provider-backoff.ts';
 import { fetchSummary, isRefusal, parseDomainTraffic, requestSimilarweb, responseMetadata, TrafficFetchError } from './similarweb.ts';
 import { saveTraffic } from './store.ts';
@@ -30,7 +33,7 @@ const MAX_FAILURES = 3;
 const CATCH_UP = 3 * DAY;
 /** Domains missing last month sent per run however rarely recent responses have had it, to look for it. */
 const PROBES = 1;
-/** How far back responses count towards how often last month is out (never before the 1st). */
+/** How far back responses count towards how often the target month is out. */
 const SHARE_WINDOW = DAY;
 /** A one-off lookup is answered by any response this recent, even one fetched before it was asked. */
 export const LOOKUP_FRESH_DAYS = 30;
@@ -42,6 +45,10 @@ export function runConfig(env: Record<string, string | undefined> = process.env)
   };
   const target = env.TRAFFIC_TARGET_MONTH;
   if (target && target !== 'auto' && !validCollectionMonth(target)) throw Error('Invalid TRAFFIC_TARGET_MONTH');
+  const similarwebReleaseDay = Number(env.TRAFFIC_SIMILARWEB_RELEASE_DAY || DEFAULT_SIMILARWEB_RELEASE_DAY);
+  if (!Number.isInteger(similarwebReleaseDay) || similarwebReleaseDay < 1 || similarwebReleaseDay > 28) {
+    throw Error('TRAFFIC_SIMILARWEB_RELEASE_DAY must be an integer from 1 to 28');
+  }
   return {
     distributedCollectors: env.TRAFFIC_DISTRIBUTED_COLLECTORS === '1',
     rateTrial: /^[a-zA-Z0-9_-]{1,64}$/.test(env.TRAFFIC_COLLECTOR_RATE_TRIAL ?? '') ? env.TRAFFIC_COLLECTOR_RATE_TRIAL! : null,
@@ -57,6 +64,7 @@ export function runConfig(env: Record<string, string | undefined> = process.env)
     queueCanaryHours: Math.min(24, Math.max(1, num('TRAFFIC_QUEUE_CANARY_HOURS', 24))),
     collectionRefreshHours: Math.max(24, num('TRAFFIC_COLLECTION_REFRESH_HOURS', 720)),
     targetMonth: target && target !== 'auto' ? target : null,
+    similarwebReleaseDay,
     coreDomains: num('TRAFFIC_CORE_DOMAINS', 100),
     collectionMaxAttempts: Math.max(1, num('TRAFFIC_COLLECTION_MAX_ATTEMPTS', 3)),
     collectionRetryHours: Math.max(1, num('TRAFFIC_COLLECTION_RETRY_HOURS', 72)),
@@ -102,16 +110,10 @@ export interface Candidate {
 /** The 1st of `now`'s month (UTC), plus `months`. */
 export const monthStart = (now: Date, months = 0) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + months, 1));
 
-export const previousMonth = (now: Date) => {
-  const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
-  return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
-};
-
 /**
  * What is due, in fetch order. Due: an unanswered one-off lookup; a watched
- * domain not fetched successfully since the 1st of this month (every watched
- * domain comes due together at the start of a month); or a watched
- * domain still missing last month's profile (Similarweb only ever returns the
+ * domain not fetched successfully since the current collection cycle began; or a watched
+ * domain still missing the target month's profile (Similarweb only ever returns the
  * latest month's channels and countries, so a month not caught is lost), tried
  * every three days. Domains in backoff (next_attempt_at) wait. Order: never-tried
  * domains first, then watched domains still missing last month (that month is
@@ -120,15 +122,15 @@ export const previousMonth = (now: Date) => {
  * missing last month are kept (catchUpQuota): before Similarweb has it for a
  * site, fetching it again only gets the month before.
  */
-export function dueQueue(candidates: Candidate[], now = new Date(), catchUp = Infinity) {
+export function dueQueue(candidates: Candidate[], now = new Date(), catchUp = Infinity, releaseDay = DEFAULT_SIMILARWEB_RELEASE_DAY) {
   const t = now.getTime();
-  const last = previousMonth(now);
+  const { month: last, startsAt } = collectionCycle(now, releaseDay);
   const reason = (c: Candidate): DueReason | null => {
     if (c.collection) return c.collection.automatic ? 'collection' : null;
     if (c.nextAttempt > t) return null;
     if (c.pendingSince !== null) return 'lookup';
     if (!c.watched) return null;
-    if (c.lastSuccess < monthStart(now).getTime()) return c.lastSuccess ? 'refresh' : 'new';
+    if (c.lastSuccess < startsAt.getTime()) return c.lastSuccess ? 'refresh' : 'new';
     return (c.latestProfile ?? '') < last && t - c.lastAttempt >= CATCH_UP ? 'catch-up' : null;
   };
   const group = (c: Candidate) => (!c.lastAttempt ? 0 : c.watched && (c.latestProfile ?? '') < last ? 1 : 2);
@@ -150,19 +152,19 @@ export function dueQueue(candidates: Candidate[], now = new Date(), catchUp = In
     )
     .filter((c) => c.collection || group(c) !== 1 || left-- > 0);
 }
-/** Why a domain is due: never fetched, not yet fetched this month, last month's profile still missing, or a one-off lookup. */
+/** Why a domain is due: never fetched, not yet fetched this cycle, missing the target profile, a lookup, or collection work. */
 export type DueReason = 'new' | 'refresh' | 'catch-up' | 'lookup' | 'collection';
 
-export const dueDomains = (candidates: Candidate[], now = new Date(), catchUp = Infinity) =>
-  dueQueue(candidates, now, catchUp).map((c) => c.domain);
+export const dueDomains = (candidates: Candidate[], now = new Date(), catchUp = Infinity, releaseDay = DEFAULT_SIMILARWEB_RELEASE_DAY) =>
+  dueQueue(candidates, now, catchUp, releaseDay).map((c) => c.domain);
 
 /**
- * Of the domains answered with visits in the last day (this month only), how many came with last month's profile.
+ * Of the domains answered with visits in the past day since the cycle began, how many came with the target month's profile.
  * Similarweb may not put out a month for every site at once, so this is a share, not a yes or no.
  */
-export async function lastMonthShare(pool: Pool, now = new Date()) {
-  const month = previousMonth(now);
-  const since = Math.max(now.getTime() - SHARE_WINDOW, Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+export async function lastMonthShare(pool: Pool, now = new Date(), releaseDay = DEFAULT_SIMILARWEB_RELEASE_DAY) {
+  const { month, startsAt } = collectionCycle(now, releaseDay);
+  const since = Math.max(now.getTime() - SHARE_WINDOW, startsAt.getTime());
   const [r] = await rows<{ sampled: number; found: number | null }>(
     pool,
     `SELECT COUNT(*) AS sampled,
@@ -237,9 +239,8 @@ export async function loadCandidates(pool: Pool, config: RunConfig, now = new Da
   }
   // The live response can still fill older visits. Older missing profiles stay
   // visible for manual entry once the provider has advanced to another month.
-  const months = (await collectionMonths(pool, config, now)).filter(
-    (m) => m < collection.month && m >= previousMonth(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 1))),
-  );
+  const oldest = shiftMonth(collectionCycle(now, config.similarwebReleaseDay).month, -2);
+  const months = (await collectionMonths(pool, config, now)).filter((m) => m < collection.month && m >= oldest);
   for (const month of months) {
     const older = await loadCollection(pool, config, month, now);
     for (const entry of older.queue) {
@@ -375,7 +376,12 @@ export async function runOnce(
             !candidates.find((c) => c.domain === domain)?.collection ||
             candidates.find((c) => c.domain === domain)?.collection?.automatic,
         )
-      : dueDomains(candidates, started, catchUpQuota(await lastMonthShare(pool, started), config.budget));
+      : dueDomains(
+          candidates,
+          started,
+          catchUpQuota(await lastMonthShare(pool, started, config.similarwebReleaseDay), config.budget),
+          config.similarwebReleaseDay,
+        );
     const gate = config.collectorNode ? await collectorGate(pool, config, started) : null;
     if (gate) return { skipped: gate.reason };
     const firstFetches = due.filter((domain) => initial.has(domain));
@@ -424,7 +430,7 @@ export async function runOnce(
         if (!(await collectorEnabled(database, config.collectorNode)) || (await collectorGate(database, config, at))) break;
         candidates = await loadCandidates(database, config, at);
         const fresh = only ? candidates.filter((c) => only.includes(c.domain)) : candidates;
-        const available = dueDomains(fresh, at, Infinity);
+        const available = dueDomains(fresh, at, Infinity, config.similarwebReleaseDay);
         const reserved = await reserveDomain(database, config.collectorNode, available, at);
         if (!reserved) break;
         domain = reserved;
@@ -432,6 +438,10 @@ export async function runOnce(
       const requestMonth = candidates.find((c) => c.domain === domain)?.collection?.month ?? targetMonth;
       // Recheck under the lock: an interval, week, or month can change mid-run.
       const current = await fetchPolicy(database, config, at, initial.has(domain) ? 1 : 0);
+      if (current.targetMonth !== targetMonth) {
+        tally.note = 'collection target changed';
+        break;
+      }
       const hold = policyNote(current);
       if (hold) {
         tally.note = hold;

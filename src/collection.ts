@@ -31,10 +31,22 @@ const COMMON_TAGS = new Set(['其他', '非台灣']);
 const parse = <T>(v: unknown): T => (typeof v === 'string' ? JSON.parse(v) : v) as T;
 const measured = (v: unknown) => typeof v === 'number' && Number.isFinite(v) && v >= 0;
 export const validCollectionMonth = (v: unknown): v is string => typeof v === 'string' && /^20\d{2}(0[1-9]|1[0-2])$/.test(v);
-export function collectionMonth(config: Pick<RunConfig, 'targetMonth'>, now = new Date()) {
-  const current = now.toISOString().slice(0, 7).replace('-', '');
-  if (config.targetMonth && config.targetMonth >= current) throw Error('Collection target must be a past month');
-  return config.targetMonth ?? shiftMonth(current, -1);
+export const DEFAULT_SIMILARWEB_RELEASE_DAY = 7;
+const TAIPEI_OFFSET_MS = 8 * 3_600_000;
+
+/** The active Similarweb collection cycle starts at midnight Taipei time on the configured day. */
+export function collectionCycle(now: Date, releaseDay = DEFAULT_SIMILARWEB_RELEASE_DAY) {
+  const local = new Date(now.getTime() + TAIPEI_OFFSET_MS);
+  const calendarMonth = local.toISOString().slice(0, 7).replace('-', '');
+  const monthsBack = local.getUTCDate() < releaseDay ? 1 : 0;
+  const startsAt = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() - monthsBack, releaseDay) - TAIPEI_OFFSET_MS);
+  return { month: shiftMonth(calendarMonth, -1 - monthsBack), startsAt, calendarMonth };
+}
+
+export function collectionMonth(config: Pick<RunConfig, 'targetMonth' | 'similarwebReleaseDay'>, now = new Date()) {
+  const { month, calendarMonth } = collectionCycle(now, config.similarwebReleaseDay);
+  if (config.targetMonth && config.targetMonth >= calendarMonth) throw Error('Collection target must be a past month');
+  return config.targetMonth ?? month;
 }
 
 /** Missing values stay unknown. A zero share or zero duration is still a reported value. */

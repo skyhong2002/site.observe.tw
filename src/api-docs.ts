@@ -480,7 +480,7 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'lastMonth',
         type: 'object',
-        desc: 'month：上個月（YYYYMM）；sampled、found：近一天（本月內）有流量回應的網域數，與其中已有這個月資料的數量；catchUpPerRun：缺這個月的網域每輪可補抓幾個（每輪上限乘以 found／sampled，至少 1）',
+        desc: 'month 為自動收集的目標月份（YYYYMM），預設台北時間每月 7 日切換。sampled 和 found 分別是當前收集週期內近一天有流量回應的網域數，以及其中已有目標月份資料的數量。catchUpPerRun 為每輪可補抓缺資料的網域數（每輪上限乘以 found／sampled，至少 1）。',
       },
       { name: 'watched', type: 'integer', desc: '追蹤中的網域數' },
       { name: 'due', type: 'integer', desc: '目前到期的網域數' },

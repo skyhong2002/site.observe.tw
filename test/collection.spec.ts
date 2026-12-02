@@ -58,11 +58,22 @@ describe('monthly collection fields', () => {
       coverageFields(100, [partial, { channels: { ...profile().channels }, countries: profile().countries, timeOnSite: 0 }]).missing,
     ).toEqual([]);
   });
-  it('derives the target for any month and validates a configured override', () => {
-    expect(collectionMonth(config(), new Date('2027-01-01T00:00:00Z'))).toBe('202612');
-    expect(collectionMonth({ ...config(), targetMonth: '202610' }, new Date('2027-01-01T00:00:00Z'))).toBe('202610');
+  it.each([
+    ['2026-12-01T00:00:00+08:00', '202610'],
+    ['2026-12-06T23:59:59+08:00', '202610'],
+    ['2026-12-07T00:00:00+08:00', '202611'],
+    ['2027-01-01T00:00:00+08:00', '202611'],
+    ['2027-01-07T00:00:00+08:00', '202612'],
+  ])('chooses the automatic target at %s', (date, month) => {
+    expect(collectionMonth(config(), new Date(date))).toBe(month);
+  });
+  it('accepts a configurable release day and validates fixed month overrides', () => {
+    const january = new Date('2027-01-01T00:00:00+08:00');
+    expect(collectionMonth(runConfig({ TRAFFIC_SIMILARWEB_RELEASE_DAY: '1' }), january)).toBe('202612');
+    expect(collectionMonth({ ...config(), targetMonth: '202612' }, january)).toBe('202612');
+    expect(() => runConfig({ TRAFFIC_SIMILARWEB_RELEASE_DAY: '29' })).toThrow('TRAFFIC_SIMILARWEB_RELEASE_DAY');
     expect(() => runConfig({ TRAFFIC_TARGET_MONTH: '202613' })).toThrow('Invalid TRAFFIC_TARGET_MONTH');
-    expect(() => collectionMonth({ ...config(), targetMonth: '202701' }, new Date('2027-01-01T00:00:00Z'))).toThrow('past month');
+    expect(() => collectionMonth({ ...config(), targetMonth: '202701' }, january)).toThrow('past month');
   });
 });
 
@@ -343,8 +354,13 @@ describe.skipIf(!url)('monthly collection database', () => {
     await watch('old.tw');
     await syncCollections(pool, config(), at);
     await save('old.tw', '202610', 100, null);
-    const december = new Date('2026-12-10T10:00:00Z');
+    const beforeRelease = new Date('2026-12-06T23:59:59+08:00');
+    await syncCollections(pool, config(), beforeRelease);
+    expect(await collectionMonths(pool, config(), beforeRelease)).toEqual(['202610']);
+    expect(await fetchPolicy(pool, config(), beforeRelease)).toMatchObject({ targetMonth: '202610' });
+    const december = new Date('2026-12-07T00:00:00+08:00');
     await syncCollections(pool, config(), december);
+    expect(await fetchPolicy(pool, config(), december)).toMatchObject({ targetMonth: '202611', waitingForMonth: true });
     await save('old.tw', '202611', 100);
     expect(await collectionMonths(pool, config(), december)).toEqual(['202611', '202610']);
     const old = await loadCollection(pool, config(), '202610', december);

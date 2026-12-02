@@ -1,4 +1,4 @@
-import { collectionMonth } from './collection.ts';
+import { collectionCycle, collectionMonth } from './collection.ts';
 import { collectorRatePolicy } from './collector-rate.ts';
 import { type Pool, rows } from './db.ts';
 import { backoffState, recoveryAllowance } from './provider-backoff.ts';
@@ -35,7 +35,7 @@ export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(
   const rate = await collectorRatePolicy(pool, config, now);
   config = { ...config, hourlyBudget: rate.hourlyBudget, minIntervalSeconds: rate.minIntervalSeconds };
   const { start, end } = utcWeek(now);
-  const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const { startsAt } = collectionCycle(now, config.similarwebReleaseDay);
   const target = collectionMonth(config, now);
   const scope = config.collectorNode ? ' AND node_id=?' : '';
   const scopeParams = config.collectorNode ? [config.collectorNode] : [];
@@ -44,7 +44,7 @@ export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(
     rows<{ used: number }>(pool, `SELECT COUNT(*) AS used FROM sends WHERE at >= ? AND at < ?${scope}`, [start, end, ...scopeParams]),
     rows<{ month: string | null }>(pool, 'SELECT MAX(month) AS month FROM traffic_months'),
     rows<{ month: string | null }>(pool, 'SELECT MAX(month) AS month FROM traffic_profiles'),
-    rows<{ at: Date | null }>(pool, `SELECT MAX(at) AS at FROM sends WHERE at >= ? AND at <= ?${scope}`, [monthStart, now, ...scopeParams]),
+    rows<{ at: Date | null }>(pool, `SELECT MAX(at) AS at FROM sends WHERE at >= ? AND at <= ?${scope}`, [startsAt, now, ...scopeParams]),
     initialPending === undefined
       ? rows<{ n: number }>(
           pool,

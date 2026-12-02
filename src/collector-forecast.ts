@@ -35,12 +35,19 @@ export async function collectorForecastStatus(
   distributed: NonNullable<Awaited<ReturnType<typeof distributedStatus>>>,
   candidates: Candidate[],
   now: Date,
+  releaseDay?: number,
 ) {
   const [claims, pending] = await Promise.all([
     rows<CollectorClaim>(pool, 'SELECT domain,node_id,until_at,affinity FROM collector_claims'),
     rows<{ domain: string; node_id: string | null }>(pool, "SELECT domain,node_id FROM sends WHERE outcome='pending'"),
   ]);
-  const forecasts = forecastCollectorRequests(distributed.policies, dueDomains(candidates, now, Infinity), claims, pending, now);
+  const forecasts = forecastCollectorRequests(
+    distributed.policies,
+    dueDomains(candidates, now, Infinity, releaseDay),
+    claims,
+    pending,
+    now,
+  );
   return {
     ...distributed,
     policies: distributed.policies.map((n) => ({ ...n, nextRequest: forecasts.get(n.node) ?? null })),

@@ -975,7 +975,7 @@ export function lineChart(
 const DUE_LABEL: Record<string, string> = {
   new: '新網域，還沒抓過',
   refresh: '本月還沒更新',
-  'catch-up': '還缺上個月的資料',
+  'catch-up': '還缺目標月份的資料',
   lookup: '單次查詢',
   collection: '月份資料缺漏',
 };

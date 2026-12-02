@@ -7,7 +7,7 @@ import { parseShare, parseVisits, recentMonths } from '../src/manual.ts';
 import { ranking, type SiteMonth, topicSummary } from '../src/metrics.ts';
 import { categoryLabel, channelTiles, similarwebSection, watchPage, whoSlot } from '../src/pages.ts';
 import { lookupStatus } from '../src/requests.ts';
-import { type Candidate, catchUpQuota, dueDomains, previousMonth, runConfig } from '../src/scheduler.ts';
+import { type Candidate, catchUpQuota, dueDomains, runConfig } from '../src/scheduler.ts';
 import { readMonthTab, readMonthTabs, readWorkbook } from '../src/sheet.ts';
 import { publicDomain, searchShare, swContext } from '../src/similarweb.ts';
 import { fetchQueue } from '../src/status.ts';
@@ -30,7 +30,7 @@ const candidate = (domain: string, over: Partial<Candidate> = {}): Candidate => 
 describe('dueDomains', () => {
   it('orders never tried first, then missing last month, each group by requester priority, then the oldest success', () => {
     const t = now.getTime();
-    const month = previousMonth(now);
+    const month = '202609';
     const due = dueDomains(
       [
         candidate('sheet-old.tw', { tier: 2, lastSuccess: t - 40 * DAY, lastAttempt: t - 40 * DAY, latestProfile: month }),
@@ -54,9 +54,8 @@ describe('dueDomains', () => {
     const t = now.getTime();
     const due = dueDomains(
       [
-        candidate('fresh.tw', { lastSuccess: t - DAY, lastAttempt: t - DAY, latestProfile: previousMonth(now) }),
-        // Fetched on the 1st: not due again until next month, however long ago that was.
-        candidate('this-month.tw', { lastSuccess: t - 20 * DAY, lastAttempt: t - 20 * DAY, latestProfile: previousMonth(now) }),
+        candidate('fresh.tw', { lastSuccess: t - DAY, lastAttempt: t - DAY, latestProfile: '202609' }),
+        candidate('this-cycle.tw', { lastSuccess: t - 14 * DAY, lastAttempt: t - 14 * DAY, latestProfile: '202609' }),
         candidate('backoff.tw', { nextAttempt: t + DAY }),
         candidate('answered.tw', { watched: false, pendingSince: null }),
       ],
@@ -65,15 +64,13 @@ describe('dueDomains', () => {
     expect(due).toEqual([]);
   });
 
-  it('brings every watched domain due together on the 1st of the month', () => {
-    const first = new Date('2026-11-01T00:35:00Z');
+  it('brings watched domains due when the release day starts in Taipei', () => {
+    const first = new Date('2026-11-07T00:00:00+08:00');
     const t = first.getTime();
-    const late = { lastSuccess: t - DAY, lastAttempt: t - DAY, latestProfile: previousMonth(now) };
-    const due = dueDomains(
-      [candidate('a.tw', late), candidate('b.tw', { ...late, lastSuccess: t - 25 * DAY, lastAttempt: t - 25 * DAY, tier: 1 })],
-      first,
-    );
-    expect(due).toEqual(['a.tw', 'b.tw']);
+    const late = { lastSuccess: t - DAY, lastAttempt: t - DAY, latestProfile: '202609' };
+    const watched = [candidate('a.tw', late), candidate('b.tw', { ...late, lastSuccess: t - 25 * DAY, tier: 1 })];
+    expect(dueDomains(watched, new Date(t - 1))).toEqual([]);
+    expect(dueDomains(watched, first)).toEqual(['a.tw', 'b.tw']);
   });
 
   it('keeps only the catch-up quota of the domains missing last month', () => {
@@ -106,7 +103,7 @@ describe('dueDomains', () => {
       [
         candidate('a.tw'),
         candidate('b.tw'),
-        candidate('c.tw', { lastSuccess: t - 25 * DAY, lastAttempt: t - 25 * DAY, latestProfile: previousMonth(now) }),
+        candidate('c.tw', { lastSuccess: t - 25 * DAY, lastAttempt: t - 25 * DAY, latestProfile: '202609' }),
       ],
       config,
       null,

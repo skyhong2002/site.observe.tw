@@ -121,17 +121,18 @@ describe.skipIf(!url)('with a database', () => {
       { month: '202608', visits: 1_100_000 },
       { month: '202609', visits: 1_200_000 },
     ]);
-    // Both answers had 202609, last month on 10/21; a day later they no longer count, and in November they lack 202610.
+    // Both answers had 202609 and age out of the sample before the target rolls forward.
     expect(await lastMonthShare(pool, new Date('2026-10-21T12:00:00Z'))).toEqual({ month: '202609', sampled: 2, found: 2 });
     expect(await lastMonthShare(pool, new Date('2026-10-23T12:00:00Z'))).toMatchObject({ sampled: 0 });
-    expect(await lastMonthShare(pool, new Date('2026-11-01T00:30:00Z'))).toMatchObject({ month: '202610', sampled: 0 });
+    expect(await lastMonthShare(pool, new Date('2026-11-01T00:30:00Z'))).toMatchObject({ month: '202609', sampled: 0 });
+    expect(await lastMonthShare(pool, new Date('2026-11-07T00:00:00+08:00'))).toMatchObject({ month: '202610', sampled: 0 });
     // Fetched domains are fresh now; only the sheet one is left.
     const second = fakeFetch();
     await run(pool, second.request, 5);
     expect(second.sent).toEqual(['s.com.tw']);
   });
 
-  it('fetches a watched domain again once a month, starting on the 1st', async () => {
+  it('fetches a watched domain again once a month, starting on the release day', async () => {
     await pool.query("INSERT INTO watches (requester, domain, kind, requested_at) VALUES ('tag', 'monthly.tw', 'watch', ?)", [
       new Date('2026-10-01T00:00:00Z'),
     ]);
@@ -146,7 +147,8 @@ describe.skipIf(!url)('with a database', () => {
     };
     expect(await at('2026-10-15T10:00:00Z')).toEqual(['monthly.tw']);
     expect(await at('2026-10-31T10:00:00Z')).toEqual([]);
-    expect(await at('2026-11-01T01:00:00Z')).toEqual(['monthly.tw']);
+    expect(await at('2026-11-01T01:00:00Z')).toEqual([]);
+    expect(await at('2026-11-07T00:00:00+08:00')).toEqual(['monthly.tw']);
   });
 
   it('stops at a refusal and sends nothing during the cooldown', async () => {
@@ -292,9 +294,9 @@ describe.skipIf(!url)('with a database', () => {
       ['a.tw', 'b.tw'].map((domain) => [domain, new Date('2026-10-21T10:00:00Z')]),
     ]);
     await pool.query('INSERT INTO sends (domain, at, outcome) VALUES ?', [
-      Array.from({ length: 106 }, () => ['used.tw', new Date('2026-11-05T07:35:00Z'), 'ok']),
+      Array.from({ length: 106 }, () => ['used.tw', new Date('2026-11-07T07:35:00Z'), 'ok']),
     ]);
-    let at = new Date('2026-11-06T08:00:00Z');
+    let at = new Date('2026-11-08T08:00:00Z');
     const options = { config, only: ['a.tw', 'b.tw'], now: () => at, pauseMs: 0 };
     expect(await fetchPolicy(pool, config, at)).toMatchObject({
       reason: null,
@@ -307,13 +309,13 @@ describe.skipIf(!url)('with a database', () => {
     const first = fakeFetch();
     expect(await runOnce(pool, { ...options, request: first.request })).toMatchObject({ sent: 1 });
     const second = fakeFetch();
-    at = new Date('2026-11-06T09:00:00Z');
+    at = new Date('2026-11-08T09:00:00Z');
     expect(await runOnce(pool, { ...options, request: second.request })).toMatchObject({
       skipped: expect.stringContaining('next probe'),
     });
     expect(second.sent).toEqual([]);
     expect(await fetchProblems(pool, config, at)).toEqual([]);
-    at = new Date('2026-11-07T08:00:00Z');
+    at = new Date('2026-11-09T08:00:00Z');
     const third = fakeFetch();
     expect(await runOnce(pool, { ...options, request: third.request })).toMatchObject({ sent: 1 });
     await pool.query("UPDATE traffic_profiles SET month = '202610'");

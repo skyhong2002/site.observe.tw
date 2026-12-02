@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { load } from 'cheerio';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
+import { collectionMonth } from '../src/collection.ts';
 import { createContributorPayload, saveContributorPayload } from '../src/contributor.ts';
 import { completeContributorJob, type JobResult } from '../src/contributor-jobs.ts';
 import { recoverContributorRefusals } from '../src/contributor-recovery.ts';
@@ -11,12 +12,12 @@ import { createPool, migrate, type Pool, rows } from '../src/db.ts';
 import { localCollectorStatus } from '../src/local-collector-status.ts';
 import { statusPage } from '../src/pages.ts';
 import { recentRequestDiagnostics } from '../src/request-diagnostics.ts';
-import { previousMonth, runConfig, runOnce } from '../src/scheduler.ts';
+import { runConfig, runOnce } from '../src/scheduler.ts';
 import { serviceStatus } from '../src/status.ts';
 
 const url = process.env.TRAFFIC_TEST_DB_URL;
 const token = `cn1:sky-mini:${'x'.repeat(43)}`;
-const month = previousMonth(new Date());
+const month = collectionMonth(runConfig({}));
 const fixture = (domain: string) => ({
   SiteName: domain,
   EstimatedMonthlyVisits: { [`${month.slice(0, 4)}-${month.slice(4)}-01`]: 123456 },

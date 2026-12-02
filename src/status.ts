@@ -51,7 +51,7 @@ export function fetchQueue(
   const cadence = config.minIntervalSeconds ? config.minIntervalSeconds * 1000 : HOUR;
   if (config.minIntervalSeconds) first.setTime(Math.ceil(Math.max(now.getTime(), cooling?.getTime() ?? 0) / cadence) * cadence);
   const perRun = policy?.maxPerRun ?? config.budget;
-  const due = dueQueue(candidates, now, share ? catchUpQuota(share, config.budget) : Infinity);
+  const due = dueQueue(candidates, now, share ? catchUpQuota(share, config.budget) : Infinity, config.similarwebReleaseDay);
   const initial = due.filter((c) => !c.lastAttempt).length;
   return due.map((c, i) => ({
     domain: c.domain,
@@ -85,7 +85,7 @@ export async function loadQueue(pool: Pool, config: RunConfig, now = new Date())
   const [candidates, cooling, share, refused, policy] = await Promise.all([
     loadCandidates(pool, config, now),
     coolingDown(pool, config, now),
-    lastMonthShare(pool, now),
+    lastMonthShare(pool, now, config.similarwebReleaseDay),
     refusedSince(pool),
     fetchPolicy(pool, config, now),
   ]);
@@ -133,7 +133,7 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     ]),
     loadCandidates(pool, config, now),
     coolingDown(pool, config, now),
-    lastMonthShare(pool, now),
+    lastMonthShare(pool, now, config.similarwebReleaseDay),
     refusedSince(pool),
     fetchPolicy(pool, config, now),
     config.collectionEnabled ? loadCollection(pool, config, collectionMonth(config, now), now) : null,
@@ -155,7 +155,9 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     contributorStatus(pool, now, config),
   ]);
   const distributedState = await distributedStatus(pool, config, now);
-  const distributed = distributedState ? await collectorForecastStatus(pool, distributedState, candidates, now) : null;
+  const distributed = distributedState
+    ? await collectorForecastStatus(pool, distributedState, candidates, now, config.similarwebReleaseDay)
+    : null;
   const activePolicies = distributed?.policies.filter((p) => p.enabled);
   const usable = activePolicies?.filter((p) => !p.gate);
   const effectivePolicy =
