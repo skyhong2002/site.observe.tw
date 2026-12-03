@@ -302,10 +302,12 @@ export function techDomainPage(
   const stat = (label: string, value: string, sub = '') =>
     `<div><span>${label}</span><b>${value || '—'}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
   const mail = record?.dnsMail;
-  const mailSection = mail?.providers.length
+  const names = mailNames(mail ?? null);
+  const mailSummary = names ? `公開 DNS 的 MX 紀錄指向 ${html(names)}。` : '這次 MX 查詢未辨識出 Google 或 Microsoft 365 的收信主機。';
+  const mailSection = mail
     ? section(
         'DNS 郵件線索',
-        `<p class="body">公開 DNS 的 MX 紀錄指向 ${html(mailNames(mail))}。</p><p class="note">${tw(mail.checkedAt)} 查詢；可能另有其他收信主機。這不是首頁偵測的結果。</p>`,
+        `<p class="body">${mailSummary}</p><p class="note">${tw(mail.checkedAt)} 查詢${names ? '；可能另有其他收信主機' : ''}。這不是首頁偵測的結果。</p>`,
       )
     : '';
   const body = record

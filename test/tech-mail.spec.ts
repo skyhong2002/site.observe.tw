@@ -1,5 +1,8 @@
+import { load } from 'cheerio';
 import { describe, expect, it, vi } from 'vitest';
-import { lookupDnsMail } from '../src/tech-mail.ts';
+import { tw } from '../src/pages.ts';
+import { type DnsMail, lookupDnsMail } from '../src/tech-mail.ts';
+import { techDomainPage } from '../src/tech-pages.ts';
 import { scanDomain } from '../src/tech-scan.ts';
 import { compileVocabulary } from '../src/wappalyzer.ts';
 
@@ -57,5 +60,33 @@ describe('MX mail evidence', () => {
       dnsMail: result,
     });
     expect(lookup).toHaveBeenCalledExactlyOnceWith('customer.tw');
+  });
+
+  it('shows the time of a completed MX lookup even when no provider matches', async () => {
+    const domain = 'customer.tw';
+    const rules = compileVocabulary({}, 'test', {});
+    const blocked = async () => ({ url: `https://${domain}/`, status: 403, html: '<html></html>', headers: {} });
+    const attemptedAt = new Date('2026-11-26T13:00:00Z');
+    const render = async (dnsMail: DnsMail | null) => {
+      const scan = await scanDomain(domain, rules, blocked, attemptedAt, undefined, async () => dnsMail);
+      const page = techDomainPage(
+        domain,
+        null,
+        { ...scan, domain, lastAttemptAt: scan.at, observedAt: null, origin: 'traffic', dnsMail: scan.dnsMail ?? null },
+        true,
+        { signedIn: false, loginEnabled: false },
+      );
+      const $ = load(page);
+      return $('h2')
+        .filter((_, heading) => $(heading).text() === 'DNS 郵件線索')
+        .parent()
+        .text();
+    };
+
+    const unmatched = await render({ checkedAt: result.checkedAt, providers: [] });
+    expect(unmatched).toContain('這次 MX 查詢未辨識出 Google 或 Microsoft 365 的收信主機。');
+    expect(unmatched).toContain(`${tw(result.checkedAt)} 查詢`);
+    expect(await render({ ...result, providers: [...result.providers] })).toContain('公開 DNS 的 MX 紀錄指向 Google、Microsoft 365。');
+    expect(await render(null)).toBe('');
   });
 });
