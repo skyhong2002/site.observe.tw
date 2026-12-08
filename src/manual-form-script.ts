@@ -3,12 +3,20 @@ export const MANUAL_FORM_SCRIPT = `<script>
 (() => {
   const form = document.querySelector('.manual-form');
   const month = form.elements.namedItem('month');
+  const picker = document.getElementById('manual-month-picker');
+  const otherMonth = picker.elements.namedItem('month');
   const fields = [...form.querySelectorAll('input[name], textarea[name]')];
   const status = document.getElementById('manual-draft-status');
   const discard = document.getElementById('manual-discard');
   const prefix = 'manual-draft:' + form.getAttribute('action') + ':';
   const drafts = new Map();
   let active = month.value, submitting = false, storageOK = true, reviewPending = false;
+  const ensureMonth = (value) => {
+    const current = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Taipei' }).slice(0, 7).replace('-', '');
+    if (typeof value !== 'string' || !/^20\\d{2}(0[1-9]|1[0-2])$/.test(value) || value >= current) return false;
+    if (![...month.options].some((option) => option.value === value)) month.add(new Option(value.slice(0, 4) + '/' + value.slice(4), value));
+    return true;
+  };
   const read = (key) => {
     if (drafts.has(key)) return drafts.get(key);
     try { return JSON.parse(sessionStorage.getItem(prefix + key)); }
@@ -38,6 +46,7 @@ export const MANUAL_FORM_SCRIPT = `<script>
   const fill = (draft) => {
     for (const field of fields) field.value = draft && typeof draft[field.name] === 'string'
       ? draft[field.name] : (option()?.dataset[field.name.toLowerCase()] ?? '');
+    otherMonth.value = active.slice(0, 4) + '-' + active.slice(4);
     notify(Boolean(draft));
     form.dispatchEvent(new Event('manual:values-changed'));
   };
@@ -60,8 +69,8 @@ export const MANUAL_FORM_SCRIPT = `<script>
     remember();
     document.getElementById('manual-error')?.focus();
   } else {
-    const selected = form.dataset.completedMonth || read('selected');
-    if ([...month.options].some((o) => o.value === selected)) month.value = selected;
+    const selected = form.dataset.completedMonth || form.dataset.selectedMonth || read('selected');
+    if (ensureMonth(selected)) month.value = selected;
     active = month.value;
     fill(read(active));
   }
@@ -74,6 +83,23 @@ export const MANUAL_FORM_SCRIPT = `<script>
     for (const field of form.querySelectorAll('[aria-invalid]')) field.removeAttribute('aria-invalid');
     fill(read(active));
     write('selected', active);
+    const url = new URL(window.location.href);
+    url.searchParams.set('month', active);
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+  });
+  form.addEventListener('manual:select-month', (event) => {
+    const selected = event.detail.month;
+    if (!ensureMonth(selected)) return;
+    if (selected !== month.value) {
+      month.value = selected;
+      month.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    event.detail.accepted = true;
+  });
+  picker.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const selection = { month: otherMonth.value.replace('-', ''), accepted: false };
+    form.dispatchEvent(new CustomEvent('manual:select-month', { detail: selection }));
   });
   discard.addEventListener('click', () => {
     if (!confirm('放棄這個月份尚未儲存的草稿？')) return;

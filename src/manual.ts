@@ -129,11 +129,39 @@ export function manualProfile(
     ...details,
     month: entry.month,
     source: 'manual',
+    countries:
+      entry.taiwanShare === null
+        ? details.countries
+        : [{ code: 'TW', share: entry.taiwanShare }, ...details.countries.filter((country) => country.code !== 'TW')].sort(
+            (a, b) => b.share - a.share,
+          ),
     channels: {
       ...entry.channels,
       ...(entry.searchShare === null ? {} : { SearchOrganic: entry.searchShare }),
       ...(entry.aiShare === null ? {} : { GenAi: entry.aiShare }),
     },
+  };
+}
+
+/** Automatic values take precedence; manual values fill missing fields in the same month. */
+export function mergeManualProfile(automatic: TrafficProfile | undefined, entry: ManualMonth | undefined): TrafficProfile | undefined {
+  if (!entry) return automatic;
+  const manual = manualProfile(entry);
+  if (!automatic) return manual;
+  return {
+    ...automatic,
+    channels: { ...manual.channels, ...automatic.channels },
+    countries: [...new Map([...manual.countries, ...automatic.countries].map((country) => [country.code, country])).values()].sort(
+      (a, b) => b.share - a.share,
+    ),
+    bounceRate: automatic.bounceRate ?? manual.bounceRate,
+    pagesPerVisit: automatic.pagesPerVisit ?? manual.pagesPerVisit,
+    timeOnSite: automatic.timeOnSite ?? manual.timeOnSite,
+    globalRank: automatic.globalRank ?? manual.globalRank,
+    countryRank: automatic.countryRank ?? manual.countryRank,
+    categoryRank: automatic.categoryRank ?? manual.categoryRank,
+    desktopChannels: automatic.desktopChannels ?? manual.desktopChannels,
+    breakdowns: automatic.breakdowns ?? manual.breakdowns,
   };
 }
 
@@ -184,6 +212,17 @@ export function recentMonths(now = new Date(), count = 3) {
     const d = new Date(Date.UTC(y, m - 2 - i, 1));
     return `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
   });
+}
+
+export function validManualMonth(month: string, now = new Date()) {
+  return /^20\d{2}(0[1-9]|1[0-2])$/.test(month) && month <= recentMonths(now, 1)[0];
+}
+
+/** Accept the native month picker's YYYY-MM and stored YYYYMM values. */
+export function parseManualMonth(value: unknown, now = new Date()) {
+  const month = String(value ?? '').replace(/^(20\d{2})-(0[1-9]|1[0-2])$/, '$1$2');
+  if (!validManualMonth(month, now)) throw new ManualInputError('請選擇已結束的月份。', 'month');
+  return month;
 }
 
 const UNITS: Record<string, number> = { K: 1e3, M: 1e6, B: 1e9 };
@@ -253,6 +292,7 @@ type Entry = Pick<ManualMonth, 'domain' | 'month' | 'visits' | 'details' | 'chan
 /** Saves one month, or removes it when `entry` is null; every change is logged with its previous value. */
 export async function setManualMonth(pool: Pool, email: string, domain: string, month: string, entry: Entry | null) {
   if (!/^20\d{2}(0[1-9]|1[0-2])$/.test(month)) throw new EditError('月份不正確。');
+  if (entry && !validManualMonth(month)) throw new ManualInputError('請選擇已結束的月份。', 'month');
   const conn: PoolConnection = await pool.getConnection();
   try {
     await conn.beginTransaction();

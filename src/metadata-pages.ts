@@ -1,4 +1,13 @@
-import { type ManualMonth, manualChannels, manualDesktopChannels, manualDetailFields, manualDetailValues, proUrl } from './manual.ts';
+import {
+  type ManualMonth,
+  manualChannels,
+  manualDesktopChannels,
+  manualDetailFields,
+  manualDetailValues,
+  proUrl,
+  recentMonths,
+  validManualMonth,
+} from './manual.ts';
 import { breakdownFields, breakdownTotals } from './manual-breakdowns.ts';
 import { MANUAL_FORM_SCRIPT } from './manual-form-script.ts';
 import { OCR_IMPORTER, OCR_STYLE } from './manual-ocr.ts';
@@ -149,7 +158,14 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
   const d = form.draft ?? {};
   const byMonth = new Map(form.months.map((m) => [m.month, m]));
   const selected = d.month ?? form.selectedMonth;
-  const month = selected && form.choices.includes(selected) ? selected : form.choices[0];
+  const choices = [...new Set([...form.choices, ...byMonth.keys(), ...(selected ? [selected] : [])])]
+    .filter((month) => validManualMonth(month))
+    .sort()
+    .reverse();
+  // Keep rejected months attached to their own values, including malformed submissions.
+  if (form.draft && !choices.includes(d.month ?? '')) choices.unshift(d.month ?? '');
+  const month = selected && choices.includes(selected) ? selected : choices[0];
+  const latestMonth = recentMonths()[0];
   const invalid = (key: string) => (form.errorFields?.includes(key) ? ' aria-invalid="true" aria-describedby="manual-error"' : '');
   // A month already entered starts filled in, so correcting it is just editing the numbers.
   const saved = byMonth.get(month);
@@ -165,7 +181,7 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
     .reverse()
     .map(
       (m) =>
-        `<tr><td class="l" data-v="${m.month}">${monthLabel(m.month)}</td><td class="num" data-v="${m.visits}">${vol(m.visits / 1e6)}</td><td class="num">${percent(m.searchShare, 2)}</td><td class="num">${percent(m.aiShare, 2)}</td><td class="num">${percent(m.taiwanShare, 2)}</td>${manualChannels.map(([key]) => `<td class="num">${percent(m.channels[key] ?? null, 2)}</td>`).join('')}<td class="l"><span class="site-identity"><span>${html(m.updatedBy)}</span><span class="site-domain">${html(new Date(m.updatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, dateStyle: 'short', timeStyle: 'short' }))}</span></span></td><td><form class="inline" method="post" action="/site/${html(site.domain)}/manual/" onsubmit="return confirm('刪除 ${monthLabel(m.month)} 的補登數字？')"><input type="hidden" name="month" value="${m.month}"><input type="hidden" name="action" value="delete"><button type="submit" class="quiet">刪除</button></form></td></tr>`,
+        `<tr><td class="l" data-v="${m.month}"><a href="/site/${html(site.domain)}/manual/?month=${m.month}">${monthLabel(m.month)}</a></td><td class="num" data-v="${m.visits}">${vol(m.visits / 1e6)}</td><td class="num">${percent(m.searchShare, 2)}</td><td class="num">${percent(m.aiShare, 2)}</td><td class="num">${percent(m.taiwanShare, 2)}</td>${manualChannels.map(([key]) => `<td class="num">${percent(m.channels[key] ?? null, 2)}</td>`).join('')}<td class="l"><span class="site-identity"><span>${html(m.updatedBy)}</span><span class="site-domain">${html(new Date(m.updatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, dateStyle: 'short', timeStyle: 'short' }))}</span></span></td><td><form class="inline" method="post" action="/site/${html(site.domain)}/manual/" onsubmit="return confirm('刪除 ${monthLabel(m.month)} 的補登數字？')"><input type="hidden" name="month" value="${m.month}"><input type="hidden" name="action" value="delete"><button type="submit" class="quiet">刪除</button></form></td></tr>`,
     )
     .join('');
   const savedData = (m: string) => {
@@ -185,6 +201,9 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
 <link rel="stylesheet" href="${OCR_STYLE}">
 <section class="block manual-workspace">
 <div class="manual-intro"><div><h2>上傳截圖，對照填寫</h2><p class="note">選圖後自動填入右側；對照原圖、修改，然後儲存。</p></div><a href="${html(proUrl(site.domain))}" rel="noopener">開啟 Similarweb ↗</a></div>
+<form id="manual-month-picker" class="manual-month-picker" method="get" action="/site/${html(site.domain)}/manual/">
+<label for="manual-other-month">其他月份</label><input id="manual-other-month" type="month" name="month" min="2000-01" max="${latestMonth.slice(0, 4)}-${latestMonth.slice(4)}" value="${validManualMonth(month) ? `${month.slice(0, 4)}-${month.slice(4)}` : ''}" required><button type="submit" class="quiet">切換月份</button>
+</form>
 <div class="manual-columns">
 <section id="manual-import" class="manual-import" data-domain="${html(site.domain)}" aria-labelledby="manual-import-heading">
 <div class="ocr-upload" data-dropzone><div><h3 id="manual-import-heading">原始截圖</h3><p class="note">同一網站、同一月份 · 可一次多選，最多 4 張</p></div><label class="ocr-choose" for="manual-screenshots">＋ 加入截圖（可多選）</label><input type="file" id="manual-screenshots" aria-label="加入截圖" accept="image/png,image/jpeg,image/webp" multiple></div>
@@ -194,11 +213,11 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
 <details class="ocr-help"><summary>使用說明</summary><p>可加入概況、國家或流量來源截圖。點右側欄位會在左側顯示對應位置。Desktop Only 只填入桌面限定欄位；已有內容與手動修改會保留。</p><p>${free}。${needed ? '沒有估算的月份可在這裡補登。' : '免費資料有估算的月份仍優先使用免費資料。'}</p></details>
 <noscript><p>截圖辨識需要 JavaScript，也可以直接在表單手動補登。</p></noscript>
 </section>
-<form class="form manual-form" method="post" action="/site/${html(site.domain)}/manual/" data-has-error="${Boolean(form.error)}" data-completed-month="${html(form.completedMonth ?? '')}">
-<div class="manual-form-title"><h3>補登資料</h3><div class="manual-header-actions"><div class="field manual-month-field"><label for="manual-month">月份</label><select id="manual-month" name="month"${invalid('month')}>${form.choices
+<form class="form manual-form" method="post" action="/site/${html(site.domain)}/manual/" data-has-error="${Boolean(form.error)}" data-selected-month="${html(form.selectedMonth ?? '')}" data-completed-month="${html(form.completedMonth ?? '')}">
+<div class="manual-form-title"><h3>補登資料</h3><div class="manual-header-actions"><div class="field manual-month-field"><label for="manual-month">月份</label><select id="manual-month" name="month"${invalid('month')}>${choices
       .map(
         (m) =>
-          `<option value="${m}"${m === month ? ' selected' : ''}${savedData(m)}>${monthLabel(m)}${byMonth.has(m) ? '（已補登）' : ''}</option>`,
+          `<option value="${html(m)}"${m === month ? ' selected' : ''}${savedData(m)}>${validManualMonth(m) ? monthLabel(m) : `${html(m) || '未選擇月份'}（月份不正確）`}${byMonth.has(m) ? '（已補登）' : ''}</option>`,
       )
       .join(
         '',

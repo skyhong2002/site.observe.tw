@@ -19,10 +19,15 @@ async function run(check: (page: Page, context: BrowserContext, nonGet: string[]
   const app = Fastify();
   registerManualOcr(app);
   app.get('/style.css', async (_, reply) => reply.type('text/css').send(STYLE));
-  app.get('/site/s3.com.tw/manual/', async (_, reply) =>
+  app.get<{ Querystring: { month?: string } }>('/site/s3.com.tw/manual/', async (request, reply) =>
     reply
       .type('text/html')
-      .send(manualPage({ domain: 's3.com.tw', name: '小三美日' }, { months: [], choices: ['202610', '202609'], free: [] })),
+      .send(
+        manualPage(
+          { domain: 's3.com.tw', name: '小三美日' },
+          { months: [], choices: ['202610', '202609'], free: [], selectedMonth: request.query.month },
+        ),
+      ),
   );
   const origin = await app.listen({ host: '127.0.0.1', port: 0 });
   const browser = await chromium.launch({ headless: true });
@@ -171,6 +176,34 @@ it.skipIf(!available)('switches to the screenshot month while preserving the out
     await page.locator('#manual-month').selectOption('202609');
     expect(await page.locator('#manual-visits').inputValue()).toBe('777K');
   }, stock);
+});
+
+it.skipIf(!available)('imports an older screenshot month and restores its draft after reloading', async () => {
+  await run(
+    async (page) => {
+      await page.locator('#manual-visits').fill('777K');
+      await recognize(page);
+      expect(await page.locator('#manual-month').inputValue()).toBe('201901');
+      expect(await page.locator('#manual-visits').inputValue()).toBe('29.54M');
+      await page.locator('#manual-other-month').fill('2020-03');
+      await page.getByRole('button', { name: '切換月份', exact: true }).click();
+      expect(await page.locator('#manual-month').inputValue()).toBe('202003');
+      expect(await page.locator('#manual-visits').inputValue()).toBe('');
+      await page.locator('#manual-visits').fill('500K');
+      page.on('dialog', (dialog) => dialog.accept());
+      await page.reload();
+      expect(await page.locator('#manual-month').inputValue()).toBe('202003');
+      expect(await page.locator('#manual-visits').inputValue()).toBe('500K');
+      await page.locator('#manual-other-month').fill('2019-01');
+      await page.getByRole('button', { name: '切換月份', exact: true }).click();
+      expect(await page.locator('#manual-visits').inputValue()).toBe('29.54M');
+      await page.locator('#manual-month').selectOption('202610');
+      expect(await page.locator('#manual-visits').inputValue()).toBe('777K');
+      await page.setViewportSize({ width: 390, height: 844 });
+      expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
+    },
+    Object.fromEntries(Object.entries(stock).map(([size, value]) => [size, value.replace(/0ct2026/g, 'Jan2019')])),
+  );
 });
 
 it.skipIf(!available)('validates corrected values immediately and never implicitly submits from country editing', async () => {

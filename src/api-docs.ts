@@ -247,7 +247,7 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'profile',
         type: 'object | null',
-        desc: '最新月份組成（免費估算優先，否則平台補登，source=manual）：month、countries（前 5 名 code、share）、channels（Direct、SearchOrganic、SearchPaid、SocialOrganic、SocialPaid、Referrals、Mail、DisplayAds、GenAi、Affiliate 的占比）、bounceRate、pagesPerVisit、timeOnSite（秒）、globalRank、countryRank、categoryRank',
+        desc: '最新月份組成（各欄免費資料優先，缺值由同月份平台補登補足；組成全由人工補登時 source=manual）：month、countries（code、share）、channels（Direct、SearchOrganic、SearchPaid、SocialOrganic、SocialPaid、Referrals、Mail、DisplayAds、GenAi、Affiliate 的占比）、bounceRate、pagesPerVisit、timeOnSite（秒）、globalRank、countryRank、categoryRank。未知渠道不補零。',
       },
       {
         name: 'manualProfiles',

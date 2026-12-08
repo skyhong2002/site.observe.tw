@@ -1,10 +1,10 @@
 import { communityProfile, contributorTrust, loadCommunity } from './contributor.ts';
 import { loadCrowd, shownTags } from './crowd.ts';
 import { type Pool, rows } from './db.ts';
-import { loadManualMonths, manualProfile } from './manual.ts';
+import { loadManualMonths, mergeManualProfile } from './manual.ts';
 import { loadMetadata } from './metadata.ts';
 import { divisorOf, siteName } from './sheet.ts';
-import { aiShare, estimated, searchShare, type TrafficChannel, type TrafficProfile, taiwanShare, trafficChannels } from './similarweb.ts';
+import { aiShare, estimated, searchShare, type TrafficChannel, type TrafficProfile, taiwanShare } from './similarweb.ts';
 import { latestTopics } from './tags.ts';
 import { estimateTaiwanShare, type TaiwanBasis, taiwanVisits } from './taiwan-estimate.ts';
 
@@ -132,16 +132,11 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
   const pick = (domain: string, m: string) => {
     const sw = visits.get(`${domain} ${m}`);
     const sh = sheetRow.get(`${domain} ${m}`);
-    const p = sw === undefined ? undefined : profile.get(`${domain} ${m}`);
-    // Without a Similarweb estimate, a month entered from its platform comes before the sheet.
-    const hand = sw === undefined ? manual.get(`${domain} ${m}`) : undefined;
+    const automatic = sw === undefined ? undefined : profile.get(`${domain} ${m}`);
+    const hand = manual.get(`${domain} ${m}`);
     const contribution = sw === undefined && !hand ? communityRows.get(`${domain} ${m}`) : undefined;
     const cp = contribution ? communityProfile(contribution) : undefined;
-    const fallback = {
-      search: hand ? hand.searchShare : cp ? (cp.channels?.SearchOrganic ?? null) : (sh?.search_share ?? null),
-      ai: hand ? hand.aiShare : cp ? (cp.channels?.GenAi ?? null) : (sh?.ai_share ?? null),
-      taiwan: hand ? hand.taiwanShare : cp ? (cp.countries?.find((c) => c.code === 'TW')?.share ?? null) : (sh?.taiwan_share ?? null),
-    };
+    const p = mergeManualProfile(automatic, hand) ?? cp;
     return {
       visits:
         sw ??
@@ -159,11 +154,7 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
               : sh?.visits != null
                 ? ('sheet' as const)
                 : null,
-      channels: p
-        ? Object.fromEntries(trafficChannels.map((key) => [key, p.channels[key] ?? 0]))
-        : hand
-          ? manualProfile(hand).channels
-          : (cp?.channels ?? null),
+      channels: p?.channels ?? null,
       provenance: contribution
         ? {
             sourceNode: contribution.sourceNode,
@@ -173,11 +164,11 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
             trustScore: contributorTrust()[contribution.sourceNode],
           }
         : null,
-      search: p ? searchShare(p) : fallback.search,
-      ai: p ? aiShare(p) : fallback.ai,
-      taiwan: p ? taiwanShare(p) : fallback.taiwan,
+      search: p ? searchShare(p) : (sh?.search_share ?? null),
+      ai: p ? aiShare(p) : (sh?.ai_share ?? null),
+      taiwan: p ? taiwanShare(p) : (sh?.taiwan_share ?? null),
       // A hand-entered country list may be partial, so do not use it as a top-five bound.
-      countries: p ? p.countries : null,
+      countries: automatic?.countries ?? null,
     };
   };
   const out: SiteMonth[] = [];

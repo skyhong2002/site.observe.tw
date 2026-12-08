@@ -1,3 +1,4 @@
+import { load } from 'cheerio';
 import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
 import { cleanTag, resolveTags, voterOf } from '../src/crowd.ts';
@@ -545,7 +546,7 @@ describe('crowd tags', () => {
 });
 
 describe('Similarweb composition', () => {
-  it('names categories in plain words and shows every channel and country', () => {
+  it('names categories in plain words and shows reported channels and countries', () => {
     expect(categoryLabel('Finance/Investing')).toBe('金融 › 投資');
     expect(categoryLabel('Health/Health')).toBe('健康');
     expect(categoryLabel('Pets_and_Animals/Birds')).toBe('寵物與動物 › Birds');
@@ -557,7 +558,7 @@ describe('Similarweb composition', () => {
       profile: {
         month: '202609',
         countries: [{ code: 'TW', share: 0.9 }],
-        channels: { Direct: 0.5, SearchOrganic: 0.4, GenAi: 0.005 },
+        channels: { Direct: 0.5, SearchOrganic: 0.4, GenAi: 0.005, Affiliate: 0 },
         bounceRate: 0.5,
         pagesPerVisit: 2,
         timeOnSite: 125,
@@ -568,6 +569,7 @@ describe('Similarweb composition', () => {
     });
     for (const text of ['#1,000', '台灣排名', '新聞與媒體', '2 分 05 秒', '直接造訪', '約 5.000m', '0.50%', '聯盟行銷', '其他國家'])
       expect(html).toContain(text);
+    expect(html).not.toContain('電子郵件');
     expect(similarwebSection({ domain: 'x.tw', category: null, similarSites: [], months: [], profile: null })).toBe('');
   });
 
@@ -597,14 +599,16 @@ describe('Similarweb composition', () => {
 describe('channel tiles', () => {
   it('draws one tile per channel, largest share first, with the change in percentage points', () => {
     const html = channelTiles([
-      { month: '202609', shares: { Direct: 0.5, GenAi: 0.01 } },
-      { month: '202610', shares: { Direct: 0.4, GenAi: 0.03 } },
+      { month: '202609', shares: { Direct: 0.5, GenAi: 0.01, SocialOrganic: 0 } },
+      { month: '202610', shares: { Direct: 0.4, GenAi: 0.03, SocialOrganic: 0 } },
     ]);
     expect(html.match(/class="chart-box channel-tile/g)?.length).toBe(10);
     expect(html.indexOf('直接造訪')).toBeLessThan(html.indexOf('AI 工具'));
     expect(html).toContain('▼10.0 個百分點');
     expect(html).toContain('持平');
     expect(html).toContain('▲2.0 個百分點');
+    const tiles = load(html)('.channel-tile');
+    expect(tiles.filter((_, tile) => load(tile)('h3').text().includes('電子郵件')).text()).not.toContain('0.0%');
   });
 });
 

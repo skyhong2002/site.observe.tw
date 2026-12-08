@@ -26,6 +26,16 @@ function open(storage = new Map<string, string>(), overrides: Partial<ManualForm
     options: $('#manual-month option')
       .toArray()
       .map((el) => ({ value: $(el).attr('value'), dataset: $(el).data() })),
+    add: (option: { value: string; dataset: Record<string, unknown> }) => month.options.push(option),
+    dispatchEvent: (event: Event) => {
+      listeners.get(event.type)?.({ target: month });
+      return true;
+    },
+  };
+  const otherMonth = { value: String($('#manual-other-month').val()) };
+  const picker = {
+    elements: { namedItem: () => otherMonth },
+    addEventListener: (event: string, fn: Listener) => listeners.set('picker-' + event, fn),
   };
   const status = { textContent: '' };
   const discard = { hidden: true, addEventListener: (_event: string, fn: Listener) => listeners.set('discard', fn) };
@@ -36,12 +46,13 @@ function open(storage = new Map<string, string>(), overrides: Partial<ManualForm
     dataset: {
       hasError: $('.manual-form').attr('data-has-error'),
       completedMonth: $('.manual-form').attr('data-completed-month'),
+      selectedMonth: $('.manual-form').attr('data-selected-month'),
     },
     getAttribute: () => $('.manual-form').attr('action'),
     querySelectorAll: () => fields,
     addEventListener: (event: string, fn: Listener) => listeners.set(event, fn),
     dispatchEvent: (event: Event) => {
-      listeners.get(event.type)?.({});
+      listeners.get(event.type)?.(event as unknown as Record<string, unknown>);
       return true;
     },
   };
@@ -49,15 +60,17 @@ function open(storage = new Map<string, string>(), overrides: Partial<ManualForm
     document: {
       querySelector: () => form,
       getElementById: (id: string) =>
-        id === 'manual-draft-status'
-          ? status
-          : id === 'manual-discard'
-            ? discard
-            : {
-                focus: () => {
-                  focusedError = true;
+        id === 'manual-month-picker'
+          ? picker
+          : id === 'manual-draft-status'
+            ? status
+            : id === 'manual-discard'
+              ? discard
+              : {
+                  focus: () => {
+                    focusedError = true;
+                  },
                 },
-              },
     },
     sessionStorage: {
       getItem: (key: string) => {
@@ -75,6 +88,14 @@ function open(storage = new Map<string, string>(), overrides: Partial<ManualForm
     },
     URL,
     Event,
+    CustomEvent,
+    Option: class {
+      value: string;
+      dataset = {};
+      constructor(_text: string, value: string) {
+        this.value = value;
+      }
+    },
     window: {
       location: { href: url },
       history: {
@@ -105,6 +126,10 @@ function open(storage = new Map<string, string>(), overrides: Partial<ManualForm
       month.value = value;
       listeners.get('change')?.({ target: month });
     },
+    chooseMonth: (value: string) => {
+      otherMonth.value = value;
+      listeners.get('picker-submit')?.({ preventDefault: () => {} });
+    },
     discardDraft: () => listeners.get('discard')?.({}),
     submit: () => listeners.get('submit')?.({}),
     warnBeforeLeaving: () => {
@@ -120,6 +145,39 @@ function open(storage = new Map<string, string>(), overrides: Partial<ManualForm
 }
 
 describe('manual entry drafts', () => {
+  it('restores historical drafts after choosing another month and reloading', () => {
+    const page = open();
+    page.input('visits', '777K');
+    page.chooseMonth('2019-01');
+    expect(page.month.value).toBe('201901');
+    expect(page.value('visits')).toBe('');
+    page.input('visits', '60.10M');
+    const reloaded = open(page.storage);
+    expect(reloaded.month.value).toBe('201901');
+    expect(reloaded.value('visits')).toBe('60.10M');
+    reloaded.switchMonth('202610');
+    expect(reloaded.value('visits')).toBe('777K');
+    const linked = open(page.storage, { selectedMonth: '201901' });
+    expect(linked.month.value).toBe('201901');
+    expect(linked.value('visits')).toBe('60.10M');
+    linked.chooseMonth('2099-01');
+    expect(linked.month.value).toBe('201901');
+    expect(linked.value('visits')).toBe('60.10M');
+  });
+
+  it('keeps a rejected historical month and its values together across reloads', () => {
+    const page = open(new Map(), {
+      error: '平均停留時間不正確',
+      errorFields: ['duration'],
+      draft: { month: '201901', visits: '60.10M', duration: '2:60' },
+    });
+    expect(page.month.value).toBe('201901');
+    expect(page.value('duration')).toBe('2:60');
+    const reloaded = open(page.storage);
+    expect(reloaded.month.value).toBe('201901');
+    expect(reloaded.value('duration')).toBe('2:60');
+  });
+
   it('preserves every field independently per month, across switching and reloads', () => {
     const page = open();
     page.fields.forEach((f, i) => {

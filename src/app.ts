@@ -51,8 +51,10 @@ import { type CodeExchange, loginConfig, registerLogin } from './login.ts';
 import {
   loadManualMonths,
   manualProfile,
+  mergeManualProfile,
   parseManualChannels,
   parseManualDetails,
+  parseManualMonth,
   parseShare,
   parseVisits,
   recentMonths,
@@ -438,25 +440,19 @@ export function buildApp(
     return site ? editSitePage(site, tagsByUse(sites), error, draft, message) : null;
   };
   /** The page for months copied from Similarweb's platform, with what the free endpoint last answered. */
-  const manualChoices = async (domain: string) =>
-    [
-      ...new Set([
-        ...recentMonths(),
-        ...(await rows<{ month: string }>(pool, 'SELECT month FROM collection_domains WHERE domain = ?', [domain])).map((r) => r.month),
-      ]),
-    ]
-      .filter((month) => month < new Date().toISOString().slice(0, 7).replace('-', ''))
-      .sort()
-      .reverse();
   const manualFor = async (
     domain: string,
     form: Pick<ManualForm, 'message' | 'error' | 'draft' | 'errorFields' | 'selectedMonth' | 'completedMonth'> = {},
   ) => {
     const { site } = await siteFor(domain);
     if (!site) return null;
-    const [months, traffic] = await Promise.all([loadManualMonths(pool, { domain: site.domain }), loadTraffic(pool, [site.domain])]);
+    const [months, traffic, collection] = await Promise.all([
+      loadManualMonths(pool, { domain: site.domain }),
+      loadTraffic(pool, [site.domain]),
+      rows<{ month: string }>(pool, 'SELECT month FROM collection_domains WHERE domain = ?', [site.domain]),
+    ]);
     const free = (traffic.get(site.domain)?.monthly ?? []).slice(-3).map((m) => ({ month: m.month, estimated: estimated(m.visits) }));
-    return manualPage(site, { months, choices: await manualChoices(site.domain), free, ...form });
+    return manualPage(site, { months, choices: [...recentMonths(), ...collection.map((r) => r.month)], free, ...form });
   };
   const DONE: Record<string, string> = { saved: '已儲存。', deleted: '已刪除這個月份的補登數字。' };
   app.get<{ Params: { domain: string }; Querystring: { saved?: string } }>('/site/:domain/edit/', async (request, reply) => {
@@ -471,13 +467,26 @@ export function buildApp(
       if (!(await requireEditor(request, reply, request.url))) return reply;
       if (!trafficAccess.getStore()) return reply.code(403).send({ error: 'full traffic access required' });
       const message = DONE[request.query.done ?? ''];
+      let selectedMonth: string | undefined;
+      let error = '';
+      try {
+        if (request.query.month !== undefined) selectedMonth = parseManualMonth(request.query.month);
+      } catch (cause) {
+        if (!(cause instanceof ManualInputError)) throw cause;
+        error = cause.message;
+      }
       const page = await manualFor(request.params.domain, {
-        message,
-        selectedMonth: request.query.month,
-        completedMonth: message ? request.query.month : undefined,
+        message: error ? undefined : message,
+        error,
+        errorFields: error ? ['month'] : [],
+        selectedMonth,
+        completedMonth: !error && message ? selectedMonth : undefined,
       });
       if (!page) return reply.code(404).send({ error: 'not found' });
-      return reply.type('text/html').send(page);
+      return reply
+        .code(error ? 400 : 200)
+        .type('text/html')
+        .send(page);
     },
   );
   app.post<{
@@ -490,11 +499,10 @@ export function buildApp(
     const site = (await managedSites(pool)).find((s) => s.domain === publicDomain(request.params.domain));
     if (!site) return reply.code(404).send({ error: 'not found' });
     const body = request.body ?? {};
-    const month = String(body.month ?? '');
+    let month = String(body.month ?? '');
     try {
       const remove = body.action === 'delete';
-      if (!remove && !(await manualChoices(site.domain)).includes(month))
-        throw new ManualInputError('只能補登最近三個月或已建立的月份缺漏清單。', 'month');
+      if (!remove) month = parseManualMonth(month);
       const details = remove ? null : parseManualDetails(body);
       await setManualMonth(
         pool,
@@ -524,7 +532,7 @@ export function buildApp(
       if (!(error instanceof EditError)) throw error;
       const errorFields = error instanceof ManualInputError ? error.fields.filter(Boolean) : [];
       request.log.warn({ domain: site.domain, month, reason: error.message, fields: errorFields }, 'manual month validation failed');
-      const page = await manualFor(site.domain, { error: error.message, errorFields, draft: body });
+      const page = await manualFor(site.domain, { error: error.message, errorFields, draft: { ...body, month } });
       return reply.code(error.status).type('text/html').send(page);
     }
   });
@@ -1832,15 +1840,15 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
     ...new Set([...(t?.monthly.map((m) => m.month) ?? []), ...sheetByMonth.keys(), ...byHand.keys(), ...contributions.keys()]),
   ].sort();
   const profiles = (t?.profiles ?? {}) as Record<string, TrafficProfile>;
-  const profiled = Object.values(profiles)
-    .filter((p) => t?.monthly.some((m) => m.month === p.month && estimated(m.visits)))
-    .concat(manual.filter((m) => !t?.monthly.some((v) => v.month === m.month && estimated(v.visits))).map(manualProfile))
-    .concat(
-      community
-        .filter((c) => !byHand.has(c.targetMonth) && !t?.monthly.some((m) => m.month === c.targetMonth && estimated(m.visits)))
-        .map(communityProfile),
-    )
-    .sort((a, b) => a.month.localeCompare(b.month));
+  const profiled = months.flatMap((month) => {
+    const hasAutomatic = t?.monthly.some((m) => m.month === month && estimated(m.visits));
+    const contribution = contributions.get(month);
+    const profile =
+      mergeManualProfile(hasAutomatic ? profiles[month] : undefined, byHand.get(month)) ??
+      (!hasAutomatic && contribution ? communityProfile(contribution) : undefined);
+    return profile ? [profile] : [];
+  });
+  const resolvedProfiles = new Map(profiled.map((profile) => [profile.month, profile]));
   const raw = state?.result;
   const summary = (typeof raw === 'string' ? JSON.parse(raw) : raw) as { category?: string | null; similarSites?: string[] } | null;
   // similarsites.com's list carries a similarity grade; Similarweb's own list is the fallback for sites it has not answered for.
@@ -1867,28 +1875,21 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
       const sw = t?.monthly.find((m) => m.month === month);
       const sh = sheetByMonth.get(month);
       const noEstimate = !!sw && !estimated(sw.visits);
-      const p = noEstimate ? undefined : profiles[month];
-      // As in the rankings: Similarweb, then a month entered from its platform, then the sheet.
-      const hand = sw && !noEstimate ? undefined : byHand.get(month);
+      const p = resolvedProfiles.get(month);
       const c = contributions.get(month);
-      const cp = !hand && (!sw || noEstimate) && c ? communityProfile(c) : null;
       return {
         community: c?.payload.visits ? c.payload.visits / 1e6 : null,
-        provenance: c ? { sourceNode: c.sourceNode, fetchedAt: c.fetchedAt, payloadHash: c.payloadHash, adopted: !!cp } : null,
+        provenance: c
+          ? { sourceNode: c.sourceNode, fetchedAt: c.fetchedAt, payloadHash: c.payloadHash, adopted: p?.source === 'community' }
+          : null,
         month,
         similarweb: sw && !noEstimate ? sw.visits / 1e6 : null,
         noEstimate,
         manual: byHand.has(month) ? (byHand.get(month)?.visits ?? 0) / 1e6 : null,
         sheet: sh && !sh.adjusted ? sh.visits : null,
-        searchShare: p ? searchShare(p) : hand ? hand.searchShare : cp ? (cp.channels.SearchOrganic ?? null) : (sh?.search_share ?? null),
-        aiShare: p ? aiShare(p) : hand ? hand.aiShare : cp ? (cp.channels.GenAi ?? null) : (sh?.ai_share ?? null),
-        taiwanShare: p
-          ? taiwanShare(p)
-          : hand
-            ? hand.taiwanShare
-            : cp
-              ? (cp.countries.find((r) => r.code === 'TW')?.share ?? null)
-              : (sh?.taiwan_share ?? null),
+        searchShare: p ? searchShare(p) : (sh?.search_share ?? null),
+        aiShare: p ? aiShare(p) : (sh?.ai_share ?? null),
+        taiwanShare: p ? taiwanShare(p) : (sh?.taiwan_share ?? null),
       };
     }),
     // The newest month Similarweb profiled with an estimate: rank, engagement, every channel and the top countries.

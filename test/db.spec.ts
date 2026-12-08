@@ -5,7 +5,6 @@ import { buildApp } from '../src/app.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
 import { fetchPolicy } from '../src/fetch-policy.ts';
 import { refreshMissingIcons } from '../src/icon-catalog.ts';
-import { recentMonths } from '../src/manual.ts';
 import { editSites, managedSites } from '../src/metadata.ts';
 import { monthView, ranking, topicSummary } from '../src/metrics.ts';
 import { radarLabel, statusPage } from '../src/pages.ts';
@@ -877,7 +876,7 @@ describe.skipIf(!url)('with a database', () => {
       'INSERT INTO sessions (token_hash, email, created_at, expires_at) VALUES (?, ?, NOW(), DATE_ADD(NOW(), INTERVAL 1 DAY))',
       [createHash('sha256').update('test-editor').digest('hex'), 'editor@example.com'],
     );
-    const [month] = recentMonths();
+    const month = '201901';
     const row = { rowNo: 2, group: null, topics: '新聞', url: null, adjusted: false, aiShare: 0.01, taiwanShare: null, raw: {} };
     await saveSheet(pool, [{ ...row, month, domain: 'news.example.tw', name: '新聞站', visits: 50, searchShare: 0.2 }]);
     await pool.query('INSERT INTO traffic_months (domain, month, visits, first_seen_at, fetched_at) VALUES (?, ?, 0, NOW(), NOW())', [
@@ -941,7 +940,14 @@ describe.skipIf(!url)('with a database', () => {
       'manual month validation failed',
     );
     warn.mockRestore();
-    expect((await post({ ...entry, month: '201901' })).statusCode).toBe(400);
+    const oldPage = await server.inject({ url: '/site/news.example.tw/manual/?month=2019-01', headers: { cookie } });
+    expect(oldPage.statusCode).toBe(200);
+    expect(load(oldPage.body)('#manual-month').val()).toBe(month);
+    const oldRejected = await post({ ...entry, duration: '2:60' });
+    expect(load(oldRejected.body)('#manual-month').val()).toBe(month);
+    expect(load(oldRejected.body)('#manual-visits').val()).toBe('60.10M');
+    expect((await post({ ...entry, month: '201913' })).statusCode).toBe(400);
+    expect((await post({ ...entry, month: '209901' })).statusCode).toBe(400);
     expect(await rows(pool, 'SELECT * FROM manual_months')).toHaveLength(0);
     const saved = await post({ ...entry, duration: '２：０５', globalRank: '#1,234' });
     expect(saved.statusCode).toBe(303);
@@ -959,7 +965,7 @@ describe.skipIf(!url)('with a database', () => {
     // Missing channels remain unknown, and saved fields survive the reload/month switch.
     const view = (await monthView(pool, month)).find((s) => s.domain === 'news.example.tw');
     expect(view?.channels?.Mail).toBeUndefined();
-    const formPage = (await server.inject({ url: '/site/news.example.tw/manual/', headers: { cookie } })).body;
+    const formPage = (await server.inject({ url: `/site/news.example.tw/manual/?month=${month}`, headers: { cookie } })).body;
     expect(formPage).toContain('name="Direct" value="40"');
     expect(formPage).toContain('data-referrals="12.5"');
     expect(formPage).toContain('name="duration" value="125"');
@@ -996,11 +1002,64 @@ describe.skipIf(!url)('with a database', () => {
     await pool.query('UPDATE traffic_months SET visits = 1000000 WHERE domain = ?', ['news.example.tw']);
     const withFree = (await server.inject({ url: '/api/v1/sites/news.example.tw', headers: { cookie } })).json();
     expect(withFree.manualProfiles[0].breakdowns.displayPublishers[0].change).toBe('New');
-    expect((await monthView(pool, month)).find((s) => s.domain === 'news.example.tw')?.visitsSource).toBe('similarweb');
+    expect((await monthView(pool, month)).find((s) => s.domain === 'news.example.tw')).toMatchObject({
+      visitsSource: 'similarweb',
+      searchShare: expect.closeTo(0.3645, 10),
+      aiShare: 0.0037,
+      channels: { Direct: 0.4, SocialOrganic: 0 },
+    });
+    expect(withFree.months.find((m: { month: string }) => m.month === month)).toMatchObject({
+      searchShare: expect.closeTo(0.3645, 10),
+      aiShare: 0.0037,
+    });
+    expect(withFree.profile.channels).toMatchObject({ Direct: 0.4, SocialOrganic: 0 });
+    await pool.query('INSERT INTO traffic_profiles (domain, month, profile, first_seen_at, fetched_at) VALUES (?, ?, ?, NOW(), NOW())', [
+      'news.example.tw',
+      month,
+      JSON.stringify({
+        month,
+        channels: { Direct: 0.5, SearchOrganic: 0 },
+        countries: [{ code: 'US', share: 0.1 }],
+        bounceRate: 0,
+        timeOnSite: 0,
+        pagesPerVisit: null,
+        globalRank: null,
+        countryRank: null,
+        categoryRank: null,
+      }),
+    ]);
+    const combined = (await monthView(pool, month)).find((s) => s.domain === 'news.example.tw');
+    expect(combined).toMatchObject({
+      visitsSource: 'similarweb',
+      searchShare: 0,
+      aiShare: 0.0037,
+      channels: { Direct: 0.5, SearchOrganic: 0, GenAi: 0.0037, SocialOrganic: 0 },
+    });
+    expect(combined?.channels?.Mail).toBeUndefined();
+    const combinedDetail = (await server.inject({ url: '/api/v1/sites/news.example.tw', headers: { cookie } })).json();
+    expect(combinedDetail.months.find((m: { month: string }) => m.month === month)).toMatchObject({ searchShare: 0, aiShare: 0.0037 });
+    expect(combinedDetail.profile).toMatchObject({
+      channels: { Direct: 0.5, SearchOrganic: 0, GenAi: 0.0037, SocialOrganic: 0 },
+      countries: [{ code: 'US', share: 0.1 }],
+      bounceRate: 0,
+      timeOnSite: 0,
+      pagesPerVisit: 3.25,
+    });
     await pool.query('UPDATE traffic_months SET visits = 0 WHERE domain = ?', ['news.example.tw']);
     expect(formPage).toContain('name="SocialOrganic" value="0"');
     // The saved month comes back filled in, ready to correct.
-    expect((await server.inject({ url: '/site/news.example.tw/manual/', headers: { cookie } })).body).toContain('value="60.10m"');
+    expect((await server.inject({ url: `/site/news.example.tw/manual/?month=${month}`, headers: { cookie } })).body).toContain(
+      'value="60.10m"',
+    );
+    expect((await post({ ...entry, visits: '61M' })).statusCode).toBe(303);
+    const editedPage = await server.inject({ url: `/site/news.example.tw/manual/?month=${month}`, headers: { cookie } });
+    expect(load(editedPage.body)('#manual-month').val()).toBe(month);
+    expect(load(editedPage.body)('#manual-visits').val()).toBe('61.00m');
+    const history = (await server.inject({ url: '/api/v1/history', headers: { cookie } })).json();
+    expect(history.sites['news.example.tw'].m[month][0]).toBe(61);
+    const csv = await server.inject({ url: `/api/v1/rankings.csv?month=${month}`, headers: { cookie } });
+    const [csvHeader, csvRow] = csv.body.split('\n').map((line) => line.split(','));
+    expect(csvRow[csvHeader.indexOf('流量(百萬)')]).toBe('61');
     expect((await post({ month, action: 'delete' })).statusCode).toBe(303);
     expect((await monthView(pool, month)).find((s) => s.domain === 'news.example.tw')).toMatchObject({ visits: 50, visitsSource: 'sheet' });
     const log = await rows<{ email: string; before_value: unknown; after_value: unknown }>(
@@ -1009,6 +1068,7 @@ describe.skipIf(!url)('with a database', () => {
     );
     expect(log.map((l) => [l.email, !!l.before_value, !!l.after_value])).toEqual([
       ['editor@example.com', false, true],
+      ['editor@example.com', true, true],
       ['editor@example.com', true, false],
     ]);
     await server.close();

@@ -21,6 +21,18 @@
   font-size: 14px;
   white-space: nowrap;
 }
+.manual-month-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: 13px;
+}
+.manual-month-picker input {
+  width: 150px;
+  min-width: 0;
+}
 .manual-columns {
   display: grid;
   grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.15fr);

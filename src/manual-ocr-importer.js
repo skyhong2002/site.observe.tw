@@ -740,11 +740,11 @@ function applyReadings(result, startedMonth, startingValues, changedDuringRun) {
   if (month.value !== startedMonth) throw Error('辨識期間月份已變更，表單保留。請在目標月份按「重新辨識」。');
   if (result.months.length > 1) throw Error('截圖包含不同月份，請只保留同一月份的截圖；表單尚未變更。');
   const target = result.months[0] || startedMonth;
-  if (![...month.options].some((option) => option.value === target)) throw Error('截圖月份超出可補登範圍，表單尚未變更。');
+  const selection = { month: target, accepted: false };
+  form.dispatchEvent(new CustomEvent('manual:select-month', { detail: selection }));
+  if (!selection.accepted) throw Error('截圖月份必須是已結束的月份，表單尚未變更。');
   if (target !== startedMonth) {
-    // Draft script saves the outgoing month and restores the target month.
-    month.value = target;
-    month.dispatchEvent(new Event('change', { bubbles: true }));
+    // The draft script has saved the outgoing month and restored the target month.
     startingValues = Object.fromEntries(Object.keys(screenshotFields).map((key) => [key, form.elements.namedItem(key).value]));
     changedDuringRun = new Set();
   }

@@ -253,7 +253,7 @@ export function siteHeader(nav: Nav, search = '') {
 }
 
 export const TRAFFIC_METHOD = `<p>流量是 Similarweb 對整個網域的每月造訪估算，數字後的 k、m、b 分別代表千、百萬、十億次（公開資料兩位有效數字，管理員可查看完整資料；其他使用者每次篩選最多顯示 30 個網站）；不是 page views 或不重複讀者。搜尋S＝造訪 × 自然搜尋占比（不含付費搜尋），AI＝造訪 × GenAI 導流占比，與 GeneHong「<a href="${SHEET_URL}">Similar Web</a>」試算表的算法相同。</p>
-<p>Similarweb 沒有的月份以試算表數字補上並標「表」，人工調整（如「/5」）的列不採用。Similarweb 回傳 0 代表那個月沒有估算（小網站，或它不單獨計算的子網域如 tw.news.yahoo.com），視同沒有資料，不當成 0 次造訪。搜尋與 AI 占比只提供抓取時最新一個月，缺少的月份不推算；試算表中的 Ahrefs 搜尋數字與 A/S 比值不在本站資料範圍內。</p>
+<p>造訪量優先採用 Similarweb 免費資料，其次人工補登、可信社群、最後試算表；組成欄位的缺值由同月份人工補登補足，未知渠道保留空白。人工調整（如「/5」）的列不採用。Similarweb 回傳 0 代表那個月沒有估算（小網站，或它不單獨計算的子網域如 tw.news.yahoo.com），視同沒有資料，不當成 0 次造訪。搜尋與 AI 占比只提供抓取時最新一個月，缺少的月份不推算；試算表中的 Ahrefs 搜尋數字與 A/S 比值不在本站資料範圍內。</p>
 <p>Cloudflare Radar 是依 1.1.1.1 DNS 查詢的全球熱門排名：前 100 名才有名次，其餘只有「前 N 名」級距，不能換算成造訪量。</p>
 <p>Chrome 台灣是 Google <a href="https://developer.chrome.com/docs/crux">Chrome UX Report</a> 的台灣熱門度級距（前 1 千、5 千、1 萬、5 萬名…），依台灣 Chrome 使用者（開啟使用統計者）的造訪次數排名，每月第二個星期二前後發布上個月的資料。它只有級距、按網址分開計算，同一網域取各子網域中最好的名次；不能換算成造訪量，也不含其他瀏覽器。Similarweb 沒有資料的網站，可先以它比較熱門程度。</p>
 `;
@@ -1098,8 +1098,8 @@ export function similarwebSection(
     p.bounceRate === null ? '' : pct(p.bounceRate),
     '只看一頁就離開',
   )}</div>`;
-  const channels = CHANNELS.filter(([key]) => visibleChannel(key) && (!p.source || p.channels[key] !== undefined))
-    .map(([key, label, hint]) => ({ label, hint, share: p.channels[key] ?? 0 }))
+  const channels = CHANNELS.filter(([key]) => visibleChannel(key) && p.channels[key] !== undefined)
+    .map(([key, label, hint]) => ({ label, hint, share: p.channels[key] as number }))
     .sort((a, b) => b.share - a.share);
   const countryTotal = p.countries.reduce((a, c) => a + c.share, 0);
   const countries = [
@@ -1136,11 +1136,11 @@ function similarwebMethod(site: Pick<SitePage, 'profile' | 'category' | 'similar
     '流量組成',
     `<ul>
 <li>${p.source === 'manual' ? '編輯者從 Similarweb 平台補登的資料，未填欄位不代表 0' : 'Similarweb 每次只提供最新一個月的組成'}，這裡顯示 ${monthLong(p.month)}。各項是占全部造訪的比例，「約」是依比例換算的造訪次數。</li>
-<li>${p.source === 'community' ? '來源是維護者設定信任的社群節點；抓取時間與來源紀錄另列於本頁，未填欄位保留未知' : p.source === 'manual' ? '來源是編輯者從 Similarweb 平台手動補登，保留每次修改紀錄' : '來源是 Similarweb 免費資料（瀏覽器擴充功能用的端點），由本站每月抓取一次並保存'}；Similarweb 的數字是估算，小網站誤差較大。</li>
+<li>${p.source === 'community' ? '來源是維護者設定信任的社群節點；抓取時間與來源紀錄另列於本頁，未填欄位保留未知' : p.source === 'manual' ? '來源是編輯者從 Similarweb 平台手動補登，保留每次修改紀錄' : '優先採用 Similarweb 免費資料（瀏覽器擴充功能用的端點），缺少欄位由同月份平台補登補足'}；Similarweb 的數字是估算，小網站誤差較大。</li>
 <li>排名：全球與國家排名依 Similarweb 估算的造訪量；類別排名只和同一類別（${category ? html(categoryLabel(category)) : 'Similarweb 的分類'}）的網站比較。</li>
 <li>平均停留、每次造訪頁數、跳出率都是所有造訪的平均；跳出率是只看一頁就離開的造訪比例。</li>
 <li>導流來源的「自然搜尋」不含搜尋廣告；「AI 工具」是從 ChatGPT 等 AI 助理點進來的造訪。排行上的搜尋占比、AI 占比用的就是這兩項。</li>
-<li>${limitedTraffic() ? '公開資料只列台灣占比。' : p.source === 'manual' ? '只列出已補登的國家占比。' : '國家只列前 5 名，「其他國家」是其餘合計。'}</li>
+<li>${limitedTraffic() ? '公開資料只列台灣占比。' : p.source === 'manual' ? '只列出已補登的國家占比。' : '免費資料提供前 5 名國家，可由同月份平台補登補足；「其他國家」是其餘合計。'}</li>
 ${similar}
 </ul>`,
   );
@@ -1168,12 +1168,12 @@ export function channelTiles(
   const last = months.at(-1) as (typeof months)[number];
   const prev = months.at(-2);
   const tiles = CHANNELS.filter(([key]) => visibleChannel(key))
-    .map(([key, label, hint]) => ({ key, label, hint, now: last.shares[key] ?? (last.source ? null : 0) }))
+    .map(([key, label, hint]) => ({ key, label, hint, now: last.shares[key] ?? null }))
     .sort((a, b) => (b.now ?? -1) - (a.now ?? -1))
     .map(({ key, label, hint, now }) => {
-      const before = prev ? (prev.shares[key] ?? (prev.source ? null : 0)) : null;
+      const before = prev?.shares[key] ?? null;
       const chart = lineChart(
-        months.map((m) => ({ month: m.month, value: m.shares[key] ?? (m.source ? null : 0) })),
+        months.map((m) => ({ month: m.month, value: m.shares[key] ?? null })),
         {
           label: `${label}占比`,
           fmt: (v) => `${trafficNumber(v * 100, !v ? 0 : v < 0.01 ? 2 : v < 0.1 ? 1 : 0)}%`,
