@@ -1,5 +1,6 @@
 import { collectionCycle, collectionMonth } from './collection.ts';
 import { collectorRatePolicy } from './collector-rate.ts';
+import { latestCommunityMonths } from './contributor.ts';
 import { type Pool, rows } from './db.ts';
 import { backoffState, recoveryAllowance } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
@@ -40,7 +41,7 @@ export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(
   const scope = config.collectorNode ? ' AND node_id=?' : '';
   const scopeParams = config.collectorNode ? [config.collectorNode] : [];
   const hourStart = new Date(now.getTime() - 3_600_000);
-  const [[usage], [latest], [profile], [attempt], [initial], cooling, [hour], [lastSend], recovery] = await Promise.all([
+  const [[usage], [latest], [profile], [attempt], [initial], cooling, [hour], [lastSend], recovery, community] = await Promise.all([
     rows<{ used: number }>(pool, `SELECT COUNT(*) AS used FROM sends WHERE at >= ? AND at < ?${scope}`, [start, end, ...scopeParams]),
     rows<{ month: string | null }>(pool, 'SELECT MAX(month) AS month FROM traffic_months'),
     rows<{ month: string | null }>(pool, 'SELECT MAX(month) AS month FROM traffic_profiles'),
@@ -64,10 +65,13 @@ export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(
       ...scopeParams,
     ]),
     recoveryAllowance(pool, config, now),
+    latestCommunityMonths(pool),
   ]);
   const used = Number(usage?.used ?? 0);
   const remaining = config.weeklyBudget === null ? null : Math.max(0, config.weeklyBudget - used);
-  const waitingForMonth = (profile?.month ?? '') < target;
+  const latestMonth = [latest?.month ?? '', community.latestMonth ?? ''].sort().at(-1) || null;
+  const latestProfileMonth = [profile?.month ?? '', community.latestProfileMonth ?? ''].sort().at(-1) || null;
+  const waitingForMonth = (latestProfileMonth ?? '') < target;
   const initialDomains = config.collectionEnabled ? 0 : Number(initial?.n ?? 0);
   const hourlyUsed = Number(hour?.used ?? 0);
   const hourlyRemaining = Math.max(0, config.hourlyBudget - hourlyUsed);
@@ -116,8 +120,8 @@ export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(
     initialPending: initialDomains,
     nextProbeAt: probeAt?.toISOString() ?? null,
     targetMonth: target,
-    latestMonth: latest?.month ?? null,
-    latestProfileMonth: profile?.month ?? null,
+    latestMonth,
+    latestProfileMonth,
     probeIntervalHours: config.probeIntervalHours,
     coolingDownUntil: cooling?.toISOString() ?? null,
   };

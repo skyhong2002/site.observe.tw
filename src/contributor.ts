@@ -254,9 +254,10 @@ export async function saveContributorPayload(pool: Pool, p: ContributorPayload, 
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
-    // A row lock serializes canonical decisions for this domain/month, including first upload.
+    // Acquire the exclusive row lock before concurrent replays can take shared INSERT IGNORE locks.
     await conn.query(
-      'INSERT IGNORE INTO contributor_canonical (domain, target_month, observation_id, reason, updated_at) VALUES (?, ?, NULL, ?, ?)',
+      `INSERT INTO contributor_canonical (domain, target_month, observation_id, reason, updated_at) VALUES (?, ?, NULL, ?, ?)
+       ON DUPLICATE KEY UPDATE domain = VALUES(domain)`,
       [p.domain, p.targetMonth, 'no trusted valid observation', acceptedAt],
     );
     await conn.query('SELECT domain FROM contributor_canonical WHERE domain = ? AND target_month = ? FOR UPDATE', [
@@ -328,6 +329,23 @@ export async function loadCommunity(pool: Pool, months?: string[], domains?: str
   const trust = contributorTrust();
   return list.map(decode).filter((r) => (trust[r.sourceNode] ?? 0) > 0);
 }
+
+/** Publication evidence follows the same canonical selection and current trust as adopted data. */
+export async function latestCommunityMonths(pool: Pool) {
+  const empty = { latestMonth: null, latestProfileMonth: null };
+  const trusted = Object.keys(contributorTrust());
+  if (!communityEnabled() || !trusted.length) return empty;
+  const [latest] = await rows<{ latestMonth: string | null; latestProfileMonth: string | null }>(
+    pool,
+    `SELECT MAX(o.target_month) AS latestMonth,
+       MAX(CASE WHEN JSON_LENGTH(o.fields) > 1 THEN o.target_month END) AS latestProfileMonth
+     FROM contributor_canonical c JOIN contributor_observations o ON o.id = c.observation_id
+     WHERE o.source_node IN (?) AND o.response_status >= 200 AND o.response_status < 300`,
+    [trusted],
+  );
+  return latest ?? empty;
+}
+
 export function communityProfile(r: ContributorPayload): TrafficProfile {
   return {
     globalRank: null,

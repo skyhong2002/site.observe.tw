@@ -5,6 +5,7 @@ import { loadCollection, syncCollections } from '../src/collection.ts';
 import { createContributorPayload, loadCommunity, saveContributorPayload, signContributorToken } from '../src/contributor.ts';
 import { loadMonthCoverage } from '../src/coverage.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
+import { fetchPolicy } from '../src/fetch-policy.ts';
 import { setManualMonth } from '../src/manual.ts';
 import { monthView } from '../src/metrics.ts';
 import { runConfig, runOnce } from '../src/scheduler.ts';
@@ -57,6 +58,60 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
       new Date('2026-10-01'),
     ]);
   });
+  it('resumes every collector after trusted canonical data confirms the reporting month', async () => {
+    const now = new Date('2026-11-08T00:28:00Z');
+    const sentAt = new Date(now.getTime() - 10 * 60_000);
+    const policyConfig = {
+      ...config(),
+      budget: 15,
+      hourlyBudget: 2,
+      minIntervalSeconds: 2000,
+      weeklyBudget: null,
+    };
+    await pool.query('INSERT INTO sends (domain,at,outcome,target_month,node_id) VALUES ?', [
+      ['local', 'fixture', 'other'].map((node) => ['example.com', sentAt, 'ok', month, node]),
+    ]);
+    for (const collectorNode of ['local', 'fixture', 'other'])
+      expect(await fetchPolicy(pool, { ...policyConfig, collectorNode }, now)).toMatchObject({
+        reason: 'waiting-for-month',
+        waitingForMonth: true,
+        resumeAt: new Date(sentAt.getTime() + 24 * 3_600_000).toISOString(),
+      });
+    await saveContributorPayload(pool, contribution('example.com', 'unknown'));
+    expect(await fetchPolicy(pool, policyConfig, now)).toMatchObject({ waitingForMonth: true, latestProfileMonth: null });
+    // A visits-only history row does not establish that this month's composition is published.
+    await saveContributorPayload(pool, createContributorPayload({ ...contribution(), payload: { visits: 123000 } }));
+    expect(await fetchPolicy(pool, policyConfig, now)).toMatchObject({
+      waitingForMonth: true,
+      latestMonth: month,
+      latestProfileMonth: null,
+    });
+    await saveContributorPayload(pool, contribution());
+    for (const collectorNode of ['local', 'fixture', 'other'])
+      expect(await fetchPolicy(pool, { ...policyConfig, collectorNode }, now)).toMatchObject({
+        reason: 'request-spacing',
+        waitingForMonth: false,
+        latestMonth: month,
+        latestProfileMonth: month,
+        nextProbeAt: null,
+        resumeAt: new Date(sentAt.getTime() + 2000 * 1000).toISOString(),
+      });
+    expect(await fetchPolicy(pool, { ...policyConfig, collectorNode: 'fixture' }, new Date(sentAt.getTime() + 2000 * 1000))).toMatchObject({
+      reason: null,
+      maxPerRun: 1,
+    });
+    expect(await fetchPolicy(pool, { ...policyConfig, collectorNode: 'fixture', weeklyBudget: 1 }, now)).toMatchObject({
+      reason: 'weekly-limit',
+      maxPerRun: 0,
+      waitingForMonth: false,
+    });
+    vi.stubEnv('TRAFFIC_COMMUNITY_ENABLED', '0');
+    expect(await fetchPolicy(pool, policyConfig, now)).toMatchObject({ waitingForMonth: true, latestProfileMonth: null });
+    vi.stubEnv('TRAFFIC_COMMUNITY_ENABLED', '1');
+    vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', '');
+    expect(await fetchPolicy(pool, policyConfig, now)).toMatchObject({ waitingForMonth: true, latestProfileMonth: null });
+  });
+
   it('delivers a durable node batch over HTTP, deduplicates concurrent replay and adopts complete trusted data', async () => {
     const app = buildApp(pool, { login: null, logger: false, config: config() });
     try {
