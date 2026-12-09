@@ -865,6 +865,97 @@ describe.skipIf(!url)('with a database', () => {
     await server.close();
   });
 
+  it('lets only editors delete a site’s imported month and keeps it deleted after reimport', async () => {
+    const origin = 'https://traffic.example';
+    const server = buildApp(pool, {
+      login: { clientId: 'cid', clientSecret: 'secret', origin, admins: new Set(['editor@example.com']) },
+      logger: false,
+    });
+    for (const role of ['editor', 'reader']) {
+      await pool.query(
+        'INSERT INTO sessions (token_hash, email, created_at, expires_at) VALUES (?, ?, NOW(), DATE_ADD(NOW(), INTERVAL 1 DAY))',
+        [createHash('sha256').update(role).digest('hex'), `${role}@example.com`],
+      );
+    }
+    const domain = 'news.example.tw';
+    const row = {
+      rowNo: 2,
+      month: '202506',
+      domain,
+      name: '新聞站',
+      visits: 50,
+      group: null,
+      topics: '新聞',
+      url: null,
+      adjusted: false,
+      aiShare: null,
+      searchShare: 0.2,
+      taiwanShare: null,
+      raw: {},
+    };
+    const sheet = [row, { ...row, rowNo: 3 }, { ...row, rowNo: 4, domain: 'other.example.tw' }, { ...row, month: '202507' }];
+    await saveSheet(pool, sheet);
+    const url = `/site/${domain}/manual/`;
+    const cookie = 'traffic_session=editor';
+    const post = (month: string, headers = { cookie, origin }) =>
+      server.inject({
+        method: 'POST',
+        url: `${url}delete-sheet-month`,
+        headers: { ...headers, 'content-type': 'application/x-www-form-urlencoded' },
+        payload: new URLSearchParams({ month }).toString(),
+      });
+    const siteMonths = async () => (await server.inject(`/api/v1/sites/${domain}`)).json().months;
+
+    try {
+      const page = load((await server.inject({ url, headers: { cookie } })).body);
+      expect(page('#sheet-months button[aria-label="刪除 2025/06 的試算表匯入資料"]')).toHaveLength(1);
+      expect((await post(row.month, { cookie: 'traffic_session=reader', origin })).statusCode).toBe(403);
+      expect((await post(row.month, { cookie, origin: 'https://elsewhere.example' })).statusCode).toBe(403);
+      expect((await post('202513')).statusCode).toBe(400);
+      expect((await post('202505')).statusCode).toBe(404);
+      expect(await siteMonths()).toHaveLength(2);
+      const rankings = '/api/v1/rankings?month=202506';
+      expect((await server.inject(rankings)).body).toContain(domain);
+
+      const deleted = await post(row.month);
+      expect(deleted.statusCode).toBe(303);
+      expect((await post(row.month)).statusCode).toBe(303);
+      const updated = load((await server.inject({ url: deleted.headers.location!.split('#')[0], headers: { cookie } })).body);
+      expect(updated('#sheet-months [role=status]').text()).toContain('已刪除');
+      expect(updated('#sheet-months tbody').text()).toContain('2025/07');
+      expect(updated('#sheet-months tbody').text()).not.toContain('2025/06');
+      expect(await siteMonths()).toEqual([expect.objectContaining({ month: '202507' })]);
+      const remaining = (await server.inject(rankings)).body;
+      expect(remaining).not.toContain(domain);
+      expect(remaining).toContain('other.example.tw');
+
+      await saveSheet(
+        pool,
+        sheet.map((entry) => ({ ...entry, rowNo: entry.rowNo + 10 })),
+      );
+      expect(await siteMonths()).toEqual([expect.objectContaining({ month: '202507' })]);
+      expect(await monthView(pool, '202506')).toEqual([expect.objectContaining({ domain: 'other.example.tw' })]);
+      expect(await rows(pool, 'SELECT domain, month, deleted_by FROM sheet_month_deletions')).toEqual([
+        { domain, month: row.month, deleted_by: 'editor@example.com' },
+      ]);
+
+      const last = await post('202507');
+      expect(last.statusCode).toBe(303);
+      const empty = await server.inject({ url: last.headers.location!.split('#')[0], headers: { cookie } });
+      expect(empty.body).toContain('目前沒有試算表匯入資料');
+      expect((await server.inject(`/api/v1/sites/${domain}`)).statusCode).toBe(404);
+
+      await pool.query('INSERT INTO traffic_months (domain, month, visits, first_seen_at, fetched_at) VALUES (?, ?, ?, NOW(), NOW())', [
+        domain,
+        row.month,
+        100_000,
+      ]);
+      expect(await siteMonths()).toEqual([expect.objectContaining({ month: row.month, similarweb: 0.1, sheet: null })]);
+    } finally {
+      await server.close();
+    }
+  });
+
   it('lets editors enter a month from the Similarweb platform where the free data has no estimate', async () => {
     const origin = 'https://traffic.example';
     const server = buildApp(pool, {

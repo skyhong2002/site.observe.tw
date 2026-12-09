@@ -20,6 +20,8 @@ export interface ManualForm {
   choices: string[];
   /** What the free endpoint last answered for the domain, oldest first; estimated is false when it said 0. */
   free: Array<{ month: string; estimated: boolean }>;
+  sheetMonths?: Array<{ month: string; records: number; visits: number | null }>;
+  sheetMessage?: string;
   message?: string;
   error?: string;
   errorFields?: string[];
@@ -196,7 +198,7 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
   };
   return layout(
     `人工補登・${site.name}`,
-    siteHead(site, 'manual'),
+    siteHead(site, 'manual', form.sheetMonths?.length ? '<a href="#sheet-months">管理試算表匯入資料</a>' : ''),
     `${form.error ? `<p class="flash" id="manual-error" role="alert" tabindex="-1"><b>尚未儲存。</b>${html(form.error)} 已填內容仍保留，請修正後再按儲存。${(form.errorFields ?? []).map((key) => `<a href="#manual-${html(key)}">前往欄位</a>`).join('　')}</p>` : flash(undefined, form.message)}
 <link rel="stylesheet" href="${OCR_STYLE}">
 <section class="block manual-workspace">
@@ -259,9 +261,27 @@ ${manualChannels.map(([key, label]) => field(key, label, 'Marketing channels →
         ? `<div class="scroll"><table data-sortable><thead><tr><th class="l" aria-sort="descending">月份</th><th class="num">月造訪量</th><th class="num">自然搜尋</th><th class="num">Gen AI</th><th class="num">台灣</th>${manualChannels.map(([, label]) => `<th class="num">${html(label)}</th>`).join('')}<th class="l">補登者</th><th data-nosort><span class="sr-only">操作</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
         : '<p class="note">還沒有補登的月份。</p>'
     }</section>
+${sheetMonthsSection(site.domain, form)}
 ${MANUAL_FORM_SCRIPT}<script type="module" src="${OCR_IMPORTER}"></script>`,
     { nav: 'sites' },
   );
+}
+
+function sheetMonthsSection(domain: string, { sheetMonths: months, sheetMessage }: ManualForm) {
+  if (!months?.length && !sheetMessage) return '';
+  const rows = (months ?? []).map(
+    ({ month, visits, records }) =>
+      `<tr><td class="l">${monthLabel(month)}</td><td class="num">${visits === null ? '—' : vol(visits)}</td><td class="num">${records}</td>
+<td><form class="inline" method="post" action="/site/${html(domain)}/manual/delete-sheet-month" onsubmit="return confirm('刪除 ${monthLabel(month)} 的試算表匯入資料？')">
+<input type="hidden" name="month" value="${month}"><button type="submit" class="quiet" aria-label="刪除 ${monthLabel(month)} 的試算表匯入資料">刪除</button></form></td></tr>`,
+  );
+  return `<section class="block" id="sheet-months"><h2>試算表匯入資料</h2>${flash(undefined, sheetMessage)}
+${
+  rows.length
+    ? `<p class="note">刪除會移除本站該月份的所有試算表匯入列，重新匯入後仍然有效。</p>
+<div class="scroll"><table><thead><tr><th class="l">月份</th><th class="num">月造訪量</th><th class="num">匯入筆數</th><th><span class="sr-only">操作</span></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`
+    : '<p class="note">目前沒有試算表匯入資料。</p>'
+}</section>`;
 }
 
 /** Every tag and its site count, most used first. */

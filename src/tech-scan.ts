@@ -5,6 +5,7 @@ import { BlockList, isIP } from 'node:net';
 import type { Readable } from 'node:stream';
 import zlib from 'node:zlib';
 import { type Pool, rows } from './db.ts';
+import { visibleSheetRows } from './sheet-data.ts';
 import { publicDomain } from './similarweb.ts';
 import {
   activeRules,
@@ -483,7 +484,7 @@ export async function backfillDnsMail(pool: Pool, lookupMail: MailLookup = looku
 }
 
 /** Domains every scan covers: each service's standing list and the sheet's. */
-const KNOWN = "SELECT domain FROM watches WHERE kind = 'watch' UNION SELECT domain FROM sheet_rows WHERE domain IS NOT NULL";
+const KNOWN = `SELECT domain FROM watches WHERE kind = 'watch' UNION SELECT domain FROM ${visibleSheetRows} sheet WHERE domain IS NOT NULL`;
 export const knownTechDomains = async (pool: Pool) => (await rows<{ domain: string }>(pool, KNOWN)).map((r) => r.domain);
 
 /**

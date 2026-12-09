@@ -2,6 +2,7 @@ import { coverageFields } from './collection.ts';
 import { communityProfile, loadCommunity } from './contributor.ts';
 import { type Pool, rows } from './db.ts';
 import { loadManualMonths, manualProfile } from './manual.ts';
+import { visibleSheetRows } from './sheet-data.ts';
 import type { TrafficProfile } from './similarweb.ts';
 
 export const COVERAGE_THRESHOLD = 0.8;
@@ -33,7 +34,7 @@ export async function loadMonthCoverage(pool: Pool, months: string[]): Promise<R
     loadManualMonths(pool, { months }),
     rows<{ domain: string; month: string; visits: number; imported_at: Date }>(
       pool,
-      'SELECT domain, month, visits, imported_at FROM sheet_rows WHERE month IN (?) AND adjusted = 0 AND visits > 0',
+      `SELECT domain, month, visits, imported_at FROM ${visibleSheetRows} sheet WHERE month IN (?) AND adjusted = 0 AND visits > 0`,
       [months],
     ),
     loadCommunity(pool, months),

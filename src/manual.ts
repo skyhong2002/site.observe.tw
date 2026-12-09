@@ -3,6 +3,7 @@ import { type Pool, rows } from './db.ts';
 import { breakdownValues, parseBreakdowns, parseReportedPercent } from './manual-breakdowns.ts';
 import { ManualInputError, manualText, missingManualValue } from './manual-input.ts';
 import { EditError } from './metadata.ts';
+import { visibleSheetRows } from './sheet-data.ts';
 import type { TrafficChannel, TrafficProfile } from './similarweb.ts';
 
 // Months copied by hand from the Similarweb platform (pro.similarweb.com) for
@@ -364,8 +365,8 @@ export async function manualCandidates(pool: Pick<Pool, 'query'>) {
   }>(
     pool,
     `SELECT z.domain,
-       (SELECT s.month FROM sheet_rows s WHERE s.domain = z.domain AND s.visits IS NOT NULL AND s.adjusted = 0 ORDER BY s.month DESC LIMIT 1) AS sheet_month,
-       (SELECT s.visits FROM sheet_rows s WHERE s.domain = z.domain AND s.visits IS NOT NULL AND s.adjusted = 0 ORDER BY s.month DESC LIMIT 1) AS sheet_visits,
+       (SELECT s.month FROM ${visibleSheetRows} s WHERE s.domain = z.domain AND s.visits IS NOT NULL AND s.adjusted = 0 ORDER BY s.month DESC LIMIT 1) AS sheet_month,
+       (SELECT s.visits FROM ${visibleSheetRows} s WHERE s.domain = z.domain AND s.visits IS NOT NULL AND s.adjusted = 0 ORDER BY s.month DESC LIMIT 1) AS sheet_visits,
        (SELECT m.month FROM manual_months m WHERE m.domain = z.domain ORDER BY m.month DESC LIMIT 1) AS manual_month,
        (SELECT m.visits FROM manual_months m WHERE m.domain = z.domain ORDER BY m.month DESC LIMIT 1) AS manual_visits
      FROM (
@@ -374,7 +375,7 @@ export async function manualCandidates(pool: Pick<Pool, 'query'>) {
          ON latest.domain = t.domain AND latest.at = t.fetched_at
        GROUP BY t.domain HAVING MAX(t.visits) = 0
      ) z
-     WHERE EXISTS (SELECT 1 FROM sheet_rows s WHERE s.domain = z.domain AND s.visits >= 1 AND s.adjusted = 0)
+     WHERE EXISTS (SELECT 1 FROM ${visibleSheetRows} s WHERE s.domain = z.domain AND s.visits >= 1 AND s.adjusted = 0)
         OR EXISTS (SELECT 1 FROM manual_months m WHERE m.domain = z.domain)
      ORDER BY sheet_visits DESC, z.domain`,
   );

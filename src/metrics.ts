@@ -4,6 +4,7 @@ import { type Pool, rows } from './db.ts';
 import { loadManualMonths, mergeManualProfile } from './manual.ts';
 import { loadMetadata } from './metadata.ts';
 import { divisorOf, siteName } from './sheet.ts';
+import { visibleSheetRows } from './sheet-data.ts';
 import { aiShare, estimated, searchShare, type TrafficChannel, type TrafficProfile, taiwanShare } from './similarweb.ts';
 import { latestTopics } from './tags.ts';
 import { estimateTaiwanShare, type TaiwanBasis, taiwanVisits } from './taiwan-estimate.ts';
@@ -82,7 +83,7 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
     rows<SheetRow>(
       pool,
       `SELECT month, domain, name, group_label, topics, visits, adjusted, search_share, ai_share, taiwan_share
-       FROM sheet_rows WHERE domain IS NOT NULL AND month <= ? ORDER BY month, row_no`,
+       FROM ${visibleSheetRows} sheet WHERE domain IS NOT NULL AND month <= ? ORDER BY month, row_no`,
       [month],
     ),
     loadMetadata(pool),
@@ -90,7 +91,7 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
     loadCrowd(pool),
     rows<{ domain: string; name: string; raw: unknown }>(
       pool,
-      'SELECT domain, name, raw FROM sheet_rows WHERE adjusted = 1 AND domain IS NOT NULL AND month <= ? ORDER BY month, row_no',
+      `SELECT domain, name, raw FROM ${visibleSheetRows} sheet WHERE adjusted = 1 AND domain IS NOT NULL AND month <= ? ORDER BY month, row_no`,
       [month],
     ),
     loadCommunity(pool, [month, prev]),
@@ -295,7 +296,7 @@ export function topicSummary(view: SiteMonth[]) {
 export async function availableMonths(pool: Pool) {
   const list = await rows<{ month: string }>(
     pool,
-    `SELECT month FROM traffic_months UNION SELECT month FROM sheet_rows WHERE visits IS NOT NULL
+    `SELECT month FROM traffic_months UNION SELECT month FROM ${visibleSheetRows} sheet WHERE visits IS NOT NULL
      UNION SELECT month FROM manual_months ${process.env.SITE_COMMUNITY_ENABLED === '1' ? 'UNION SELECT DISTINCT target_month AS month FROM contributor_canonical WHERE observation_id IS NOT NULL' : ''} ORDER BY month DESC`,
   );
   return list.map((r) => r.month);

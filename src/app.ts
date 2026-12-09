@@ -94,6 +94,7 @@ import { reportComparison } from './report-comparison.ts';
 import { addWatches, fetchStates, lookupResults, MANUAL, removeWatch, setWatchList, submitLookup, watchList } from './requests.ts';
 import { fetchProblems, runConfig } from './scheduler.ts';
 import { registerSeo } from './seo.ts';
+import { deleteSheetMonth, visibleSheetRows } from './sheet-data.ts';
 import { candidates, similarListing } from './similarsites.ts';
 import { aiShare, estimated, publicDomain, searchShare, type TrafficChannel, type TrafficProfile, taiwanShare } from './similarweb.ts';
 import type { Icon } from './site-icon.ts';
@@ -439,20 +440,35 @@ export function buildApp(
     const { sites, site } = await siteFor(domain);
     return site ? editSitePage(site, tagsByUse(sites), error, draft, message) : null;
   };
+  const manualSiteFor = async (domain: string) => {
+    const key = publicDomain(domain);
+    if (!key) return null;
+    const { site } = await siteFor(key);
+    if (site) return site;
+    // Keep the management page available when the last imported month was deleted.
+    const deleted = await rows(pool, 'SELECT 1 FROM sheet_month_deletions WHERE domain = ? LIMIT 1', [key]);
+    return deleted.length ? { domain: key, name: key } : null;
+  };
   /** The page for months copied from Similarweb's platform, with what the free endpoint last answered. */
   const manualFor = async (
     domain: string,
-    form: Pick<ManualForm, 'message' | 'error' | 'draft' | 'errorFields' | 'selectedMonth' | 'completedMonth'> = {},
+    form: Pick<ManualForm, 'message' | 'error' | 'draft' | 'errorFields' | 'selectedMonth' | 'completedMonth' | 'sheetMessage'> = {},
   ) => {
-    const { site } = await siteFor(domain);
+    const site = await manualSiteFor(domain);
     if (!site) return null;
-    const [months, traffic, collection] = await Promise.all([
+    const [months, traffic, collection, sheetMonths] = await Promise.all([
       loadManualMonths(pool, { domain: site.domain }),
       loadTraffic(pool, [site.domain]),
       rows<{ month: string }>(pool, 'SELECT month FROM collection_domains WHERE domain = ?', [site.domain]),
+      rows<NonNullable<ManualForm['sheetMonths']>[number]>(
+        pool,
+        `SELECT month, COUNT(*) AS records, CASE WHEN COUNT(*) = 1 THEN MAX(visits) END AS visits
+         FROM ${visibleSheetRows} sheet WHERE domain = ? GROUP BY month ORDER BY month DESC`,
+        [site.domain],
+      ),
     ]);
     const free = (traffic.get(site.domain)?.monthly ?? []).slice(-3).map((m) => ({ month: m.month, estimated: estimated(m.visits) }));
-    return manualPage(site, { months, choices: [...recentMonths(), ...collection.map((r) => r.month)], free, ...form });
+    return manualPage(site, { months, choices: [...recentMonths(), ...collection.map((r) => r.month)], free, sheetMonths, ...form });
   };
   const DONE: Record<string, string> = { saved: '已儲存。', deleted: '已刪除這個月份的補登數字。' };
   app.get<{ Params: { domain: string }; Querystring: { saved?: string } }>('/site/:domain/edit/', async (request, reply) => {
@@ -461,7 +477,7 @@ export function buildApp(
     if (!page) return reply.code(404).send({ error: 'not found' });
     return reply.type('text/html').send(page);
   });
-  app.get<{ Params: { domain: string }; Querystring: { done?: string; month?: string } }>(
+  app.get<{ Params: { domain: string }; Querystring: { done?: string; month?: string; sheet?: string } }>(
     '/site/:domain/manual/',
     async (request, reply) => {
       if (!(await requireEditor(request, reply, request.url))) return reply;
@@ -481,6 +497,7 @@ export function buildApp(
         errorFields: error ? ['month'] : [],
         selectedMonth,
         completedMonth: !error && message ? selectedMonth : undefined,
+        sheetMessage: request.query.sheet === 'deleted' ? '已刪除該月份的試算表匯入資料。' : undefined,
       });
       if (!page) return reply.code(404).send({ error: 'not found' });
       return reply
@@ -489,6 +506,23 @@ export function buildApp(
         .send(page);
     },
   );
+  app.post<{ Params: { domain: string }; Body: { month?: string } }>('/site/:domain/manual/delete-sheet-month', async (request, reply) => {
+    const domain = publicDomain(request.params.domain);
+    if (!domain) return reply.code(404).send({ error: 'not found' });
+    const back = `/site/${domain}/manual/`;
+    const editor = await requireEditor(request, reply, back);
+    if (!editor) return reply;
+    if (!trafficAccess.getStore()) return reply.code(403).send({ error: 'full traffic access required' });
+    const month = request.body?.month;
+    if (typeof month !== 'string' || !/^\d{4}(0[1-9]|1[0-2])$/.test(month)) return reply.code(400).send({ error: 'invalid month' });
+    if (!(await deleteSheetMonth(pool, domain, month, editor.email))) return reply.code(404).send({ error: 'sheet month not found' });
+    views.clear();
+    coverageCache.clear();
+    historyCache = null;
+    contextCache = null;
+    request.log.info({ by: editor.email, domain, month }, 'sheet month deleted');
+    return reply.redirect(`${back}?sheet=deleted#sheet-months`, 303);
+  });
   app.post<{
     Params: { domain: string };
     Body: Record<string, string | undefined>;
@@ -496,7 +530,7 @@ export function buildApp(
     const editor = await requireEditor(request, reply, `/site/${request.params.domain}/manual/`);
     if (!editor) return reply;
     if (!trafficAccess.getStore()) return reply.code(403).send({ error: 'full traffic access required' });
-    const site = (await managedSites(pool)).find((s) => s.domain === publicDomain(request.params.domain));
+    const site = await manualSiteFor(request.params.domain);
     if (!site) return reply.code(404).send({ error: 'not found' });
     const body = request.body ?? {};
     let month = String(body.month ?? '');
@@ -1789,7 +1823,7 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
       taiwan_share: number | null;
     }>(
       pool,
-      'SELECT month, group_label, topics, name, visits, adjusted, search_share, ai_share, taiwan_share FROM sheet_rows WHERE domain = ? ORDER BY month, row_no',
+      `SELECT month, group_label, topics, name, visits, adjusted, search_share, ai_share, taiwan_share FROM ${visibleSheetRows} sheet WHERE domain = ? ORDER BY month, row_no`,
       [domain],
     ),
     rows<{ requester: string; kind: string; requested_at: Date }>(

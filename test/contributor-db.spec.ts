@@ -105,10 +105,10 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
       maxPerRun: 0,
       waitingForMonth: false,
     });
-    vi.stubEnv('TRAFFIC_COMMUNITY_ENABLED', '0');
+    vi.stubEnv('SITE_COMMUNITY_ENABLED', '0');
     expect(await fetchPolicy(pool, policyConfig, now)).toMatchObject({ waitingForMonth: true, latestProfileMonth: null });
-    vi.stubEnv('TRAFFIC_COMMUNITY_ENABLED', '1');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', '');
+    vi.stubEnv('SITE_COMMUNITY_ENABLED', '1');
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', '');
     expect(await fetchPolicy(pool, policyConfig, now)).toMatchObject({ waitingForMonth: true, latestProfileMonth: null });
   });
 

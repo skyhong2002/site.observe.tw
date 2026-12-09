@@ -1,5 +1,6 @@
 import { loadCrowd, shownTags } from './crowd.ts';
 import { inTransaction, type Pool, rows } from './db.ts';
+import { visibleSheetRows } from './sheet-data.ts';
 import { latestTopics, splitTopics } from './tags.ts';
 
 export interface Metadata {
@@ -45,7 +46,7 @@ export async function loadMetadata(pool: Pick<Pool, 'query'>, domains?: string[]
 }
 export async function managedSites(pool: Pick<Pool, 'query'>, only?: string[]): Promise<ManagedSite[]> {
   if (only && !only.length) return [];
-  const trackedSources = ['traffic_months', 'watches', 'sheet_rows', 'radar_ranks', 'site_metadata'];
+  const trackedSources = ['traffic_months', 'watches', `${visibleSheetRows} sheet`, 'radar_ranks', 'site_metadata'];
   const [domains, labels, overrides, crowd] = await Promise.all([
     rows<{ domain: string }>(
       pool,
@@ -54,7 +55,7 @@ export async function managedSites(pool: Pick<Pool, 'query'>, only?: string[]): 
     ),
     rows<{ domain: string; month: string; name: string; group: string | null; topics: string | null }>(
       pool,
-      `SELECT domain, month, name, group_label AS \`group\`, topics FROM sheet_rows WHERE ${only ? 'domain IN (?)' : 'domain IS NOT NULL'} ORDER BY month, row_no`,
+      `SELECT domain, month, name, group_label AS \`group\`, topics FROM ${visibleSheetRows} sheet WHERE ${only ? 'domain IN (?)' : 'domain IS NOT NULL'} ORDER BY month, row_no`,
       only ? [only] : [],
     ),
     loadMetadata(pool, only),
