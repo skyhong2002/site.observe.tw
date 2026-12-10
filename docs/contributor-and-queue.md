@@ -19,7 +19,7 @@ node tools/contributor-node.ts --queue /tmp/contributor-queue.json \
 
 `payload` 僅接受 visits、channels、countries、bounceRate、pagesPerVisit、timeOnSite。未知欄位全部拒絕；channels 只接受 `trafficChannels` 清單，share 為 0–1、合計不超過 1.001；countries 使用不重複的大寫二碼、同樣限制 share。缺欄位省略，明確的 0 保留。Hash 是遞迴依 key 排序的 JSON SHA-256；陣列順序保留。錯誤欄位、hash、不合理日期、來源不符與未追蹤網域都有安全錯誤碼；拒絕表不保存 request body。
 
-本站設定至少 32 字元的隨機 `TRAFFIC_CONTRIBUTOR_SECRET`，維護者在本站環境執行：
+本站設定至少 32 字元的隨機 `SITE_CONTRIBUTOR_SECRET`，維護者在本站環境執行：
 
 ```sh
 node --env-file-if-exists=.env tools/contributor-token.ts node-a
@@ -29,7 +29,7 @@ node --env-file-if-exists=.env tools/contributor-token.ts node-a
 
 ```sh
 CONTRIBUTOR_URL=https://site.observe.tw \
-TRAFFIC_CONTRIBUTOR_TOKEN_FILE=/run/user/1000/contributor-token \
+SITE_CONTRIBUTOR_TOKEN_FILE=/run/user/1000/contributor-token \
 node tools/contributor-node.ts --queue /var/lib/contributor/queue.json \
   --input /var/lib/contributor/observations.json --interval-seconds 3600 --port 18151
 ```
@@ -38,11 +38,11 @@ node tools/contributor-node.ts --queue /var/lib/contributor/queue.json \
 
 ## Canonical 與回滾
 
-冪等鍵是 `node + domain + month + payloadHash`，transaction 加每月列鎖處理併發。所有來源原始紀錄保留。只有 `TRAFFIC_CONTRIBUTOR_TRUST=node-a:10,node-b:5` 明確正信任且成功的觀察可採用；依信任分數、可用欄位數、抓取時間、node/hash 穩定決勝，理由與 observation_id 持久保存。`GET /api/v1/contributors/:domain?month=YYYYMM` 顯示各來源、當前選擇規則與 trust；public payload 遵守既有兩位有效數字與欄位限制，hash 對應保存的原始值，不對應公開取整版本。
+冪等鍵是 `node + domain + month + payloadHash`，transaction 加每月列鎖處理併發。所有來源原始紀錄保留。只有 `SITE_CONTRIBUTOR_TRUST=node-a:10,node-b:5` 明確正信任且成功的觀察可採用；依信任分數、可用欄位數、抓取時間、node/hash 穩定決勝，理由與 observation_id 持久保存。`GET /api/v1/contributors/:domain?month=YYYYMM` 顯示各來源、當前選擇規則與 trust；public payload 遵守既有兩位有效數字與欄位限制，hash 對應保存的原始值，不對應公開取整版本。
 
-`TRAFFIC_COMMUNITY_ENABLED=1` 才把可信 canonical 納入流量，預設關閉。來源優先順序是本站自動 > 人工平台補登 > 可信社群 > 試算表；同月份紀錄並存，不把社群缺欄位用試算表默默填滿。網站頁、JSON 與排行標示來源和抓取時間；history 的來源碼新增 3（0 自動、1 試算表、2 人工）。信任表示管理者明確配置，並非第三方品質認證。
+`SITE_COMMUNITY_ENABLED=1` 才把可信 canonical 納入流量，預設關閉。來源優先順序是本站自動 > 人工平台補登 > 可信社群 > 試算表；同月份紀錄並存，不把社群缺欄位用試算表默默填滿。網站頁、JSON 與排行標示來源和抓取時間；history 的來源碼新增 3（0 自動、1 試算表、2 人工）。信任表示管理者明確配置，並非第三方品質認證。
 
-移除 trust 時讀取立即排除該 canonical；更改相對分數或新增 trust 後，重送原觀察可在不新增資料下重新選擇並保存 canonical。變更環境後重啟 web／worker以清除一分鐘資料快取。`TRAFFIC_COMMUNITY_ENABLED=0` 立即停止採用，原始資料不刪除。
+移除 trust 時讀取立即排除該 canonical；更改相對分數或新增 trust 後，重送原觀察可在不新增資料下重新選擇並保存 canonical。變更環境後重啟 web／worker以清除一分鐘資料快取。`SITE_COMMUNITY_ENABLED=0` 立即停止採用，原始資料不刪除。
 
 ## 覆蓋、時間與技術來源
 
@@ -54,9 +54,9 @@ node tools/contributor-node.ts --queue /var/lib/contributor/queue.json \
 
 ## 排程回放、canary 與 24 小時驗收
 
-只有 `TRAFFIC_ADMIN_EMAILS` 名單上的管理員可在「收集進度」為目前收集月份中尚待自動抓取的網站插隊或取消。可抓取的插隊網站依登記先後排在一般佇列前面。一次非拒絕的嘗試結束後即回到一般排程。插隊沿用既有重試間隔、限速和冷卻。
+只有 `SITE_ADMIN_EMAILS` 名單上的管理員可在「收集進度」為目前收集月份中尚待自動抓取的網站插隊或取消。可抓取的插隊網站依登記先後排在一般佇列前面。一次非拒絕的嘗試結束後即回到一般排程。插隊沿用既有重試間隔、限速和冷卻。
 
-`TRAFFIC_QUEUE_OPTIMIZATION=0` 保留現行 baseline（priority、稀有 tag x10、CrUX、每五次保留 retry）。稀有 tag 仍是至多 20 個收集網站使用且排除「其他／非台灣」。回放共用 baseline 排序，不更動上游節流：
+`SITE_QUEUE_OPTIMIZATION=0` 保留現行 baseline（priority、稀有 tag x10、CrUX、每五次保留 retry）。稀有 tag 仍是至多 20 個收集網站使用且排除「其他／非台灣」。回放共用 baseline 排序，不更動上游節流：
 
 ```sh
 node tools/queue-backtest.ts examples/queue/synthetic-history.json /tmp/replay.json 8 2026-11-17T00:00:00Z
@@ -65,9 +65,9 @@ diff -u examples/queue/synthetic-report.json /tmp/replay.json
 
 報告比較 baseline、rare-tag、traffic、fair，列完成數、稀有 tag／台灣流量覆蓋、平均資料年齡、priority、拒絕數與選擇順序。輸入可帶 `observations` 歷史 domain/at/saved/complete/refused；各策略依該網域的實際逐次結果回放，不把拒絕算成功。這是假設回應不隨請求時間改變的反事實比較，無 observations 時明確標示每次完整成功的假設；不宣稱吞吐量改善已在正式站量測。
 
-啟用 `TRAFFIC_QUEUE_OPTIMIZATION=1` 並指定固定 `TRAFFIC_QUEUE_CANARY` ID。worker 首次同步才建立最長 24 小時 canary，讀 API 不開始實驗。四 lane cycle 為 missing/partial/missing/retry/refresh，空 lane 讓出名額，ordinal 取持久 sends（含 pending reservation）。七天未嘗試的網域在自身 lane 優先於新高流量資料，先服務最老者；同批同時加入時仍按優先級、價值分數決勝，避免退化成網域字母排序。有限待辦下有界名額，不在供應端拒絕或額度為零時承諾牆鐘時間。重試等待及最大嘗試數繼續有效。
+啟用 `SITE_QUEUE_OPTIMIZATION=1` 並指定固定 `SITE_QUEUE_CANARY` ID。worker 首次同步才建立最長 24 小時 canary，讀 API 不開始實驗。四 lane cycle 為 missing/partial/missing/retry/refresh，空 lane 讓出名額，ordinal 取持久 sends（含 pending reservation）。七天未嘗試的網域在自身 lane 優先於新高流量資料，先服務最老者；同批同時加入時仍按優先級、價值分數決勝，避免退化成網域字母排序。有限待辦下有界名額，不在供應端拒絕或額度為零時承諾牆鐘時間。重試等待及最大嘗試數繼續有效。
 
-完整資料只在自動來源超過 `TRAFFIC_COLLECTION_REFRESH_HOURS`（預設 720、至少 24 小時）且沒有較新月份時考慮 refresh。每次 sends 預留保存 policy 分數組件、目標月與缺欄位；所有入口仍共用原有 named lock／quota。遇拒絕立即標記 canary 回 baseline，原 403/429、Retry-After、adaptive backoff 照常執行；到期不自動重開。設 flag=0 可回滾；不要為反覆被拒絕而更換 canary ID。
+完整資料只在自動來源超過 `SITE_COLLECTION_REFRESH_HOURS`（預設 720、至少 24 小時）且沒有較新月份時考慮 refresh。每次 sends 預留保存 policy 分數組件、目標月與缺欄位；所有入口仍共用原有 named lock／quota。遇拒絕立即標記 canary 回 baseline，原 403/429、Retry-After、adaptive backoff 照常執行；到期不自動重開。設 flag=0 可回滾；不要為反覆被拒絕而更換 canary ID。
 
 狀態 API 的 throughput 計算目標月已確認保存的 distinct domain，包含最近 24h／7d、完整數、每小時／日分布、lane／retry 占用與拒絕。HTTP200、舊月份或舊診斷沒有 targetMonthSaved/Complete 的紀錄不當成功。ETA 假設未來速度維持最近七天 distinct 成功數 /7；零成功且仍有缺口時為 null，不用配額上限冒充實際速度。
 

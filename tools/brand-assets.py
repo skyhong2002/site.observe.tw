@@ -72,6 +72,6 @@ for variant in ['dark','light']:
 for size, name in [(180,'apple-touch-icon.png'),(192,'icon-192.png'),(512,'icon-512.png')]:
     subprocess.run(['rsvg-convert','-w',str(size),'-o',str(OUT/name),str(OUT/'app-icon.svg')],check=True)
 from PIL import Image
-subprocess.run(['rsvg-convert','-w','64','-o','/tmp/traffic-favicon.png',str(OUT/'favicon.svg')],check=True)
-Image.open('/tmp/traffic-favicon.png').save(OUT/'favicon.ico',sizes=[(16,16),(32,32),(48,48),(64,64)])
+subprocess.run(['rsvg-convert','-w','64','-o','/tmp/site-favicon.png',str(OUT/'favicon.svg')],check=True)
+Image.open('/tmp/site-favicon.png').save(OUT/'favicon.ico',sizes=[(16,16),(32,32),(48,48),(64,64)])
 shutil.copyfile('/usr/share/licenses/noto-fonts-cjk/LICENSE', OUT/'FONT-LICENSE.txt')

@@ -1,3 +1,4 @@
+import '../src/env.ts';
 import { createPool } from '../src/db.ts';
 import { backfillDnsMail } from '../src/tech-scan.ts';
 

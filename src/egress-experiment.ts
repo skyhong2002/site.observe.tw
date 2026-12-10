@@ -101,7 +101,7 @@ interface Trial {
 const metadata = (value: Trial['response_meta']): Record<string, unknown> =>
   typeof value === 'string' ? JSON.parse(value) : (value ?? {});
 
-export async function egressExperimentStatus(pool: Pool, id = process.env.TRAFFIC_EGRESS_EXPERIMENT) {
+export async function egressExperimentStatus(pool: Pool, id = process.env.SITE_EGRESS_EXPERIMENT) {
   if (!id) return null;
   if (!/^[a-z0-9-]{1,64}$/.test(id)) throw Error('Invalid egress experiment ID');
   const trials = await rows<Trial>(
@@ -134,7 +134,7 @@ export async function egressExperimentStatus(pool: Pool, id = process.env.TRAFFI
 /** Called only by runOnce, after its shared lock, policy checks and durable recovery reservation. */
 export function experimentalRequest(
   pool: Pool,
-  id = process.env.TRAFFIC_EGRESS_EXPERIMENT,
+  id = process.env.SITE_EGRESS_EXPERIMENT,
   transport = requestViaEgress,
   ordinary = fetch,
 ): typeof fetch {

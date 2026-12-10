@@ -60,7 +60,7 @@ no-data、重複上傳或同一網域多次結果，都不能直接湊滿有效�
 ## 實作及觀測
 
 Migration0021新增 `collector_rate_trials`、`collector_rate_nodes`、`collector_rate_events`。
-啟用 `TRAFFIC_COLLECTOR_RATE_TRIAL=rate-20261118-v1`；初始本機政策仍須為2/h與2000秒。
+啟用 `SITE_COLLECTOR_RATE_TRIAL=rate-20261118-v1`；初始本機政策仍須為2/h與2000秒。
 只有worker的資料庫排程檢查可建立／推進試行，GET status與開始許可只讀狀態。
 正常計時器決定何時抓取，不為部署、測試或達樣本門檻追加上游請求。
 
@@ -131,7 +131,7 @@ active sources、send cursor、沒有pending，worker與來源心跳健康，來
 沒有適用且未解除的共享hold。不得納入已退出來源，也不能重用已存在的 trial ID。
 新輪期限由 apply 時間起48小時計算。
 
-隨後只將 `TRAFFIC_COLLECTOR_RATE_TRIAL` 切換至新 ID，重新載入 web/worker。
+隨後只將 `SITE_COLLECTOR_RATE_TRIAL` 切換至新 ID，重新載入 web/worker。
 不更動其他設定；正式 worker 的正常計時器自行取得合法任務，操作工具不抓取、
 不預留、不取得permit。新輪期限到後回基準且不標試行請求，正常派工與監看仍繼續。
 `rateExperiment.phase` 依當次時間與新輪 expires_at 顯示 running 或 expired。

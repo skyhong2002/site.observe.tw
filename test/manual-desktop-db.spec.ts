@@ -7,7 +7,7 @@ import { recentMonths } from '../src/manual.ts';
 import { monthView } from '../src/metrics.ts';
 import { saveSheet } from '../src/sheet.ts';
 
-const url = process.env.TRAFFIC_TEST_DB_URL;
+const url = process.env.SITE_TEST_DB_URL;
 describe.skipIf(!url)('manual desktop-only channels', () => {
   let pool: Pool;
   beforeAll(async () => {
@@ -27,7 +27,7 @@ describe.skipIf(!url)('manual desktop-only channels', () => {
       logger: false,
     });
     try {
-      const cookie = 'traffic_session=desktop-editor';
+      const cookie = 'site_session=desktop-editor';
       await pool.query('INSERT INTO sessions (token_hash,email,created_at,expires_at) VALUES (?,?,NOW(),DATE_ADD(NOW(),INTERVAL 1 DAY))', [
         createHash('sha256').update('desktop-editor').digest('hex'),
         'editor@example.com',

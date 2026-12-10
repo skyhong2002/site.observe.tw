@@ -22,9 +22,13 @@ asset hashes after activation; health alone does not check the UI.
 
 To roll back, activate the previous committed SHA with the same helper. To return
 to serving the checkout, remove only
-`~/.config/systemd/user/traffic-observe-web.service.d/20-committed-release.conf`,
-run `systemctl --user daemon-reload`, and restart `traffic-observe-web.service`.
+`~/.config/systemd/user/site-observe-web.service.d/20-committed-release.conf`,
+run `systemctl --user daemon-reload`, and restart `site-observe-web.service`.
 Only do this once the checkout is suitable for production.
+
+Hosts set up before the rename to site.observe.tw may still run the units as
+`traffic-observe-web.service` and `traffic-observe-worker.service`; the deploy
+helpers use those names when the `site-observe-*` units are not installed.
 
 
 Both processes can now select committed archives independently:
@@ -40,8 +44,8 @@ configuration on failure, and records activation under `data/web-releases/`.
 Every worker job log includes `sourceCommit`; `/healthz` and `/api/v1/status`
 report the web revision. A checkout without a release marker reports null.
 Apply additive migrations 0016–0018 before restarting either process. Roll back
-each process with its previous SHA; disable `TRAFFIC_COMMUNITY_ENABLED` and
-`TRAFFIC_QUEUE_OPTIMIZATION` to stop adoption/policy changes while preserving data.
+each process with its previous SHA; disable `SITE_COMMUNITY_ENABLED` and
+`SITE_QUEUE_OPTIMIZATION` to stop adoption/policy changes while preserving data.
 Readiness now checks the database and existing worker/provider health within two
 seconds. Liveness stays independent of the database.
 

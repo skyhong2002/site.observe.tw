@@ -9,7 +9,7 @@ import { trafficDomain } from './similarweb.ts';
 // SHEET_DOMAINS: every row maps 網站名 → 網址, and「不追蹤」in 網址 opts a name
 // out. Only names and domains are read from it; tags stay in traffic.
 
-export const DOMAIN_SHEET_ID = process.env.TRAFFIC_DOMAIN_SHEET_ID ?? '';
+export const DOMAIN_SHEET_ID = process.env.SITE_DOMAIN_SHEET_ID ?? '';
 export const domainSheetUrl = (id = DOMAIN_SHEET_ID) => `https://docs.google.com/spreadsheets/d/${id}/export?format=xlsx`;
 
 export const NOT_TRACKED = '不追蹤';

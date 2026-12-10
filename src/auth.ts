@@ -5,7 +5,7 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 // loopback connection (no cf-connecting-ip, which Cloudflare always sets, and
 // no forwarding headers) with a service token. Anything else gets a plain 404,
 // so the routes do not show from outside. Tokens come from the environment
-// (TRAFFIC_TOKEN_<REQUESTER>, at least 32 characters), never from Git; the token
+// (SITE_TOKEN_<REQUESTER>, at least 32 characters), never from Git; the token
 // decides the requester.
 
 const FORWARDED = ['cf-connecting-ip', 'cf-ray', 'x-forwarded-for', 'x-forwarded-host', 'x-real-ip', 'forwarded', 'tailscale-user-login'];
@@ -14,7 +14,7 @@ const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 export function serviceTokens(env: Record<string, string | undefined> = process.env) {
   const out = new Map<string, Buffer>();
   for (const [key, value] of Object.entries(env)) {
-    const m = /^TRAFFIC_TOKEN_([A-Z0-9]{1,16})$/.exec(key);
+    const m = /^SITE_TOKEN_([A-Z0-9]{1,16})$/.exec(key);
     if (m && value && value.length >= 32) out.set(m[1].toLowerCase(), Buffer.from(value));
   }
   return out;

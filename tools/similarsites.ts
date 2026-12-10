@@ -2,6 +2,7 @@
 //   node --env-file=.env tools/similarsites.ts [--limit N] [--delay-ms MS] [--max-age-days D]   fetch what is due
 //   node --env-file=.env tools/similarsites.ts --candidates [--min-votes N] [--top N]            only print candidates
 // Stops at the first 403/429 so a refusal is never hammered.
+import '../src/env.ts';
 import { createPool } from '../src/db.ts';
 import { iconStore } from '../src/icons.ts';
 import { candidates, dueDomains, requestSimilarSites, saveSimilarSites } from '../src/similarsites.ts';

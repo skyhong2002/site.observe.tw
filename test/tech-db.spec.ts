@@ -17,8 +17,8 @@ import {
 } from '../src/tech-scan.ts';
 import { compileVocabulary } from '../src/wappalyzer.ts';
 
-// Against a scratch database (TRAFFIC_TEST_DB_URL); every table is dropped first.
-const url = process.env.TRAFFIC_TEST_DB_URL;
+// Against a scratch database (SITE_TEST_DB_URL); every table is dropped first.
+const url = process.env.SITE_TEST_DB_URL;
 const TOKEN = 'b'.repeat(40);
 const rules = compileVocabulary(
   {
@@ -190,7 +190,7 @@ describe.skipIf(!url)('technology scans with a database', () => {
       NOW,
       NOW,
     ]);
-    const state = await serviceStatus(pool, runConfig({ TRAFFIC_RUN_BUDGET: '15' }), NOW);
+    const state = await serviceStatus(pool, runConfig({ SITE_RUN_BUDGET: '15' }), NOW);
     expect(state.activities.similarweb).toMatchObject({
       usesSimilarwebQuota: true,
       last24hRequests: 1,

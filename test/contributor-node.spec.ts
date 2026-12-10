@@ -123,8 +123,8 @@ it('runs scheduled imports with loopback health and rejects a second process sha
       env: {
         ...process.env,
         CONTRIBUTOR_URL: `http://127.0.0.1:${(server.address() as { port: number }).port}`,
-        TRAFFIC_CONTRIBUTOR_TOKEN: 'test-token',
-        TRAFFIC_CONTRIBUTOR_TOKEN_FILE: '',
+        SITE_CONTRIBUTOR_TOKEN: 'test-token',
+        SITE_CONTRIBUTOR_TOKEN_FILE: '',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     },

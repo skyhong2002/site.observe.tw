@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import '../src/env.ts';
 import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
@@ -44,9 +45,9 @@ export async function runContributorAgent() {
   process.once('SIGTERM', stop);
   process.once('SIGINT', stop);
   const api = async (path: string, body: unknown) => {
-    const token = process.env.TRAFFIC_CONTRIBUTOR_TOKEN_FILE
-      ? (await readFile(process.env.TRAFFIC_CONTRIBUTOR_TOKEN_FILE, 'utf8')).trim()
-      : process.env.TRAFFIC_CONTRIBUTOR_TOKEN;
+    const token = process.env.SITE_CONTRIBUTOR_TOKEN_FILE
+      ? (await readFile(process.env.SITE_CONTRIBUTOR_TOKEN_FILE, 'utf8')).trim()
+      : process.env.SITE_CONTRIBUTOR_TOKEN;
     if (!token) throw Error('missing_node_key');
     const response = await fetch(new URL(path, base), {
       method: 'POST',

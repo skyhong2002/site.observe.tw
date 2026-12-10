@@ -1,7 +1,8 @@
 // Copies GeneHong's sheet into sheet_rows (every YYYYMM tab) and watches the
 // domains of its two latest tabs as requester `sheet`, refreshed monthly.
-// Name-only rows take their domain from the「網域對照表」(TRAFFIC_DOMAIN_SHEET_ID).
+// Name-only rows take their domain from the「網域對照表」(SITE_DOMAIN_SHEET_ID).
 //   node --env-file=.env tools/import-sheet.ts [--input file.xlsx] [--domains file.xlsx] [--dry-run]
+import '../src/env.ts';
 import { readFile } from 'node:fs/promises';
 import { createPool } from '../src/db.ts';
 import { DOMAIN_SHEET_ID, domainSheetUrl, readDomainSheet } from '../src/domain-sheet.ts';
@@ -22,7 +23,7 @@ if (domainFile || DOMAIN_SHEET_ID) {
   domains = sheet.domains;
   console.log(`domain sheet: ${domains.size} names`);
   for (const p of sheet.problems) console.log(`  ${p}`);
-} else console.log('domain sheet: not set (TRAFFIC_DOMAIN_SHEET_ID), using src/sheet-domains.ts only');
+} else console.log('domain sheet: not set (SITE_DOMAIN_SHEET_ID), using src/sheet-domains.ts only');
 
 const list = await readWorkbook(await load(arg('--input'), SHEET_URL), domains);
 const months = [...new Set(list.map((r) => r.month))].sort();

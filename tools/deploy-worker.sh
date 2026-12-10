@@ -7,7 +7,8 @@ action=${2:---prepare}
 [[ "$action" == --prepare || "$action" == --activate ]] || { echo 'Expected --prepare or --activate' >&2; exit 2; }
 bash "$project_dir/tools/deploy-web.sh" "$revision" --prepare
 [[ "$action" == --activate ]] || exit 0
-service=traffic-observe-worker.service
+# Hosts installed before the rename keep the traffic-observe-* unit names until they are migrated.
+service=$(systemctl --user cat site-observe-worker.service >/dev/null 2>&1 && echo site-observe-worker.service || echo traffic-observe-worker.service)
 release_dir="$project_dir/data/web-releases/$revision"
 current_link="$project_dir/data/worker-release-current"
 override_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$service.d"

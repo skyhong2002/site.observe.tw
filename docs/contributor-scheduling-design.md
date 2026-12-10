@@ -268,9 +268,9 @@ active job、actual valid successes／refusals、target complete delta，以及�
 
 ## 第一階段交付及操作
 
-本次程式啟用 `TRAFFIC_DISTRIBUTED_COLLECTORS=1`，以 `collector_control.mode=legacy-drain` 起步。
+本次程式啟用 `SITE_DISTRIBUTED_COLLECTORS=1`，以 `collector_control.mode=legacy-drain` 起步。
 舊恢復尚未真正完成前，worker 繼續沿用原配額與輪流來源；不把既有 5/5 恢復探查拆成多份。
-自然恢復關閉且沒有 pending sends 時，切到 distributed，先開 `TRAFFIC_COLLECTOR_CANARY_NODES=local,sky-mini`。
+自然恢復關閉且沒有 pending sends 時，切到 distributed，先開 `SITE_COLLECTOR_CANARY_NODES=local,sky-mini`。
 兩邊都累積至少 20 個目標月實際保存的 distinct domain、沒有新拒絕，且至少觀察 24 小時後，
 才自動納入另一個已登記來源。整個試行從切換日起最長 48 小時，到期停止新 dispatch 等待檢視，監看與結果接收持續。
 

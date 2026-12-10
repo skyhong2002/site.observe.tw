@@ -12,7 +12,7 @@ import { trafficChannels } from '../src/similarweb.ts';
 import { saveTraffic } from '../src/store.ts';
 import { emptyNodeState, enqueue, syncNode } from '../tools/contributor-node.ts';
 
-const url = process.env.TRAFFIC_TEST_DB_URL;
+const url = process.env.SITE_TEST_DB_URL;
 const month = '202610';
 const fetchedAt = '2026-11-01T01:00:00.000Z';
 const contribution = (domain = 'example.com', node = 'fixture', visits = 123000) =>
@@ -32,7 +32,7 @@ const contribution = (domain = 'example.com', node = 'fixture', visits = 123000)
       timeOnSite: 0,
     },
   });
-const config = () => runConfig({ TRAFFIC_COLLECTION_ENABLED: '1', TRAFFIC_TARGET_MONTH: month });
+const config = () => runConfig({ SITE_COLLECTION_ENABLED: '1', SITE_TARGET_MONTH: month });
 
 describe.skipIf(!url)('contributor and manual technology end to end', () => {
   let pool: Pool;
@@ -50,9 +50,9 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
     ))
       await pool.query(`DROP TABLE \`${t}\``);
     await migrate(pool);
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_SECRET', 'isolated-test-signing-key-not-production');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', 'fixture:10,other:1');
-    vi.stubEnv('TRAFFIC_COMMUNITY_ENABLED', '1');
+    vi.stubEnv('SITE_CONTRIBUTOR_SECRET', 'isolated-test-signing-key-not-production');
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'fixture:10,other:1');
+    vi.stubEnv('SITE_COMMUNITY_ENABLED', '1');
     await pool.query("INSERT INTO watches (requester,domain,kind,requested_at) VALUES ('sheet','example.com','watch',?)", [
       new Date('2026-10-01'),
     ]);
@@ -131,10 +131,10 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
     expect((await loadCommunity(pool))[0].sourceNode).toBe('fixture');
     await saveTraffic(pool, [{ domain: 'example.com', fetchedAt, monthly: [{ month, visits: 456000 }], profiles: {} }]);
     expect((await monthView(pool, month))[0]).toMatchObject({ visits: 0.456, visitsSource: 'similarweb' });
-    vi.stubEnv('TRAFFIC_COMMUNITY_ENABLED', '0');
+    vi.stubEnv('SITE_COMMUNITY_ENABLED', '0');
     expect(await loadCommunity(pool)).toEqual([]);
-    vi.stubEnv('TRAFFIC_COMMUNITY_ENABLED', '1');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', '');
+    vi.stubEnv('SITE_COMMUNITY_ENABLED', '1');
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', '');
     expect(await loadCommunity(pool)).toEqual([]);
     expect(await rows(pool, 'SELECT id FROM contributor_observations')).toHaveLength(2);
     expect(await rows(pool, 'SELECT visits FROM traffic_months')).toEqual([{ visits: 456000 }]);
@@ -161,9 +161,9 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
       });
     try {
       expect((await post('')).statusCode).toBe(303);
-      expect((await post('traffic_session=tech-editor', 'https://evil.example')).statusCode).toBe(403);
-      expect((await post('traffic_session=tech-editor', origin, 'https://example.com/?token=secret')).statusCode).toBe(400);
-      expect((await post('traffic_session=tech-editor')).statusCode).toBe(303);
+      expect((await post('site_session=tech-editor', 'https://evil.example')).statusCode).toBe(403);
+      expect((await post('site_session=tech-editor', origin, 'https://example.com/?token=secret')).statusCode).toBe(400);
+      expect((await post('site_session=tech-editor')).statusCode).toBe(303);
       expect(await rows(pool, 'SELECT status,error_code,http_status FROM tech_scans')).toEqual([
         { status: 'blocked', error_code: 'waf', http_status: 403 },
       ]);
@@ -187,8 +187,8 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
       );
       const query = vi.spyOn(pool, 'query').mockImplementation(() => new Promise(() => {}) as never);
       const started = Date.now();
-      expect((await app.inject({ url: '/healthz', headers: { cookie: 'traffic_session=stale' } })).statusCode).toBe(200);
-      expect((await app.inject({ url: '/readyz', headers: { cookie: 'traffic_session=stale' } })).statusCode).toBe(503);
+      expect((await app.inject({ url: '/healthz', headers: { cookie: 'site_session=stale' } })).statusCode).toBe(200);
+      expect((await app.inject({ url: '/readyz', headers: { cookie: 'site_session=stale' } })).statusCode).toBe(503);
       expect(Date.now() - started).toBeLessThan(3000);
       query.mockRestore();
     } finally {
@@ -242,13 +242,13 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
   it('starts canary only in worker sync, persists decisions and rolls back on refusal without changing backoff', async () => {
     const now = new Date('2026-11-17T10:00:00Z');
     const cfg = runConfig({
-      TRAFFIC_COLLECTION_ENABLED: '1',
-      TRAFFIC_TARGET_MONTH: month,
-      TRAFFIC_QUEUE_OPTIMIZATION: '1',
-      TRAFFIC_QUEUE_CANARY: 'isolated',
-      TRAFFIC_RUN_BUDGET: '1',
-      TRAFFIC_WEEKLY_BUDGET: 'auto',
-      TRAFFIC_ADAPTIVE_BACKOFF: '1',
+      SITE_COLLECTION_ENABLED: '1',
+      SITE_TARGET_MONTH: month,
+      SITE_QUEUE_OPTIMIZATION: '1',
+      SITE_QUEUE_CANARY: 'isolated',
+      SITE_RUN_BUDGET: '1',
+      SITE_WEEKLY_BUDGET: 'auto',
+      SITE_ADAPTIVE_BACKOFF: '1',
     });
     expect((await loadCollection(pool, cfg, month, now)).queue[0].decision.policy).toBe('baseline');
     expect(await rows(pool, 'SELECT * FROM queue_canaries')).toEqual([]);

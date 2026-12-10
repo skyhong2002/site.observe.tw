@@ -68,7 +68,7 @@ describe('traffic visibility', () => {
     try {
       const responses = await Promise.all(
         ['', 'member', 'sky9109', 'genehong'].map((name) =>
-          app.inject({ url: '/test/traffic', headers: name ? { cookie: `traffic_session=${name}` } : {} }),
+          app.inject({ url: '/test/traffic', headers: name ? { cookie: `site_session=${name}` } : {} }),
         ),
       );
       for (const response of responses) {
@@ -81,7 +81,7 @@ describe('traffic visibility', () => {
       expect(responses[3].json().profile.channels.Mail).toBe(0.12);
       expect(responses[0].json().profile.channels.Mail).toBeUndefined();
       for (const name of ['member', 'sky9109', 'genehong']) {
-        const page = await app.inject({ url: '/', headers: { cookie: `traffic_session=${name}` } });
+        const page = await app.inject({ url: '/', headers: { cookie: `site_session=${name}` } });
         expect(page.body).toContain(`const limitedTraffic = ${name === 'member'};`);
         expect(page.body).toContain(`const trafficDigits = ${name === 'member' ? 2 : 4};`);
       }

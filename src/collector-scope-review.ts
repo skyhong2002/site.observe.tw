@@ -24,7 +24,7 @@ export async function reviewLegacyScope(pool: Pool, config: RunConfig, review: R
     const require = (condition: unknown, reason: string) => {
       if (!condition) throw Error(`review: ${reason}`);
     };
-    const activeNodes = (process.env.TRAFFIC_COLLECTOR_CANARY_NODES ?? 'local,sky-mini').split(',').filter(Boolean);
+    const activeNodes = (process.env.SITE_COLLECTOR_CANARY_NODES ?? 'local,sky-mini').split(',').filter(Boolean);
     require(config.distributedCollectors && config.adaptiveBackoff, 'distributed adaptive policy required');
     require(!collectorIds().includes(review.retiredNode), 'refused source must remain retired');
     require(activeNodes.length >= 2 &&

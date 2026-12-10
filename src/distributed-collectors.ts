@@ -9,10 +9,9 @@ import { backoffState } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
 import type { TrafficFetchError } from './similarweb.ts';
 
-export const distributedEnabled = () => process.env.TRAFFIC_DISTRIBUTED_COLLECTORS === '1';
+export const distributedEnabled = () => process.env.SITE_DISTRIBUTED_COLLECTORS === '1';
 export const collectorIds = () => ['local', ...(communityEnabled() ? configuredNodes().filter((n) => contributorTrust()[n] > 0) : [])];
-const initialIds = () =>
-  (process.env.TRAFFIC_COLLECTOR_CANARY_NODES ?? 'local,sky-mini').split(',').filter((n) => collectorIds().includes(n));
+const initialIds = () => (process.env.SITE_COLLECTOR_CANARY_NODES ?? 'local,sky-mini').split(',').filter((n) => collectorIds().includes(n));
 type Control = { mode: string; activated_at: Date | null; expires_at: Date | null; promoted_at: Date | null; continuous_at: Date | null };
 export const collectorControl = async (pool: Pick<Pool, 'query'>) =>
   (await rows<Control>(pool, 'SELECT mode,activated_at,expires_at,promoted_at,continuous_at FROM collector_control WHERE id=1'))[0];

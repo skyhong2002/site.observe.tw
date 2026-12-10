@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import '../src/env.ts';
 import { open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -176,10 +177,10 @@ export async function runContributorNode(args = process.argv.slice(2)) {
         break;
       }
       await saveNodeState(file, state);
-      const token = process.env.TRAFFIC_CONTRIBUTOR_TOKEN_FILE
-        ? (await readFile(process.env.TRAFFIC_CONTRIBUTOR_TOKEN_FILE, 'utf8')).trim()
-        : (process.env.TRAFFIC_CONTRIBUTOR_TOKEN ?? '');
-      if (!token) throw Error('provide TRAFFIC_CONTRIBUTOR_TOKEN_FILE or TRAFFIC_CONTRIBUTOR_TOKEN (never the server signing secret)');
+      const token = process.env.SITE_CONTRIBUTOR_TOKEN_FILE
+        ? (await readFile(process.env.SITE_CONTRIBUTOR_TOKEN_FILE, 'utf8')).trim()
+        : (process.env.SITE_CONTRIBUTOR_TOKEN ?? '');
+      if (!token) throw Error('provide SITE_CONTRIBUTOR_TOKEN_FILE or SITE_CONTRIBUTOR_TOKEN (never the server signing secret)');
       await syncNode(state, base, token);
       await saveNodeState(file, state);
       console.log(

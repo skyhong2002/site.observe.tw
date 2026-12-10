@@ -13,10 +13,10 @@ node tools/contributor-key.ts node-a /secure/node-a-key
 指令把原始金鑰寫到新建的 0600 檔案，只印出可加入主站 `.env` 的雜湊設定。多個節點以逗號分隔，保留原有項目：
 
 ```dotenv
-TRAFFIC_COMMUNITY_ENABLED=1
-TRAFFIC_CONTRIBUTOR_TRUST=node-a:10
-TRAFFIC_CONTRIBUTOR_NODES=node-a
-TRAFFIC_CONTRIBUTOR_NODE_KEYS=node-a:<指令印出的 SHA-256>
+SITE_COMMUNITY_ENABLED=1
+SITE_CONTRIBUTOR_TRUST=node-a:10
+SITE_CONTRIBUTOR_NODES=node-a
+SITE_CONTRIBUTOR_NODE_KEYS=node-a:<指令印出的 SHA-256>
 ```
 
 重新啟動主站 web／worker。把 `/secure/node-a-key` 安全複製到節點的 `deploy/contributor/node-key`；原始金鑰不要提交 Git、貼到日誌或放入 image。
@@ -48,12 +48,12 @@ docker compose exec contributor node -e "fetch('http://127.0.0.1:18151/health').
 
 裝置 ID 與 journal 在節點 `/state` volume；任務和原始回應在主站 `contributor_jobs`，來源在 `contributor_observations`。journal 保留供重播與診斷；停機歸檔前不要移除 volume。查詢 `/api/v1/contributors/<domain>?month=YYYYMM` 可核對節點來源與 canonical。
 
-停止：`docker compose down`（保留 volume）。撤銷：從主站 `TRAFFIC_CONTRIBUTOR_NODES` 與 `TRAFFIC_CONTRIBUTOR_NODE_KEYS` 移除該節點並重啟 web／worker。移除 trust 會停止採用該節點的既有資料；全域 `TRAFFIC_COMMUNITY_ENABLED=0` 同時停止派工與社群資料採用。
+停止：`docker compose down`（保留 volume）。撤銷：從主站 `SITE_CONTRIBUTOR_NODES` 與 `SITE_CONTRIBUTOR_NODE_KEYS` 移除該節點並重啟 web／worker。移除 trust 會停止採用該節點的既有資料；全域 `SITE_COMMUNITY_ENABLED=0` 同時停止派工與社群資料採用。
 
 
 ## 分散排程 v2
 
-主站可啟用 `TRAFFIC_DISTRIBUTED_COLLECTORS=1` 與 `TRAFFIC_COLLECTOR_CANARY_NODES=local,sky-mini`。
+主站可啟用 `SITE_DISTRIBUTED_COLLECTORS=1` 與 `SITE_COLLECTOR_CANARY_NODES=local,sky-mini`。
 需 migration 0020，web、worker、所有參與節點均更新到同一版本。
 protocol 2 的節點領工後，在真正發送前取得五秒一次性的 start permit；重啟不重送同一 send。
 每節點獨立計帳／退避，中央跨來源去重；共用 scope、關聯拒絕與實驗到期仍可暫停較大範圍。

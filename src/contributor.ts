@@ -52,7 +52,7 @@ export const contributorFields = (p: ContributorData) =>
           : [key],
     )
     .sort();
-export const communityEnabled = () => process.env.TRAFFIC_COMMUNITY_ENABLED === '1';
+export const communityEnabled = () => process.env.SITE_COMMUNITY_ENABLED === '1';
 
 export function createContributorPayload(
   input: Omit<ContributorPayload, 'payloadHash' | 'schemaVersion' | 'fields'> & { fields?: string[] },
@@ -167,7 +167,7 @@ export function validateContributorPayload(raw: unknown, expectedNode?: string, 
 export function signContributorToken(
   node: string,
   issuedAt = Math.floor(Date.now() / 1000),
-  secret = process.env.TRAFFIC_CONTRIBUTOR_SECRET ?? '',
+  secret = process.env.SITE_CONTRIBUTOR_SECRET ?? '',
 ) {
   if (!NODE.test(node) || secret.length < 32) return null;
   const body = `${node}.${issuedAt}`;
@@ -175,7 +175,7 @@ export function signContributorToken(
 }
 export function verifyContributorToken(
   token: unknown,
-  secret = process.env.TRAFFIC_CONTRIBUTOR_SECRET ?? '',
+  secret = process.env.SITE_CONTRIBUTOR_SECRET ?? '',
   now = Math.floor(Date.now() / 1000),
 ) {
   if (typeof token !== 'string' || secret.length < 32) return null;
@@ -187,7 +187,7 @@ export function verifyContributorToken(
 }
 export function contributorTrust(env: Record<string, string | undefined> = process.env) {
   const out: Record<string, number> = {};
-  for (const part of (env.TRAFFIC_CONTRIBUTOR_TRUST ?? '').split(',')) {
+  for (const part of (env.SITE_CONTRIBUTOR_TRUST ?? '').split(',')) {
     const [node, value] = part.trim().split(':');
     const score = Number(value);
     if (node && NODE.test(node) && Number.isFinite(score) && score > 0) out[node] = score;

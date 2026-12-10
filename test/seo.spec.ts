@@ -5,7 +5,7 @@ import type { Pool } from '../src/db.ts';
 import { registerSeo } from '../src/seo.ts';
 
 vi.hoisted(() => {
-  process.env.TRAFFIC_PUBLIC_ORIGIN = 'https://site.observe.tw';
+  process.env.SITE_PUBLIC_ORIGIN = 'https://site.observe.tw';
 });
 
 // None of these routes reads the database.

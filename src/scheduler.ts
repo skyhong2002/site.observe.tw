@@ -43,51 +43,51 @@ export function runConfig(env: Record<string, string | undefined> = process.env)
     const value = Number(env[name]);
     return env[name] !== undefined && env[name] !== '' && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
   };
-  const target = env.TRAFFIC_TARGET_MONTH;
-  if (target && target !== 'auto' && !validCollectionMonth(target)) throw Error('Invalid TRAFFIC_TARGET_MONTH');
-  const similarwebReleaseDay = Number(env.TRAFFIC_SIMILARWEB_RELEASE_DAY || DEFAULT_SIMILARWEB_RELEASE_DAY);
+  const target = env.SITE_TARGET_MONTH;
+  if (target && target !== 'auto' && !validCollectionMonth(target)) throw Error('Invalid SITE_TARGET_MONTH');
+  const similarwebReleaseDay = Number(env.SITE_SIMILARWEB_RELEASE_DAY || DEFAULT_SIMILARWEB_RELEASE_DAY);
   if (!Number.isInteger(similarwebReleaseDay) || similarwebReleaseDay < 1 || similarwebReleaseDay > 28) {
-    throw Error('TRAFFIC_SIMILARWEB_RELEASE_DAY must be an integer from 1 to 28');
+    throw Error('SITE_SIMILARWEB_RELEASE_DAY must be an integer from 1 to 28');
   }
   return {
-    distributedCollectors: env.TRAFFIC_DISTRIBUTED_COLLECTORS === '1',
-    rateTrial: /^[a-zA-Z0-9_-]{1,64}$/.test(env.TRAFFIC_COLLECTOR_RATE_TRIAL ?? '') ? env.TRAFFIC_COLLECTOR_RATE_TRIAL! : null,
+    distributedCollectors: env.SITE_DISTRIBUTED_COLLECTORS === '1',
+    rateTrial: /^[a-zA-Z0-9_-]{1,64}$/.test(env.SITE_COLLECTOR_RATE_TRIAL ?? '') ? env.SITE_COLLECTOR_RATE_TRIAL! : null,
     collectorNode: undefined as string | undefined,
     legacyDrain: false,
     /** Requests one run may send; 0 sends none. */
-    budget: num('TRAFFIC_RUN_BUDGET', 0),
+    budget: num('SITE_RUN_BUDGET', 0),
     /** Optional local cap; auto uses response-driven backoff, 0 disables requests. */
-    weeklyBudget: env.TRAFFIC_WEEKLY_BUDGET === 'auto' ? null : num('TRAFFIC_WEEKLY_BUDGET', 15),
-    collectionEnabled: env.TRAFFIC_COLLECTION_ENABLED === '1',
-    queueOptimization: env.TRAFFIC_QUEUE_OPTIMIZATION === '1',
-    queueCanary: /^[a-zA-Z0-9_-]{1,64}$/.test(env.TRAFFIC_QUEUE_CANARY ?? '') ? env.TRAFFIC_QUEUE_CANARY! : 'default',
-    queueCanaryHours: Math.min(24, Math.max(1, num('TRAFFIC_QUEUE_CANARY_HOURS', 24))),
-    collectionRefreshHours: Math.max(24, num('TRAFFIC_COLLECTION_REFRESH_HOURS', 720)),
+    weeklyBudget: env.SITE_WEEKLY_BUDGET === 'auto' ? null : num('SITE_WEEKLY_BUDGET', 15),
+    collectionEnabled: env.SITE_COLLECTION_ENABLED === '1',
+    queueOptimization: env.SITE_QUEUE_OPTIMIZATION === '1',
+    queueCanary: /^[a-zA-Z0-9_-]{1,64}$/.test(env.SITE_QUEUE_CANARY ?? '') ? env.SITE_QUEUE_CANARY! : 'default',
+    queueCanaryHours: Math.min(24, Math.max(1, num('SITE_QUEUE_CANARY_HOURS', 24))),
+    collectionRefreshHours: Math.max(24, num('SITE_COLLECTION_REFRESH_HOURS', 720)),
     targetMonth: target && target !== 'auto' ? target : null,
     similarwebReleaseDay,
-    coreDomains: num('TRAFFIC_CORE_DOMAINS', 100),
-    collectionMaxAttempts: Math.max(1, num('TRAFFIC_COLLECTION_MAX_ATTEMPTS', 3)),
-    collectionRetryHours: Math.max(1, num('TRAFFIC_COLLECTION_RETRY_HOURS', 72)),
-    hourlyBudget: num('TRAFFIC_HOURLY_BUDGET', 15),
-    minIntervalSeconds: num('TRAFFIC_MIN_INTERVAL_SECONDS', 0),
+    coreDomains: num('SITE_CORE_DOMAINS', 100),
+    collectionMaxAttempts: Math.max(1, num('SITE_COLLECTION_MAX_ATTEMPTS', 3)),
+    collectionRetryHours: Math.max(1, num('SITE_COLLECTION_RETRY_HOURS', 72)),
+    hourlyBudget: num('SITE_HOURLY_BUDGET', 15),
+    minIntervalSeconds: num('SITE_MIN_INTERVAL_SECONDS', 0),
     /** Before last month's profile appears, allow at most one request per interval. */
-    probeIntervalHours: Math.max(1, num('TRAFFIC_PROBE_INTERVAL_HOURS', 24)),
+    probeIntervalHours: Math.max(1, num('SITE_PROBE_INTERVAL_HOURS', 24)),
     /** A 429 without Retry-After does not establish when the server will reset. */
-    quotaCooldownHours: Math.max(1, num('TRAFFIC_QUOTA_COOLDOWN_HOURS', 168)),
-    adaptiveBackoff: env.TRAFFIC_ADAPTIVE_BACKOFF === '1',
-    backoffBaseHours: Math.max(1, num('TRAFFIC_BACKOFF_BASE_HOURS', 2)),
-    backoffMaxHours: Math.max(1, num('TRAFFIC_BACKOFF_BASE_HOURS', 2), num('TRAFFIC_BACKOFF_MAX_HOURS', 24)),
-    recoveryIntervalMinutes: Math.max(1, num('TRAFFIC_RECOVERY_INTERVAL_MINUTES', 15)),
-    recoverySuccesses: Math.max(1, num('TRAFFIC_RECOVERY_SUCCESSES', 3)),
-    recoveryDailyBudget: Math.max(1, num('TRAFFIC_RECOVERY_DAILY_BUDGET', 3)),
+    quotaCooldownHours: Math.max(1, num('SITE_QUOTA_COOLDOWN_HOURS', 168)),
+    adaptiveBackoff: env.SITE_ADAPTIVE_BACKOFF === '1',
+    backoffBaseHours: Math.max(1, num('SITE_BACKOFF_BASE_HOURS', 2)),
+    backoffMaxHours: Math.max(1, num('SITE_BACKOFF_BASE_HOURS', 2), num('SITE_BACKOFF_MAX_HOURS', 24)),
+    recoveryIntervalMinutes: Math.max(1, num('SITE_RECOVERY_INTERVAL_MINUTES', 15)),
+    recoverySuccesses: Math.max(1, num('SITE_RECOVERY_SUCCESSES', 3)),
+    recoveryDailyBudget: Math.max(1, num('SITE_RECOVERY_DAILY_BUDGET', 3)),
     /** After a refusal nothing is sent for this long (tag's limit lifted after ~11 minutes). */
-    cooldownMinutes: num('TRAFFIC_REFUSAL_COOLDOWN_MINUTES', 50),
+    cooldownMinutes: num('SITE_REFUSAL_COOLDOWN_MINUTES', 50),
     /** Requesters in priority order; earlier ones are fetched first. Editors' hand-added domains (manual) come last. */
-    priority: (env.TRAFFIC_PRIORITY || 'tag,blog,sheet,manual').split(',').map((s) => s.trim()),
+    priority: (env.SITE_PRIORITY || 'tag,blog,sheet,manual').split(',').map((s) => s.trim()),
     /** One-off lookups a requester may submit per Taipei day. */
-    submitPerDay: num('TRAFFIC_SUBMIT_PER_DAY', 200),
+    submitPerDay: num('SITE_SUBMIT_PER_DAY', 200),
     /** The worker runs once an hour at this minute (:35 is where tag's job ran). */
-    runMinute: num('TRAFFIC_RUN_MINUTE', 35) % 60,
+    runMinute: num('SITE_RUN_MINUTE', 35) % 60,
   };
 }
 export type RunConfig = ReturnType<typeof runConfig>;

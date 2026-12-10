@@ -1,6 +1,6 @@
-# traffic.observe.tw
+# site.observe.tw
 
-`traffic.observe.tw` 是一個可自行部署的網站流量觀察服務。它把多個來源的網域、月份流量、台灣熱門度、導流組成、網站技術與標籤整理成可查詢的資料庫，並提供網站介面與唯讀 API。
+`site.observe.tw`（舊名 traffic.observe.tw）是一個可自行部署的網站流量觀察服務。它把多個來源的網域、月份流量、台灣熱門度、導流組成、網站技術與標籤整理成可查詢的資料庫，並提供網站介面與唯讀 API。
 
 正式服務目前運行於 [site.observe.tw](https://site.observe.tw)。這個 repository 是公開的 MIT 開源專案；正式站的資料庫、第三方 API 憑證與部署設定不包含在 repository 內。
 
@@ -30,15 +30,15 @@
 | `src/db.ts`、`src/migrations/` | MariaDB 連線與資料庫 migration。 |
 | `tools/` | 匯入、同步、部署、回溯與資料維護工具。 |
 
-資料庫使用 MariaDB。正式服務與測試資料庫必須分開；測試會清空其指定的資料庫，請勿把 `TRAFFIC_TEST_DB_URL` 指向正式庫。
+資料庫使用 MariaDB。正式服務與測試資料庫必須分開；測試會清空其指定的資料庫，請勿把 `SITE_TEST_DB_URL` 指向正式庫。
 
 ## 快速開始
 
 需求：Node.js 24.x、MariaDB 10.6+（或相容版本）及 npm。
 
 ```sh
-git clone https://github.com/skyhong2002/traffic.observe.tw.git
-cd traffic.observe.tw
+git clone https://github.com/skyhong2002/traffic.observe.tw.git site.observe.tw
+cd site.observe.tw
 npm ci
 cp .env.example .env
 ```
@@ -56,28 +56,28 @@ npm run start       # http://127.0.0.1:18150
 npm run worker
 ```
 
-首次部署建議先將 `TRAFFIC_RUN_BUDGET=0`，確認資料庫、網站與排程正常後，再依服務條件調整。Similarweb、CrUX、Radar 的憑證只放在本機環境變數或秘密管理系統，不要提交到 Git。
+首次部署建議先將 `SITE_RUN_BUDGET=0`，確認資料庫、網站與排程正常後，再依服務條件調整。Similarweb、CrUX、Radar 的憑證只放在本機環境變數或秘密管理系統，不要提交到 Git。
 
 ## 常用設定
 
-所有設定都列在 [.env.example](.env.example)，常用項目如下：
+所有設定都列在 [.env.example](.env.example)，常用項目如下。改名前的 `TRAFFIC_*` 名稱仍可使用：程式啟動時會把它們對應到同名的 `SITE_*`（兩者都設定時以 `SITE_*` 為準）。
 
 | 變數 | 作用 |
 | --- | --- |
-| `TRAFFIC_DB_URL` | MariaDB 連線字串。 |
-| `TRAFFIC_HOST`、`TRAFFIC_PORT` | HTTP 監聽位置，預設 `127.0.0.1:18150`。 |
-| `TRAFFIC_RUN_BUDGET` | 每輪最多送出的 Similarweb 請求；`0` 表示不送出。 |
-| `TRAFFIC_COLLECTION_ENABLED` | 是否啟用月份收集佇列。 |
-| `TRAFFIC_TARGET_MONTH` | 目標月份；`auto` 使用上一個 UTC 月份。 |
-| `TRAFFIC_CORE_DOMAINS` | 核心網站數量。 |
-| `TRAFFIC_HOURLY_BUDGET`、`TRAFFIC_MIN_INTERVAL_SECONDS` | 本機的共用速率保護，不代表上游已確認額度。 |
-| `TRAFFIC_ADAPTIVE_BACKOFF` | 是否啟用拒絕後的持久化退避。 |
-| `TRAFFIC_TOKEN_<REQUESTER>` | 其他 observe 服務呼叫內部 API 的 token。 |
-| `TRAFFIC_CONTRIBUTOR_SECRET` | 簽發 contributor node 的短期 HMAC token；只放在本站環境，不提交 Git。 |
-| `TRAFFIC_COMMUNITY_ENABLED` | `1` 採用可信節點的資料；預設關閉。 |
-| `TRAFFIC_QUEUE_OPTIMIZATION` | `1` 啟用最長 24 小時的公平排序 canary，拒絕立即回 baseline；預設關閉。 |
-| `TRAFFIC_CONTRIBUTOR_TRUST` | 可選的 `node:分數,node2:分數` canonical 來源信任設定；未列出的來源為 0。 |
-| `TRAFFIC_ADMIN_EMAILS` | 可查看完整資料與管理網站的管理員。 |
+| `SITE_DB_URL` | MariaDB 連線字串。 |
+| `SITE_HOST`、`SITE_PORT` | HTTP 監聽位置，預設 `127.0.0.1:18150`。 |
+| `SITE_RUN_BUDGET` | 每輪最多送出的 Similarweb 請求；`0` 表示不送出。 |
+| `SITE_COLLECTION_ENABLED` | 是否啟用月份收集佇列。 |
+| `SITE_TARGET_MONTH` | 目標月份；`auto` 使用上一個 UTC 月份。 |
+| `SITE_CORE_DOMAINS` | 核心網站數量。 |
+| `SITE_HOURLY_BUDGET`、`SITE_MIN_INTERVAL_SECONDS` | 本機的共用速率保護，不代表上游已確認額度。 |
+| `SITE_ADAPTIVE_BACKOFF` | 是否啟用拒絕後的持久化退避。 |
+| `SITE_TOKEN_<REQUESTER>` | 其他 observe 服務呼叫內部 API 的 token。 |
+| `SITE_CONTRIBUTOR_SECRET` | 簽發 contributor node 的短期 HMAC token；只放在本站環境，不提交 Git。 |
+| `SITE_COMMUNITY_ENABLED` | `1` 採用可信節點的資料；預設關閉。 |
+| `SITE_QUEUE_OPTIMIZATION` | `1` 啟用最長 24 小時的公平排序 canary，拒絕立即回 baseline；預設關閉。 |
+| `SITE_CONTRIBUTOR_TRUST` | 可選的 `node:分數,node2:分數` canonical 來源信任設定；未列出的來源為 0。 |
+| `SITE_ADMIN_EMAILS` | 可查看完整資料與管理網站的管理員。 |
 
 本機上限、週限額與冷卻是安全策略，不應被解讀為 Similarweb 官方額度。收到 401、403、429、quota exceeded 或有效 `Retry-After` 時，服務會停止當輪送出並保存退避狀態；請勿用更換帳號、Cookie、IP、出口或裝置的方式規避限制。
 
@@ -116,7 +116,7 @@ npm run lint
 npm test
 ```
 
-測試需要獨立的 `TRAFFIC_TEST_DB_URL`。提交前請確認：
+測試需要獨立的 `SITE_TEST_DB_URL`。提交前請確認：
 
 - migration 可在乾淨資料庫套用，且不會把正式資料寫入測試庫。
 - Similarweb 呼叫仍經共用 scheduler、lock、預留與 backoff。

@@ -305,7 +305,7 @@ export async function availableMonths(pool: Pool) {
   const list = await rows<{ month: string }>(
     pool,
     `SELECT month FROM traffic_months UNION SELECT month FROM sheet_rows WHERE visits IS NOT NULL
-     UNION SELECT month FROM manual_months ${process.env.TRAFFIC_COMMUNITY_ENABLED === '1' ? 'UNION SELECT DISTINCT target_month AS month FROM contributor_canonical WHERE observation_id IS NOT NULL' : ''} ORDER BY month DESC`,
+     UNION SELECT month FROM manual_months ${process.env.SITE_COMMUNITY_ENABLED === '1' ? 'UNION SELECT DISTINCT target_month AS month FROM contributor_canonical WHERE observation_id IS NOT NULL' : ''} ORDER BY month DESC`,
   );
   return list.map((r) => r.month);
 }

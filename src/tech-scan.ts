@@ -508,10 +508,10 @@ export function techConfig(env: Record<string, string | undefined> = process.env
     return env[key] !== undefined && env[key] !== '' && Number.isSafeInteger(n) && n >= min && n <= max ? n : fallback;
   };
   return {
-    budget: num('TRAFFIC_TECH_BUDGET', 100, 0, 500),
-    intervalHours: num('TRAFFIC_TECH_INTERVAL_HOURS', 24, 1, 720),
-    pauseSeconds: num('TRAFFIC_TECH_PAUSE_SECONDS', 10, 1, 3600),
-    manualCacheHours: num('TRAFFIC_TECH_MANUAL_CACHE_HOURS', 24, 1, 720),
+    budget: num('SITE_TECH_BUDGET', 100, 0, 500),
+    intervalHours: num('SITE_TECH_INTERVAL_HOURS', 24, 1, 720),
+    pauseSeconds: num('SITE_TECH_PAUSE_SECONDS', 10, 1, 3600),
+    manualCacheHours: num('SITE_TECH_MANUAL_CACHE_HOURS', 24, 1, 720),
   };
 }
 
@@ -550,7 +550,7 @@ export async function runTech(
   } = {},
 ) {
   if (!rules) return { skipped: 'wappalyzer rules not installed (tools/fetch-wappalyzer-rules.ts)' };
-  if (!budget) return { skipped: 'TRAFFIC_TECH_BUDGET is 0' };
+  if (!budget) return { skipped: 'SITE_TECH_BUDGET is 0' };
   const conn = await pool.getConnection();
   try {
     const [[lock]] = (await conn.query("SELECT GET_LOCK('traffic-tech', 0) AS got")) as unknown as [[{ got: number }]];

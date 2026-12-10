@@ -1,3 +1,4 @@
+import '../src/env.ts';
 import { adoptCollectorRateProduction } from '../src/collector-rate-production.ts';
 import { createPool } from '../src/db.ts';
 import { runConfig } from '../src/scheduler.ts';

@@ -1,3 +1,4 @@
+import '../src/env.ts';
 import { enrollProductionCollector } from '../src/collector-rate-enrollment.ts';
 import { createPool } from '../src/db.ts';
 import { runConfig } from '../src/scheduler.ts';

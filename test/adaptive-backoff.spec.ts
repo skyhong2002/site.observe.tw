@@ -7,15 +7,15 @@ import { recentRequestDiagnostics } from '../src/request-diagnostics.ts';
 import { runConfig, runOnce } from '../src/scheduler.ts';
 import { nextPacedRun } from '../src/worker-timing.ts';
 
-const url = process.env.TRAFFIC_TEST_DB_URL;
+const url = process.env.SITE_TEST_DB_URL;
 const start = new Date('2026-11-10T08:00:00Z');
 const HOUR = 3_600_000;
 const config = () =>
   runConfig({
-    TRAFFIC_RUN_BUDGET: '15',
-    TRAFFIC_WEEKLY_BUDGET: 'auto',
-    TRAFFIC_ADAPTIVE_BACKOFF: '1',
-    TRAFFIC_MIN_INTERVAL_SECONDS: '240',
+    SITE_RUN_BUDGET: '15',
+    SITE_WEEKLY_BUDGET: 'auto',
+    SITE_ADAPTIVE_BACKOFF: '1',
+    SITE_MIN_INTERVAL_SECONDS: '240',
   });
 const answer = (domain: string) => ({
   SiteName: domain,

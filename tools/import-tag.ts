@@ -5,6 +5,7 @@
 // Sheet-seeded (genehong) months are left out; tools/import-sheet.ts keeps the
 // sheet itself. Safe to rerun: newer rows win, as in saveTraffic.
 //   node --env-file=.env tools/import-tag.ts --tag-db mysql://…/tag_observe
+import '../src/env.ts';
 import { chunk, createPool, rows } from '../src/db.ts';
 import { setWatchList } from '../src/requests.ts';
 import type { DomainTraffic, TrafficProfile } from '../src/similarweb.ts';

@@ -3,6 +3,7 @@
 // or the same name in another month), plus the names only older tabs have.
 // Upload it to Google Drive as a Google Sheet once; after that the sheet is the source.
 //   node tools/export-domain-sheet.ts [--input file.xlsx] --out domains.xlsx
+import '../src/env.ts';
 import { readFile } from 'node:fs/promises';
 import { buildDomainSheet, domainSheetRows } from '../src/domain-sheet.ts';
 import { readMonthTabs, SHEET_URL } from '../src/sheet.ts';

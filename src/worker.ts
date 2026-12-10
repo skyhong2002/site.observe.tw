@@ -1,3 +1,4 @@
+import './env.ts';
 import { CollectorClocks } from './collector-clocks.ts';
 import { advanceRateTrial } from './collector-rate.ts';
 import { collectorSchedule } from './collector-schedule.ts';
@@ -28,7 +29,7 @@ const contributors = contributorTransport(pool, contributorNodes, releaseRevisio
 if (runConfig().distributedCollectors && !runConfig().adaptiveBackoff)
   throw Error('Distributed collectors require persistent adaptive backoff');
 const minute = runConfig().runMinute;
-const radarHour = Number(process.env.TRAFFIC_RADAR_HOUR ?? 3);
+const radarHour = Number(process.env.SITE_RADAR_HOUR ?? 3);
 const cruxHour = cruxConfig().hour;
 const taipeiHour = (now: Date) => (now.getUTCHours() + 8) % 24;
 let timer: NodeJS.Timeout | undefined;
@@ -238,7 +239,7 @@ const stop = async () => {
 process.once('SIGTERM', stop);
 process.once('SIGINT', stop);
 console.log(
-  JSON.stringify({ worker: 'traffic-observe', budget: runConfig().budget, techBudget: techConfig().budget, next: nextRun().toISOString() }),
+  JSON.stringify({ worker: 'site-observe', budget: runConfig().budget, techBudget: techConfig().budget, next: nextRun().toISOString() }),
 );
 schedule();
 schedulePaced();

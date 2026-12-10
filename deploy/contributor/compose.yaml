@@ -12,7 +12,7 @@ services:
     security_opt: [no-new-privileges:true]
     environment:
       CONTRIBUTOR_URL: ${CONTRIBUTOR_URL:?Set the main site HTTPS URL}
-      TRAFFIC_CONTRIBUTOR_TOKEN_FILE: /run/secrets/node-key
+      SITE_CONTRIBUTOR_TOKEN_FILE: /run/secrets/node-key
     secrets: [node-key]
     volumes: [contributor-state:/state]
     tmpfs: [/tmp]

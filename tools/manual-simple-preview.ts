@@ -1,4 +1,5 @@
 /** Private UI trial: no environment file, production database, or production writes. */
+import '../src/env.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';

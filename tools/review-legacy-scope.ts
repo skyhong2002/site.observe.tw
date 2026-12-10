@@ -1,3 +1,4 @@
+import '../src/env.ts';
 import { reviewLegacyScope } from '../src/collector-scope-review.ts';
 import { createPool } from '../src/db.ts';
 import { runConfig } from '../src/scheduler.ts';

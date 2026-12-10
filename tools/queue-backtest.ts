@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import '../src/env.ts';
 import { readFile, writeFile } from 'node:fs/promises';
 import { backtestQueue, type QueueSite, type ReplayObservation } from '../src/queue-plan.ts';
 

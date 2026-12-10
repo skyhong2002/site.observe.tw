@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 // Local, read-only snapshot. Never sends provider requests or exports credentials.
+import '../src/env.ts';
 import { readFile, writeFile } from 'node:fs/promises';
 import { collectionMonth, loadCollection } from '../src/collection.ts';
 import { createPool } from '../src/db.ts';

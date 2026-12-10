@@ -7,7 +7,7 @@ import { runConfig } from './scheduler.ts';
 import { parseDomainTraffic } from './similarweb.ts';
 
 const nodePattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
-export function verifyNodeToken(token: unknown, keys = process.env.TRAFFIC_CONTRIBUTOR_NODE_KEYS ?? '') {
+export function verifyNodeToken(token: unknown, keys = process.env.SITE_CONTRIBUTOR_NODE_KEYS ?? '') {
   const legacy = verifyContributorToken(token);
   if (legacy) return legacy;
   if (typeof token !== 'string') return null;
@@ -22,7 +22,7 @@ export function verifyNodeToken(token: unknown, keys = process.env.TRAFFIC_CONTR
 }
 
 export const configuredNodes = () => {
-  const nodes = (process.env.TRAFFIC_CONTRIBUTOR_NODES ?? '')
+  const nodes = (process.env.SITE_CONTRIBUTOR_NODES ?? '')
     .split(',')
     .map((node) => node.trim())
     .filter(Boolean);

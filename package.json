@@ -1,10 +1,10 @@
 {
-  "name": "traffic-observe",
+  "name": "site-observe",
   "version": "0.1.0",
   "description": "Open-source website traffic observatory with Similarweb collection, CrUX Taiwan rankings, Cloudflare Radar, technology detection, and public APIs.",
   "private": false,
   "license": "MIT",
-  "author": "traffic.observe.tw contributors",
+  "author": "site.observe.tw contributors",
   "homepage": "https://site.observe.tw",
   "repository": {
     "type": "git",

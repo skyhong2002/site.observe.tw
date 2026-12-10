@@ -1,4 +1,4 @@
--- Signed-in editors (TRAFFIC_ADMIN_EMAILS) and the domains they track by hand.
+-- Signed-in editors (SITE_ADMIN_EMAILS) and the domains they track by hand.
 CREATE TABLE sessions (
   token_hash CHAR(64) NOT NULL PRIMARY KEY,
   email VARCHAR(255) NOT NULL,

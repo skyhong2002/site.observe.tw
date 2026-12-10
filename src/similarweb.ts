@@ -184,7 +184,7 @@ export const swContext = (deviceId: string, now = new Date()) =>
     .update(`${deviceId}:${now.toISOString().slice(0, 10)}`)
     .digest('hex')}`;
 /** One install's id, like the extension keeps in its local storage. */
-const deviceId = process.env.TRAFFIC_SIMILARWEB_DEVICE_ID || randomUUID();
+const deviceId = process.env.SITE_SIMILARWEB_DEVICE_ID || randomUUID();
 
 /** The public endpoint used by the Similarweb extension, raw. No account cookies. */
 export async function requestSimilarweb(domain: string, request = fetch, now = new Date()): Promise<Record<string, unknown>> {

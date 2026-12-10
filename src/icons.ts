@@ -9,10 +9,7 @@ const MISSING_RETRY_MS = 24 * 3600_000;
 const PARALLEL = 6;
 
 export function iconStore(
-  dir = new URL(
-    process.env.TRAFFIC_ICON_DIR ? `file://${process.env.TRAFFIC_ICON_DIR.replace(/\/?$/, '/')}` : '../data/icons/',
-    import.meta.url,
-  ),
+  dir = new URL(process.env.SITE_ICON_DIR ? `file://${process.env.SITE_ICON_DIR.replace(/\/?$/, '/')}` : '../data/icons/', import.meta.url),
   request: typeof fetch = fetch,
   now = () => Date.now(),
   direct = siteIconFetcher(),

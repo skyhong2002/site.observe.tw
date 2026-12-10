@@ -30,7 +30,9 @@ fi
 printf 'Prepared %s\n' "$release_dir"
 [[ "$action" == --activate ]] || exit 0
 
-service=traffic-observe-web.service
+# Hosts installed before the rename keep the traffic-observe-* unit names until they are migrated.
+service=$(systemctl --user cat site-observe-web.service >/dev/null 2>&1 && echo site-observe-web.service || echo traffic-observe-web.service)
+worker_service=$(systemctl --user cat site-observe-worker.service >/dev/null 2>&1 && echo site-observe-worker.service || echo traffic-observe-worker.service)
 current_link="$project_dir/data/web-release-current"
 override_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$service.d"
 override_file="$override_dir/20-committed-release.conf"
@@ -45,7 +47,7 @@ if [[ -f "$override_file" ]]; then
   cp "$override_file" "$record_dir/previous-override.conf"
 fi
 systemctl --user show "$service" -p MainPID -p WorkingDirectory > "$record_dir/before.txt"
-systemctl --user show traffic-observe-worker.service -p MainPID > "$record_dir/worker-before.txt"
+systemctl --user show "$worker_service" -p MainPID > "$record_dir/worker-before.txt"
 printf '%s\n' "$previous_target" > "$record_dir/previous-target.txt"
 printf '%s\n' "$revision" > "$record_dir/revision.txt"
 
@@ -85,6 +87,6 @@ if [[ "$healthy" != true ]]; then
   exit 1
 fi
 systemctl --user show "$service" -p MainPID -p WorkingDirectory > "$record_dir/after.txt"
-systemctl --user show traffic-observe-worker.service -p MainPID > "$record_dir/worker-after.txt"
+systemctl --user show "$worker_service" -p MainPID > "$record_dir/worker-after.txt"
 cmp "$record_dir/worker-before.txt" "$record_dir/worker-after.txt"
 printf 'Activated %s; record %s\n' "$revision" "$record_dir"

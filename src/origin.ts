@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 
 /** Kept configurable while DNS and OAuth are switched to the new domain. */
 export const publicOrigin = (env: Record<string, string | undefined> = process.env) =>
-  new URL(env.TRAFFIC_PUBLIC_ORIGIN || 'https://site.observe.tw').origin;
+  new URL(env.SITE_PUBLIC_ORIGIN || 'https://site.observe.tw').origin;
 
 export function registerLegacyOrigin(app: FastifyInstance, origin = publicOrigin()) {
   const target = new URL(origin);

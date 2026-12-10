@@ -1,3 +1,4 @@
+import '../src/env.ts';
 import { reviewIndependentPacing } from '../src/collector-pacing-review.ts';
 import { createPool } from '../src/db.ts';
 import { runConfig } from '../src/scheduler.ts';

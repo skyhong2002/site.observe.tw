@@ -39,9 +39,8 @@ const response = (domain: string) => ({
   TrafficSources: Object.fromEntries(trafficChannels.map((c) => [c, 0])),
   TopCountryShares: [{ CountryCode: 'TW', Value: 0.9 }],
 });
-const url = process.env.TRAFFIC_TEST_DB_URL;
-const config = () =>
-  runConfig({ TRAFFIC_RUN_BUDGET: '15', TRAFFIC_WEEKLY_BUDGET: 'auto', TRAFFIC_COLLECTION_ENABLED: '1', TRAFFIC_CORE_DOMAINS: '1' });
+const url = process.env.SITE_TEST_DB_URL;
+const config = () => runConfig({ SITE_RUN_BUDGET: '15', SITE_WEEKLY_BUDGET: 'auto', SITE_COLLECTION_ENABLED: '1', SITE_CORE_DOMAINS: '1' });
 
 describe('monthly collection fields', () => {
   it('requires actual fields, treats zero as reported, and combines complementary profiles', () => {
@@ -69,10 +68,10 @@ describe('monthly collection fields', () => {
   });
   it('accepts a configurable release day and validates fixed month overrides', () => {
     const january = new Date('2027-01-01T00:00:00+08:00');
-    expect(collectionMonth(runConfig({ TRAFFIC_SIMILARWEB_RELEASE_DAY: '1' }), january)).toBe('202612');
+    expect(collectionMonth(runConfig({ SITE_SIMILARWEB_RELEASE_DAY: '1' }), january)).toBe('202612');
     expect(collectionMonth({ ...config(), targetMonth: '202612' }, january)).toBe('202612');
-    expect(() => runConfig({ TRAFFIC_SIMILARWEB_RELEASE_DAY: '29' })).toThrow('TRAFFIC_SIMILARWEB_RELEASE_DAY');
-    expect(() => runConfig({ TRAFFIC_TARGET_MONTH: '202613' })).toThrow('Invalid TRAFFIC_TARGET_MONTH');
+    expect(() => runConfig({ SITE_SIMILARWEB_RELEASE_DAY: '29' })).toThrow('SITE_SIMILARWEB_RELEASE_DAY');
+    expect(() => runConfig({ SITE_TARGET_MONTH: '202613' })).toThrow('Invalid SITE_TARGET_MONTH');
     expect(() => collectionMonth({ ...config(), targetMonth: '202701' }, january)).toThrow('past month');
   });
 });
@@ -396,8 +395,8 @@ describe.skipIf(!url)('monthly collection database', () => {
   it('lets authorized editors persist priorities and register historical months for manual completion without requests', async () => {
     await watch('a.tw');
     const origin = 'https://traffic.example';
-    const cookie = 'traffic_session=collection-editor';
-    const readerCookie = 'traffic_session=collection-reader';
+    const cookie = 'site_session=collection-editor';
+    const readerCookie = 'site_session=collection-reader';
     await pool.query(
       'INSERT INTO sessions (token_hash,email,created_at,expires_at) VALUES (?,?,NOW(),DATE_ADD(NOW(),INTERVAL 1 DAY)),(?,?,NOW(),DATE_ADD(NOW(),INTERVAL 1 DAY))',
       [

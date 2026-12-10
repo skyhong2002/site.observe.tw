@@ -4,7 +4,7 @@ import { runConfig } from '../src/scheduler.ts';
 import { nextPacedRun } from '../src/worker-timing.ts';
 
 const now = new Date('2026-11-10T10:35:00Z');
-const config = runConfig({ TRAFFIC_RUN_BUDGET: '15', TRAFFIC_MIN_INTERVAL_SECONDS: '240' });
+const config = runConfig({ SITE_RUN_BUDGET: '15', SITE_MIN_INTERVAL_SECONDS: '240' });
 const policy = (reason: FetchPolicy['reason'], resumeAt: string | null = null) => ({ reason, resumeAt }) as FetchPolicy;
 
 describe('Similarweb worker wakeups', () => {

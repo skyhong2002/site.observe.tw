@@ -5,6 +5,7 @@
 // 202609 search = organic 33/35 (organic + paid 12/35), AI 34/35. Similarweb
 // gives tw.news.yahoo.com no visits; the sheet's figure for it comes from elsewhere.
 //   node --env-file=.env tools/backtest-sheet.ts [YYYYMM…]
+import '../src/env.ts';
 import { createPool, rows } from '../src/db.ts';
 import type { TrafficProfile } from '../src/similarweb.ts';
 

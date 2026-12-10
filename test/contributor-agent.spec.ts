@@ -53,8 +53,8 @@ it('recovers an unacknowledged outbox after process restart without fetching aga
         CONTRIBUTOR_URL: `http://127.0.0.1:${address.port}`,
         CONTRIBUTOR_STATE: state,
         CONTRIBUTOR_VERSION: 'test-v1',
-        TRAFFIC_CONTRIBUTOR_TOKEN: 'test-only-node-key',
-        TRAFFIC_CONTRIBUTOR_TOKEN_FILE: '',
+        SITE_CONTRIBUTOR_TOKEN: 'test-only-node-key',
+        SITE_CONTRIBUTOR_TOKEN_FILE: '',
       },
       stdio: ['ignore', 'ignore', 'pipe'],
     });

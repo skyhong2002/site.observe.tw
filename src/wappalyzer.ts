@@ -7,8 +7,8 @@ import * as cheerio from 'cheerio';
 // A small matcher for the Wappalyzer technology-rule format (the src/technologies/*.json files of the community fork
 // enthec/webappanalyzer), moved from blog (app/src/tech/wappalyzer/). Written from the public rule schema, no code from
 // wappalyzer-core, so this file stays MIT. The rule data is GPL-3.0 and never committed: tools/fetch-wappalyzer-rules.ts
-// downloads exactly the files data/wappalyzer-pin.json names into TRAFFIC_WAPPALYZER_RULES_DIR (default
-// ~/.local/share/traffic-observe/wappalyzer/<commit>/), and the loader refuses a file whose hash differs.
+// downloads exactly the files data/wappalyzer-pin.json names into SITE_WAPPALYZER_RULES_DIR (default
+// ~/.local/share/site-observe/wappalyzer/<commit>/), and the loader refuses a file whose hash differs.
 //
 // Evaluated: url, html, scriptSrc, scripts, meta, headers, dom (exists / attributes). Not evaluated, because they need a
 // browser, cookies or extra requests: js, css, cookies, xhr, dns, probe, implies, excludes. A dom `text` pattern is
@@ -242,7 +242,13 @@ export type WappalyzerRules = {
 
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const PIN_PATH = new URL('../data/wappalyzer-pin.json', import.meta.url);
-export const rulesDirectory = () => process.env.TRAFFIC_WAPPALYZER_RULES_DIR || join(homedir(), '.local/share/traffic-observe/wappalyzer');
+export function rulesDirectory() {
+  if (process.env.SITE_WAPPALYZER_RULES_DIR) return process.env.SITE_WAPPALYZER_RULES_DIR;
+  const current = join(homedir(), '.local/share/site-observe/wappalyzer');
+  // Rules fetched before the rename to site.observe.tw stay where they were.
+  const legacy = join(homedir(), '.local/share/traffic-observe/wappalyzer');
+  return !existsSync(current) && existsSync(legacy) ? legacy : current;
+}
 
 export function readPin(path: URL | string = PIN_PATH): WappalyzerPin {
   const pin = JSON.parse(readFileSync(path, 'utf8')) as WappalyzerPin;

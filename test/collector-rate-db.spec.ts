@@ -15,20 +15,20 @@ import { runConfig, runOnce } from '../src/scheduler.ts';
 import { TrafficFetchError } from '../src/similarweb.ts';
 import { serviceStatus } from '../src/status.ts';
 
-const url = process.env.TRAFFIC_TEST_DB_URL;
+const url = process.env.SITE_TEST_DB_URL;
 const at = new Date('2026-11-20T00:00:00Z');
 const hour = 3600000;
 const base = () =>
   runConfig({
-    TRAFFIC_RUN_BUDGET: '1',
-    TRAFFIC_WEEKLY_BUDGET: 'auto',
-    TRAFFIC_DISTRIBUTED_COLLECTORS: '1',
-    TRAFFIC_COLLECTOR_RATE_TRIAL: 'rate-test',
-    TRAFFIC_ADAPTIVE_BACKOFF: '1',
-    TRAFFIC_HOURLY_BUDGET: '2',
-    TRAFFIC_MIN_INTERVAL_SECONDS: '2000',
-    TRAFFIC_RECOVERY_DAILY_BUDGET: '5',
-    TRAFFIC_TARGET_MONTH: '202610',
+    SITE_RUN_BUDGET: '1',
+    SITE_WEEKLY_BUDGET: 'auto',
+    SITE_DISTRIBUTED_COLLECTORS: '1',
+    SITE_COLLECTOR_RATE_TRIAL: 'rate-test',
+    SITE_ADAPTIVE_BACKOFF: '1',
+    SITE_HOURLY_BUDGET: '2',
+    SITE_MIN_INTERVAL_SECONDS: '2000',
+    SITE_RECOVERY_DAILY_BUDGET: '5',
+    SITE_TARGET_MONTH: '202610',
   });
 const config = (node = 'local') => ({ ...base(), collectorNode: node });
 const later = (hours: number) => new Date(at.getTime() + hours * hour);
@@ -50,10 +50,10 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
       await pool.query(`DROP TABLE \`${t}\``);
     await migrate(pool);
     ordinal = 0;
-    vi.stubEnv('TRAFFIC_COMMUNITY_ENABLED', '1');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_NODES', 'node-a');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', 'node-a:10');
-    vi.stubEnv('TRAFFIC_COLLECTOR_CANARY_NODES', 'local,node-a');
+    vi.stubEnv('SITE_COMMUNITY_ENABLED', '1');
+    vi.stubEnv('SITE_CONTRIBUTOR_NODES', 'node-a');
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'node-a:10');
+    vi.stubEnv('SITE_COLLECTOR_CANARY_NODES', 'local,node-a');
     await pool.query("UPDATE collector_control SET mode='distributed',activated_at=?,expires_at=?", [at, later(48)]);
     await advanceRateTrial(pool, base(), ['local', 'node-a'], at);
   }, 60000);
@@ -218,8 +218,8 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
     );
     await sample('local', 0, 6, later(1));
     await pool.query("UPDATE collector_rate_nodes SET stage=2 WHERE node_id='local'");
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_NODES', 'node-a,node-b,new-node');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', 'node-a:10,node-b:10,new-node:10');
+    vi.stubEnv('SITE_CONTRIBUTOR_NODES', 'node-a,node-b,new-node');
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'node-a:10,node-b:10,new-node:10');
     const opts = { node: 'new-node', existingNodes: ['local', 'node-a', 'node-b'], expectedLastSendId: 6, now: later(3) };
     const oldStates = await rows(pool, 'SELECT * FROM collector_rate_nodes');
     const tables = [
@@ -251,8 +251,8 @@ describe.skipIf(!url)('bounded collector rate trial', () => {
     await pool.query('UPDATE collector_control SET promoted_at=?', [at]);
     const opts = { node: 'new-node', existingNodes: ['local', 'node-a'], expectedLastSendId: 0, apply: true, now: later(3) };
     await expect(enrollProductionCollector(pool, base(), opts)).rejects.toThrow('newly configured');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_NODES', 'node-a,new-node');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', 'node-a:10,new-node:10');
+    vi.stubEnv('SITE_CONTRIBUTOR_NODES', 'node-a,new-node');
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'node-a:10,new-node:10');
     await expect(enrollProductionCollector(pool, base(), { ...opts, existingNodes: ['local'] })).rejects.toThrow('snapshot changed');
     await expect(enrollProductionCollector(pool, base(), { ...opts, expectedLastSendId: 1 })).rejects.toThrow('cursor changed');
     await pool.query("INSERT INTO collector_backoff(node_id,phase,updated_at) VALUES ('new-node','open',?)", [later(1)]);

@@ -98,7 +98,7 @@ describe('dueDomains', () => {
 
   it('puts every due domain in an hourly batch, budget at a time, from the next :35', () => {
     const t = now.getTime();
-    const config = { ...runConfig({ TRAFFIC_RUN_BUDGET: '2' }) };
+    const config = { ...runConfig({ SITE_RUN_BUDGET: '2' }) };
     const queue = fetchQueue(
       [
         candidate('a.tw'),
@@ -124,8 +124,8 @@ describe('dueDomains', () => {
 describe('runConfig', () => {
   it('sends nothing unless a budget is set', () => {
     expect(runConfig({}).budget).toBe(0);
-    expect(runConfig({ TRAFFIC_RUN_BUDGET: '15' }).budget).toBe(15);
-    expect(runConfig({ TRAFFIC_RUN_BUDGET: 'x' }).budget).toBe(0);
+    expect(runConfig({ SITE_RUN_BUDGET: '15' }).budget).toBe(15);
+    expect(runConfig({ SITE_RUN_BUDGET: 'x' }).budget).toBe(0);
   });
 });
 

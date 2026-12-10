@@ -141,7 +141,7 @@ describe('CrUX helpers', () => {
   });
 });
 
-const url = process.env.TRAFFIC_TEST_DB_URL;
+const url = process.env.SITE_TEST_DB_URL;
 
 describe.skipIf(!url)('CrUX with a database', () => {
   let pool: Pool;
@@ -243,12 +243,7 @@ describe.skipIf(!url)('CrUX with a database', () => {
   it('lets Chrome popularity order domains Similarweb has no numbers for', async () => {
     await watch(['zzz.com', 'ptt.cc', 'pixnet.net', 'aaa.com']);
     await runCrux(pool, { config, client: fakeBigQuery(months).client });
-    const collection = await loadCollection(
-      pool,
-      runConfig({ TRAFFIC_COLLECTION_ENABLED: '1' }),
-      '202610',
-      new Date('2026-11-13T00:00:00Z'),
-    );
+    const collection = await loadCollection(pool, runConfig({ SITE_COLLECTION_ENABLED: '1' }), '202610', new Date('2026-11-13T00:00:00Z'));
     expect(collection.entries.map((e) => [e.domain, e.cruxRank])).toEqual([
       ['ptt.cc', 1000],
       ['pixnet.net', 5000],

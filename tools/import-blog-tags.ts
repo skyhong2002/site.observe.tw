@@ -4,6 +4,7 @@
 // genres are already their text. Blogs whose domain this service does not know are listed and left out.
 // Safe to rerun, as before blog switches to /internal/v1/tags: rows are upserted, a newer vote wins.
 //   node --env-file=.env --env-file=$HOME/.config/blog-observe.env tools/import-blog-tags.ts [--dry-run]
+import '../src/env.ts';
 import { cleanTag } from '../src/crowd.ts';
 import { createPool, rows } from '../src/db.ts';
 import { managedSites } from '../src/metadata.ts';

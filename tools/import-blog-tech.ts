@@ -3,6 +3,7 @@
 // its own result replaces them. Domains this service has already scanned itself are left alone; detections of products
 // tech.ts does not list are dropped. Safe to rerun.
 //   node --env-file=.env --env-file=$HOME/.config/blog-observe.env tools/import-blog-tech.ts [--dry-run]
+import '../src/env.ts';
 import { createPool, rows } from '../src/db.ts';
 import { publicDomain } from '../src/similarweb.ts';
 import { PRODUCTS, safeSourceUrl, type TechDetection } from '../src/tech.ts';

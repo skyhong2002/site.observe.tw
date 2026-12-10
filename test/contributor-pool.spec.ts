@@ -5,10 +5,10 @@ import type { Pool } from '../src/db.ts';
 afterEach(() => vi.unstubAllEnvs());
 
 it.each([false, true])('completes concurrent claims with a full connection pool (shared hold: %s)', async (held) => {
-  vi.stubEnv('TRAFFIC_COMMUNITY_ENABLED', '1');
-  vi.stubEnv('TRAFFIC_DISTRIBUTED_COLLECTORS', '1');
-  vi.stubEnv('TRAFFIC_CONTRIBUTOR_NODES', 'node-a');
-  vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', 'node-a:10');
+  vi.stubEnv('SITE_COMMUNITY_ENABLED', '1');
+  vi.stubEnv('SITE_DISTRIBUTED_COLLECTORS', '1');
+  vi.stubEnv('SITE_CONTRIBUTOR_NODES', 'node-a');
+  vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'node-a:10');
   const now = new Date('2026-11-21T09:00:00Z');
   const capacity = 4;
   let leased = 0;

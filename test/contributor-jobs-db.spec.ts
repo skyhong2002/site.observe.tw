@@ -15,7 +15,7 @@ import { recentRequestDiagnostics } from '../src/request-diagnostics.ts';
 import { runConfig, runOnce } from '../src/scheduler.ts';
 import { serviceStatus } from '../src/status.ts';
 
-const url = process.env.TRAFFIC_TEST_DB_URL;
+const url = process.env.SITE_TEST_DB_URL;
 const token = `cn1:sky-mini:${'x'.repeat(43)}`;
 const month = collectionMonth(runConfig({}));
 const fixture = (domain: string) => ({
@@ -43,10 +43,10 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     const tables = await rows<{ t: string }>(pool, 'SELECT table_name AS t FROM information_schema.tables WHERE table_schema=DATABASE()');
     for (const { t } of tables) await pool.query(`DROP TABLE \`${t}\``);
     await migrate(pool);
-    vi.stubEnv('TRAFFIC_COMMUNITY_ENABLED', '1');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_NODES', 'sky-mini');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', 'sky-mini:10');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_NODE_KEYS', `sky-mini:${createHash('sha256').update(token).digest('hex')}`);
+    vi.stubEnv('SITE_COMMUNITY_ENABLED', '1');
+    vi.stubEnv('SITE_CONTRIBUTOR_NODES', 'sky-mini');
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'sky-mini:10');
+    vi.stubEnv('SITE_CONTRIBUTOR_NODE_KEYS', `sky-mini:${createHash('sha256').update(token).digest('hex')}`);
     await pool.query('INSERT INTO watches (requester,domain,kind,requested_at) VALUES ?', [
       [
         ['tag', 'a.tw', 'watch', new Date()],
@@ -96,10 +96,10 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     const local = vi.fn(async () => new Response('{}')) as unknown as typeof fetch;
     const transport = contributorTransport(pool, ['sky-mini'], 'controller-v1', local);
     const config = runConfig({
-      TRAFFIC_RUN_BUDGET: '1',
-      TRAFFIC_WEEKLY_BUDGET: 'auto',
-      TRAFFIC_HOURLY_BUDGET: '2',
-      TRAFFIC_MIN_INTERVAL_SECONDS: '2000',
+      SITE_RUN_BUDGET: '1',
+      SITE_WEEKLY_BUDGET: 'auto',
+      SITE_HOURLY_BUDGET: '2',
+      SITE_MIN_INTERVAL_SECONDS: '2000',
     });
     const running = runOnce(pool, { config, ...transport, only: ['a.tw'] });
     const { job, payload } = await answer();
@@ -145,8 +145,8 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
   });
   it('separates heartbeat state from success, counts domains once across months, and handles disabled or unseen nodes', async () => {
     const at = new Date();
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_NODES', 'sky-mini,unseen');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', 'sky-mini:10,unseen:5');
+    vi.stubEnv('SITE_CONTRIBUTOR_NODES', 'sky-mini,unseen');
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'sky-mini:10,unseen:5');
     await pool.query('INSERT INTO contributor_nodes (source_node,source_version,last_seen_at) VALUES (?,?,?)', ['sky-mini', 'v1', at]);
     for (const targetMonth of ['202608', '202609', '202610'])
       await saveContributorPayload(
@@ -185,7 +185,7 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
       state: 'offline',
       contribution: { domains: 1 },
     });
-    vi.stubEnv('TRAFFIC_COMMUNITY_ENABLED', '0');
+    vi.stubEnv('SITE_COMMUNITY_ENABLED', '0');
     expect((await contributorStatus(pool, at)).nodes.find((node) => node.id === 'sky-mini')).toMatchObject({
       state: 'disabled',
       online: true,
@@ -195,7 +195,7 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
   });
   it('shows local worker activity and hides retired rows without removing their API history', async () => {
     const at = new Date('2026-11-18T14:00:00Z');
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '1' });
+    const config = runConfig({ SITE_RUN_BUDGET: '1' });
     expect(await localCollectorStatus(pool, config, at)).toMatchObject({ state: 'unseen', lastRequest: null });
     await pool.query('INSERT INTO runs (started_at,budget) VALUES (?,0)', [new Date(at.getTime() - 3_600_000)]);
     for (const [node, domain, outcome, meta] of [
@@ -263,7 +263,7 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     await claim();
     const local = vi.fn(async () => new Response('{}')) as unknown as typeof fetch;
     const transport = contributorTransport(pool, ['sky-mini'], 'v1', local);
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '2', TRAFFIC_WEEKLY_BUDGET: 'auto' });
+    const config = runConfig({ SITE_RUN_BUDGET: '2', SITE_WEEKLY_BUDGET: 'auto' });
     const running = runOnce(pool, { config, ...transport, only: ['a.tw', 'b.tw'] });
     await answer(429);
     expect(await running).toMatchObject({ sent: 1, refused: true });
@@ -296,7 +296,7 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
       },
     };
     expect(await completeContributorJob(pool, 'sky-mini', '1', result)).toBe(true);
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '1', TRAFFIC_WEEKLY_BUDGET: 'auto', TRAFFIC_ADAPTIVE_BACKOFF: '1' });
+    const config = runConfig({ SITE_RUN_BUDGET: '1', SITE_WEEKLY_BUDGET: 'auto', SITE_ADAPTIVE_BACKOFF: '1' });
     await recoverContributorRefusals(pool, config);
     await recoverContributorRefusals(pool, config);
     expect(await rows(pool, 'SELECT refusals FROM similarweb_backoff')).toEqual([{ refusals: 1 }]);

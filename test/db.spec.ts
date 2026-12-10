@@ -14,8 +14,8 @@ import { fetchProblems, lastMonthShare, refusedSince, runConfig, runOnce } from 
 import { saveSheet } from '../src/sheet.ts';
 import { serviceStatus } from '../src/status.ts';
 
-// Against a scratch database (TRAFFIC_TEST_DB_URL); every table is dropped first.
-const url = process.env.TRAFFIC_TEST_DB_URL;
+// Against a scratch database (SITE_TEST_DB_URL); every table is dropped first.
+const url = process.env.SITE_TEST_DB_URL;
 const TOKEN = 'b'.repeat(40);
 const TAG = 't'.repeat(40);
 
@@ -39,7 +39,7 @@ const fakeFetch = (status = 200) => {
 };
 const run = (pool: Pool, request: typeof fetch, budget = 5) =>
   runOnce(pool, {
-    config: runConfig({ TRAFFIC_RUN_BUDGET: String(budget) }),
+    config: runConfig({ SITE_RUN_BUDGET: String(budget) }),
     request,
     pauseMs: 0,
     now: () => new Date('2026-10-21T10:00:00Z'),
@@ -139,7 +139,7 @@ describe.skipIf(!url)('with a database', () => {
     const at = (iso: string) => {
       const fake = fakeFetch();
       return runOnce(pool, {
-        config: runConfig({ TRAFFIC_RUN_BUDGET: '5' }),
+        config: runConfig({ SITE_RUN_BUDGET: '5' }),
         request: fake.request,
         pauseMs: 0,
         now: () => new Date(iso),
@@ -182,7 +182,7 @@ describe.skipIf(!url)('with a database', () => {
   });
 
   it('reports a silent worker or runs without answers for /readyz', async () => {
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '15' });
+    const config = runConfig({ SITE_RUN_BUDGET: '15' });
     const now = new Date(Date.UTC(2026, 9, 28, 6, 0));
     const at = (h: number) => new Date(Date.UTC(2026, 9, 28, h, 35));
     const insert = (h: number, ok: number, note: string | null = null) =>
@@ -222,7 +222,7 @@ describe.skipIf(!url)('with a database', () => {
   it('counts all outcomes and reservations, limits manual batches, and resumes on Monday', async () => {
     await published();
     const at = new Date('2026-10-21T10:00:00Z');
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '10', TRAFFIC_WEEKLY_BUDGET: '4' });
+    const config = runConfig({ SITE_RUN_BUDGET: '10', SITE_WEEKLY_BUDGET: '4' });
     for (const outcome of ['error', 'no-data', 'pending'])
       await pool.query('INSERT INTO sends (domain, at, outcome) VALUES (?, ?, ?)', ['used.tw', at, outcome]);
     const first = fakeFetch();
@@ -246,7 +246,7 @@ describe.skipIf(!url)('with a database', () => {
 
   it('reserves before calling the provider, and does not double count a timeout', async () => {
     await published();
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '3', TRAFFIC_WEEKLY_BUDGET: '1' });
+    const config = runConfig({ SITE_RUN_BUDGET: '3', SITE_WEEKLY_BUDGET: '1' });
     const at = new Date('2026-10-21T10:00:00Z');
     const request = (async () => {
       expect((await fetchPolicy(pool, config, at)).weekly.remaining).toBe(0);
@@ -260,7 +260,7 @@ describe.skipIf(!url)('with a database', () => {
 
   it('does not let a second runner spend the same remaining allowance', async () => {
     await published();
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '5', TRAFFIC_WEEKLY_BUDGET: '1' });
+    const config = runConfig({ SITE_RUN_BUDGET: '5', SITE_WEEKLY_BUDGET: '1' });
     const at = new Date('2026-10-21T10:00:00Z');
     const second = fakeFetch();
     const request = (async () => {
@@ -276,7 +276,7 @@ describe.skipIf(!url)('with a database', () => {
 
   it('keeps an exhausted worker healthy while it records hourly waits', async () => {
     await published();
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '5', TRAFFIC_WEEKLY_BUDGET: '1' });
+    const config = runConfig({ SITE_RUN_BUDGET: '5', SITE_WEEKLY_BUDGET: '1' });
     const first = new Date('2026-10-21T10:00:00Z');
     const one = fakeFetch();
     await runOnce(pool, { config, only: ['a.tw'], request: one.request, now: () => first });
@@ -289,7 +289,7 @@ describe.skipIf(!url)('with a database', () => {
   });
 
   it('shares the daily probe interval with manual calls and removes it once the month appears', async () => {
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '5', TRAFFIC_WEEKLY_BUDGET: 'auto' });
+    const config = runConfig({ SITE_RUN_BUDGET: '5', SITE_WEEKLY_BUDGET: 'auto' });
     await pool.query('INSERT INTO fetch_state (domain, last_attempt_at) VALUES ?', [
       ['a.tw', 'b.tw'].map((domain) => [domain, new Date('2026-10-21T10:00:00Z')]),
     ]);
@@ -324,7 +324,7 @@ describe.skipIf(!url)('with a database', () => {
   });
 
   it('fills new domains with September history during a probe wait, then resumes refreshes when October appears', async () => {
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '2', TRAFFIC_WEEKLY_BUDGET: 'auto' });
+    const config = runConfig({ SITE_RUN_BUDGET: '2', SITE_WEEKLY_BUDGET: 'auto' });
     const at = new Date('2026-11-10T07:00:00Z');
     const before = new Date('2026-11-10T06:00:00Z');
     await pool.query('INSERT INTO watches (requester, domain, kind, requested_at) VALUES ?', [
@@ -398,7 +398,7 @@ describe.skipIf(!url)('with a database', () => {
   });
 
   it('lets manual first fetches fill history while preserving the shared weekly allowance and daily probe wait', async () => {
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '5', TRAFFIC_WEEKLY_BUDGET: '3' });
+    const config = runConfig({ SITE_RUN_BUDGET: '5', SITE_WEEKLY_BUDGET: '3' });
     const at = new Date('2026-11-10T07:00:00Z');
     await pool.query("INSERT INTO sends (domain, at, outcome) VALUES ('used.tw', ?, 'ok')", [at]);
     const first = fakeFetch();
@@ -425,7 +425,7 @@ describe.skipIf(!url)('with a database', () => {
 
   it('persists a seven-day quota cooldown across a weekly reset, without marking the site as no-data', async () => {
     await published();
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '5', TRAFFIC_WEEKLY_BUDGET: 'auto' });
+    const config = runConfig({ SITE_RUN_BUDGET: '5', SITE_WEEKLY_BUDGET: 'auto' });
     const at = new Date('2026-10-25T23:35:00Z');
     const exceeded = (async () => new Response(JSON.stringify({ exceeded: true }), { status: 200 })) as typeof fetch;
     expect(await runOnce(pool, { config, only: ['a.tw', 'b.tw'], request: exceeded, now: () => at })).toMatchObject({
@@ -448,7 +448,7 @@ describe.skipIf(!url)('with a database', () => {
 
   it('honors Retry-After and reports intentional weekly waits without inventing queue times', async () => {
     await published();
-    const config = runConfig({ TRAFFIC_RUN_BUDGET: '5', TRAFFIC_WEEKLY_BUDGET: '1' });
+    const config = runConfig({ SITE_RUN_BUDGET: '5', SITE_WEEKLY_BUDGET: '1' });
     const at = new Date('2026-10-21T10:00:00Z');
     await pool.query("INSERT INTO watches (requester, domain, kind, requested_at) VALUES ('tag', 'a.tw', 'watch', ?)", [at]);
     const request = (async () => new Response('', { status: 429, headers: { 'retry-after': '7200' } })) as typeof fetch;
@@ -570,7 +570,7 @@ describe.skipIf(!url)('with a database', () => {
     });
     const { request } = fakeFetch();
     // Submitted "now" (real clock); the run's clock is later than that.
-    await runOnce(pool, { config: runConfig({ TRAFFIC_RUN_BUDGET: '5' }), request, pauseMs: 0, now: () => new Date(Date.now() + 1000) });
+    await runOnce(pool, { config: runConfig({ SITE_RUN_BUDGET: '5' }), request, pauseMs: 0, now: () => new Date(Date.now() + 1000) });
     const result = (await server.inject({ url: '/internal/similarweb/results?domain=x.com.tw', headers: auth })).json();
     expect(result).toMatchObject({
       domain: 'x.com.tw',
@@ -592,7 +592,7 @@ describe.skipIf(!url)('with a database', () => {
       'watch',
       new Date(),
     ]);
-    await runOnce(pool, { config: runConfig({ TRAFFIC_RUN_BUDGET: '5' }), request: watched, pauseMs: 0, now: () => new Date() });
+    await runOnce(pool, { config: runConfig({ SITE_RUN_BUDGET: '5' }), request: watched, pauseMs: 0, now: () => new Date() });
     const asked = await server.inject({
       method: 'POST',
       url: '/internal/similarweb/requests',
@@ -601,7 +601,7 @@ describe.skipIf(!url)('with a database', () => {
     });
     expect(asked.json()).toMatchObject({ status: 'ok' });
     const resent = fakeFetch();
-    await runOnce(pool, { config: runConfig({ TRAFFIC_RUN_BUDGET: '5' }), request: resent.request, pauseMs: 0, now: () => new Date() });
+    await runOnce(pool, { config: runConfig({ SITE_RUN_BUDGET: '5' }), request: resent.request, pauseMs: 0, now: () => new Date() });
     expect(resent.sent).toEqual([]);
     await server.close();
   });
@@ -667,7 +667,7 @@ describe.skipIf(!url)('with a database', () => {
       login: { clientId: 'cid', clientSecret: 'secret', origin, admins: new Set(['editor@example.com']) },
       logger: false,
     });
-    const cookie = 'traffic_session=test-editor';
+    const cookie = 'site_session=test-editor';
     await pool.query(
       'INSERT INTO sessions (token_hash, email, created_at, expires_at) VALUES (?, ?, NOW(), DATE_ADD(NOW(), INTERVAL 1 DAY))',
       [createHash('sha256').update('test-editor').digest('hex'), 'editor@example.com'],
@@ -872,7 +872,7 @@ describe.skipIf(!url)('with a database', () => {
       login: { clientId: 'cid', clientSecret: 'secret', origin, admins: new Set(['editor@example.com']) },
       logger: false,
     });
-    const cookie = 'traffic_session=test-editor';
+    const cookie = 'site_session=test-editor';
     await pool.query(
       'INSERT INTO sessions (token_hash, email, created_at, expires_at) VALUES (?, ?, NOW(), DATE_ADD(NOW(), INTERVAL 1 DAY))',
       [createHash('sha256').update('test-editor').digest('hex'), 'editor@example.com'],
@@ -1049,7 +1049,7 @@ describe.skipIf(!url)('with a database', () => {
       );
     }
     try {
-      for (const cookie of ['', 'traffic_session=member']) {
+      for (const cookie of ['', 'site_session=member']) {
         for (const query of ['', '?topic=新聞', '?topic=科技', '?exclude=科技', '?month=202609', '?q=Site']) {
           const rankings = (await server.inject({ url: `/api/v1/rankings${query}`, headers: { cookie } })).json();
           expect(rankings.sites).toHaveLength(30);
@@ -1061,7 +1061,7 @@ describe.skipIf(!url)('with a database', () => {
         }
       }
       for (const name of ['sky9109', 'genehong']) {
-        const headers = { cookie: `traffic_session=${name}` };
+        const headers = { cookie: `site_session=${name}` };
         expect((await server.inject({ url: '/api/v1/rankings', headers })).json().sites).toHaveLength(65);
         expect(Object.keys((await server.inject({ url: '/api/v1/history', headers })).json().sites)).toHaveLength(65);
         expect((await server.inject({ url: '/api/v1/rankings.csv', headers })).body.trim().split('\n')).toHaveLength(66);
@@ -1180,7 +1180,7 @@ describe.skipIf(!url)('with a database', () => {
       });
       const session = ([] as string[])
         .concat(back.headers['set-cookie'] as string[])
-        .find((c) => c.startsWith('traffic_session=') && !c.startsWith('traffic_session=;'));
+        .find((c) => c.startsWith('site_session=') && !c.startsWith('site_session=;'));
       return { location: back.headers.location, cookie: session?.split(';')[0] };
     };
     const form = (cookie: string | undefined, url: string, body: Record<string, string> | URLSearchParams, from = origin) =>
@@ -1205,6 +1205,9 @@ describe.skipIf(!url)('with a database', () => {
     const { location, cookie } = await signIn();
     expect(location).toBe('/watch/');
     expect((await server.inject({ url: '/watch/', headers: { cookie } })).body).toContain('加入追蹤');
+    // Sessions issued before the rename to site.observe.tw still sign the editor in.
+    const legacyCookie = cookie?.replace(/^site_session=/, 'traffic_session=');
+    expect((await server.inject({ url: '/watch/', headers: { cookie: legacyCookie } })).body).toContain('加入追蹤');
     const publicPage = load((await server.inject('/watch/')).body);
     expect(publicPage('.flash').text()).toBe('僅限指定管理員加入或移除網域。管理員請登入。');
     expect(publicPage('.flash a').attr('href')).toBe('/auth/google?next=/watch/');
@@ -1319,7 +1322,7 @@ describe.skipIf(!url)('with a database', () => {
     expect(await rows(pool, "SELECT name FROM site_metadata WHERE domain = 'y.com.tw'")).toEqual([{ name: 'Existing name' }]);
     expect(await rows(pool, "SELECT note FROM watches WHERE requester = 'manual' AND domain = 'x.com.tw'")).toEqual([{ note: null }]);
 
-    // Removed from TRAFFIC_ADMIN_EMAILS: editing stops at once.
+    // Removed from SITE_ADMIN_EMAILS: editing stops at once.
     login.admins.delete('sky9109@gmail.com');
     expect((await form(cookie, '/watch/', { domains: 'z.com.tw' })).statusCode).toBe(403);
 
@@ -1462,7 +1465,7 @@ describe.skipIf(!url)('with a database', () => {
     });
     const cookie = ([] as string[])
       .concat(back.headers['set-cookie'] as string[])
-      .find((c) => /^traffic_session=[^;]/.test(c))
+      .find((c) => /^site_session=[^;]/.test(c))
       ?.split(';')[0] as string;
     const send = (body: Record<string, string>, from = origin) =>
       server.inject({

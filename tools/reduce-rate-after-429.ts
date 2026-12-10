@@ -1,3 +1,4 @@
+import '../src/env.ts';
 import { reduceRateAfter429 } from '../src/collector-rate-reduction.ts';
 import { createPool } from '../src/db.ts';
 import { runConfig } from '../src/scheduler.ts';

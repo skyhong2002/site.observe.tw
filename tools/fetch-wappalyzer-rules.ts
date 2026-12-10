@@ -2,7 +2,8 @@
 //   node tools/fetch-wappalyzer-rules.ts [--dir <dir>]           download the files data/wappalyzer-pin.json names, verify their hashes
 //   node tools/fetch-wappalyzer-rules.ts --check [--dir <dir>]   load them; list mapped products the data no longer has
 //   node tools/fetch-wappalyzer-rules.ts --update [--dir <dir>]  fetch the newest commit and print a new pin to review
-// <dir> defaults to TRAFFIC_WAPPALYZER_RULES_DIR or ~/.local/share/traffic-observe/wappalyzer; files go in <dir>/<commit>/.
+// <dir> defaults to SITE_WAPPALYZER_RULES_DIR or ~/.local/share/site-observe/wappalyzer; files go in <dir>/<commit>/.
+import '../src/env.ts';
 import { createHash } from 'node:crypto';
 import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -14,7 +15,7 @@ const FILES = [...['_', ...'abcdefghijklmnopqrstuvwxyz'].map((letter) => `techno
 const at = process.argv.indexOf('--dir');
 const directory = at >= 0 ? process.argv[at + 1] : rulesDirectory();
 const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex');
-const headers = { 'user-agent': 'traffic-observe-rules-fetch' };
+const headers = { 'user-agent': 'site-observe-rules-fetch' };
 
 async function download(commit: string, file: string) {
   const response = await fetch(`https://raw.githubusercontent.com/${REPOSITORY}/${commit}/src/${file}`, {

@@ -1,3 +1,4 @@
+import '../src/env.ts';
 import { continueCollectorDispatch } from '../src/collector-continuation.ts';
 import { createPool } from '../src/db.ts';
 

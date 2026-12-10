@@ -4,8 +4,8 @@ After=network-online.target
 
 [Service]
 Type=simple
-WorkingDirectory=%h/Projects/traffic.observe.tw
-EnvironmentFile=%h/Projects/traffic.observe.tw/.env
+WorkingDirectory=%h/Projects/site.observe.tw
+EnvironmentFile=%h/Projects/site.observe.tw/.env
 Environment=NODE_ENV=production
 ExecStart=%h/.local/bin/node src/server.ts
 Restart=always

@@ -5,7 +5,7 @@ import { publicOrigin } from './origin.ts';
 
 // Google sign-in, ported from tag (app/src/auth/google-login.ts) and cut down.
 // Any verified Google account gets a session, to vote on and add site tags
-// (crowd.ts); only the editors in TRAFFIC_ADMIN_EMAILS manage domains, names,
+// (crowd.ts); only the editors in SITE_ADMIN_EMAILS manage domains, names,
 // the tag lists and tag overrides. Reading the public pages needs no sign-in.
 // Sessions are stored as SHA-256 hashes.
 
@@ -14,8 +14,11 @@ export type Editor = { email: string; name: string | null; picture?: string | nu
 /** Exchanges an authorization code for the ID token's claims. */
 export type CodeExchange = (code: string, verifier: string) => Promise<Record<string, unknown>>;
 
-const SESSION_COOKIE = 'traffic_session';
-const FLOW_COOKIE = 'traffic_oauth';
+const SESSION_COOKIE = 'site_session';
+const FLOW_COOKIE = 'site_oauth';
+// Cookies set before the rename to site.observe.tw are still read, so nobody is signed out.
+const LEGACY_SESSION_COOKIE = 'traffic_session';
+const LEGACY_FLOW_COOKIE = 'traffic_oauth';
 const SESSION_DAYS = 30;
 const FLOW_SECONDS = 600;
 
@@ -25,9 +28,9 @@ export function loginConfig(env: Record<string, string | undefined> = process.en
   if (!clientId && !clientSecret) return null;
   if (!clientId || !clientSecret) throw Error('Google login needs both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET');
   const origin = new URL(publicOrigin(env));
-  if (!['http:', 'https:'].includes(origin.protocol)) throw Error('TRAFFIC_PUBLIC_ORIGIN must be http(s)');
+  if (!['http:', 'https:'].includes(origin.protocol)) throw Error('SITE_PUBLIC_ORIGIN must be http(s)');
   const admins = new Set(
-    (env.TRAFFIC_ADMIN_EMAILS ?? '')
+    (env.SITE_ADMIN_EMAILS ?? '')
       .split(',')
       .map((email) => email.trim().toLowerCase())
       .filter(Boolean),
@@ -111,7 +114,7 @@ export function registerLogin(app: FastifyInstance, pool: Pool, config: LoginCon
 
   /** Whoever is signed in, editor or not. */
   async function currentUser(request: FastifyRequest): Promise<Editor | null> {
-    const value = readCookie(request, SESSION_COOKIE);
+    const value = readCookie(request, SESSION_COOKIE) ?? readCookie(request, LEGACY_SESSION_COOKIE);
     if (!config || !value || value.length > 64) return null;
     const [row] = await rows<Editor>(pool, 'SELECT email, name, picture FROM sessions WHERE token_hash = ? AND expires_at > ?', [
       hashToken(value),
@@ -158,10 +161,12 @@ export function registerLogin(app: FastifyInstance, pool: Pool, config: LoginCon
   });
 
   app.get<{ Querystring: { state?: string; code?: string; error?: string } }>('/auth/google/callback', async (request, reply) => {
-    reply.header('cache-control', 'no-store').header('set-cookie', cookie(FLOW_COOKIE, '', 0));
+    reply.header('cache-control', 'no-store').header('set-cookie', [cookie(FLOW_COOKIE, '', 0), cookie(LEGACY_FLOW_COOKIE, '', 0)]);
     let flow: { state?: string; nonce?: string; verifier?: string; next?: string } = {};
     try {
-      flow = JSON.parse(Buffer.from(readCookie(request, FLOW_COOKIE) ?? '', 'base64url').toString('utf8'));
+      flow = JSON.parse(
+        Buffer.from(readCookie(request, FLOW_COOKIE) ?? readCookie(request, LEGACY_FLOW_COOKIE) ?? '', 'base64url').toString('utf8'),
+      );
     } catch {}
     const { state, code, error } = request.query;
     if (!flow.state || !flow.nonce || !flow.verifier || state !== flow.state) return fail(reply, 'state');
@@ -189,16 +194,21 @@ export function registerLogin(app: FastifyInstance, pool: Pool, config: LoginCon
       new Date(at.getTime() + SESSION_DAYS * 86_400_000),
     ]);
     return reply
-      .header('set-cookie', [cookie(FLOW_COOKIE, '', 0), cookie(SESSION_COOKIE, session, SESSION_DAYS * 86_400)])
+      .header('set-cookie', [
+        cookie(FLOW_COOKIE, '', 0),
+        cookie(LEGACY_FLOW_COOKIE, '', 0),
+        cookie(LEGACY_SESSION_COOKIE, '', 0),
+        cookie(SESSION_COOKIE, session, SESSION_DAYS * 86_400),
+      ])
       .redirect(safeNext(flow.next), 303);
   });
 
   app.post('/auth/logout', async (request, reply) => {
     reply.header('cache-control', 'no-store');
     if (!sameOrigin(request)) return reply.code(403).send({ error: 'same-origin requests only' });
-    const value = readCookie(request, SESSION_COOKIE);
+    const value = readCookie(request, SESSION_COOKIE) ?? readCookie(request, LEGACY_SESSION_COOKIE);
     if (value && value.length <= 64) await pool.query('DELETE FROM sessions WHERE token_hash = ?', [hashToken(value)]);
-    return reply.header('set-cookie', cookie(SESSION_COOKIE, '', 0)).redirect('/', 303);
+    return reply.header('set-cookie', [cookie(SESSION_COOKIE, '', 0), cookie(LEGACY_SESSION_COOKIE, '', 0)]).redirect('/', 303);
   });
 
   return { enabled: true, currentUser, currentEditor, isEditor, sameOrigin };

@@ -4,9 +4,9 @@ import mysql from 'mysql2/promise';
 export type Pool = mysql.Pool;
 
 export function parseDbUrl(url: string | undefined) {
-  if (!url) throw Error('TRAFFIC_DB_URL is required (mysql://user:pass@host:port/db)');
+  if (!url) throw Error('SITE_DB_URL is required (mysql://user:pass@host:port/db)');
   const u = new URL(url);
-  if (u.protocol !== 'mysql:') throw Error('TRAFFIC_DB_URL must use mysql://');
+  if (u.protocol !== 'mysql:') throw Error('SITE_DB_URL must use mysql://');
   return {
     host: u.hostname,
     port: Number(u.port || 3306),
@@ -17,7 +17,7 @@ export function parseDbUrl(url: string | undefined) {
 }
 
 /** DATETIME columns hold UTC; timezone 'Z' makes mysql2 read and write them as such. */
-export function createPool(url = process.env.TRAFFIC_DB_URL, { size = 4, multipleStatements = false } = {}) {
+export function createPool(url = process.env.SITE_DB_URL, { size = 4, multipleStatements = false } = {}) {
   return mysql.createPool({
     ...parseDbUrl(url),
     charset: 'utf8mb4',

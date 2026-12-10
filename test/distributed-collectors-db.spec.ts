@@ -14,17 +14,17 @@ import { loadCandidates, runConfig, runOnce } from '../src/scheduler.ts';
 import { TrafficFetchError } from '../src/similarweb.ts';
 import { serviceStatus } from '../src/status.ts';
 
-const url = process.env.TRAFFIC_TEST_DB_URL;
+const url = process.env.SITE_TEST_DB_URL;
 const at = new Date('2026-11-20T00:00:00Z');
 const base = () =>
   runConfig({
-    TRAFFIC_RUN_BUDGET: '1',
-    TRAFFIC_WEEKLY_BUDGET: 'auto',
-    TRAFFIC_ADAPTIVE_BACKOFF: '1',
-    TRAFFIC_DISTRIBUTED_COLLECTORS: '1',
-    TRAFFIC_HOURLY_BUDGET: '2',
-    TRAFFIC_MIN_INTERVAL_SECONDS: '2000',
-    TRAFFIC_RECOVERY_DAILY_BUDGET: '5',
+    SITE_RUN_BUDGET: '1',
+    SITE_WEEKLY_BUDGET: 'auto',
+    SITE_ADAPTIVE_BACKOFF: '1',
+    SITE_DISTRIBUTED_COLLECTORS: '1',
+    SITE_HOURLY_BUDGET: '2',
+    SITE_MIN_INTERVAL_SECONDS: '2000',
+    SITE_RECOVERY_DAILY_BUDGET: '5',
   });
 const config = (node: string) => ({ ...base(), collectorNode: node });
 const answer = (domain: string) =>
@@ -42,10 +42,10 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     const tables = await rows<{ t: string }>(pool, 'SELECT table_name AS t FROM information_schema.tables WHERE table_schema=DATABASE()');
     for (const { t } of tables) await pool.query(`DROP TABLE \`${t}\``);
     await migrate(pool);
-    vi.stubEnv('TRAFFIC_COMMUNITY_ENABLED', '1');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_NODES', 'node-a,node-b');
-    vi.stubEnv('TRAFFIC_CONTRIBUTOR_TRUST', 'node-a:10,node-b:10');
-    vi.stubEnv('TRAFFIC_COLLECTOR_CANARY_NODES', 'local,node-a');
+    vi.stubEnv('SITE_COMMUNITY_ENABLED', '1');
+    vi.stubEnv('SITE_CONTRIBUTOR_NODES', 'node-a,node-b');
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'node-a:10,node-b:10');
+    vi.stubEnv('SITE_COLLECTOR_CANARY_NODES', 'local,node-a');
     await pool.query("UPDATE collector_control SET mode='distributed',activated_at=?,expires_at=?", [
       at,
       new Date(at.getTime() + 48 * 3600000),
@@ -134,7 +134,7 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect((await advanceCollectorMode(pool, base(), new Date(at.getTime() + 86400000))).mode).toBe('distributed');
   });
   const reviewedIncident = async () => {
-    vi.stubEnv('TRAFFIC_COLLECTOR_CANARY_NODES', 'local,node-a,node-b');
+    vi.stubEnv('SITE_COLLECTOR_CANARY_NODES', 'local,node-a,node-b');
     await pool.query("UPDATE collector_control SET mode='legacy-drain',activated_at=NULL,expires_at=NULL");
     const first = new Date(at.getTime() - 6 * 3600000);
     const last = new Date(at.getTime() - 5 * 3600000);
@@ -204,7 +204,7 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(await rows(pool, 'SELECT domain FROM collector_claims')).toHaveLength(0);
   });
   it('requires the new node protocol and a claimed job before granting a contributor start permit', async () => {
-    vi.stubEnv('TRAFFIC_DISTRIBUTED_COLLECTORS', '1');
+    vi.stubEnv('SITE_DISTRIBUTED_COLLECTORS', '1');
     const [r] = await pool.query("INSERT INTO sends(domain,at,outcome,node_id) VALUES ('a.tw',?,'pending','node-a')", [at]);
     const id = (r as { insertId: number }).insertId;
     await pool.query("INSERT INTO contributor_jobs(send_id,source_node,domain,created_at,expires_at) VALUES (?,'node-a','a.tw',?,?)", [

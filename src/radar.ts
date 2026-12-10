@@ -133,7 +133,7 @@ export async function loadRadar(pool: Pool, domains?: string[]) {
 }
 
 export function radarConfig(env: Record<string, string | undefined> = process.env) {
-  const value = Number(env.TRAFFIC_RADAR_PAUSE_SECONDS);
+  const value = Number(env.SITE_RADAR_PAUSE_SECONDS);
   return { pauseSeconds: Number.isSafeInteger(value) && value >= 1 && value <= 3600 ? value : 10 };
 }
 

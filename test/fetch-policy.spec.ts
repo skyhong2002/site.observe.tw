@@ -18,10 +18,10 @@ describe('Similarweb request policy', () => {
 
   it('defaults to a bounded weekly allowance and never treats zero as unlimited', () => {
     expect(runConfig({})).toMatchObject({ weeklyBudget: 15, probeIntervalHours: 24, quotaCooldownHours: 168 });
-    expect(runConfig({ TRAFFIC_WEEKLY_BUDGET: '0' }).weeklyBudget).toBe(0);
-    expect(runConfig({ TRAFFIC_WEEKLY_BUDGET: 'auto' }).weeklyBudget).toBeNull();
+    expect(runConfig({ SITE_WEEKLY_BUDGET: '0' }).weeklyBudget).toBe(0);
+    expect(runConfig({ SITE_WEEKLY_BUDGET: 'auto' }).weeklyBudget).toBeNull();
     for (const value of ['-1', 'Infinity', 'NaN', '1.5', '9007199254740992', ''])
-      expect(runConfig({ TRAFFIC_WEEKLY_BUDGET: value }).weeklyBudget).toBe(15);
+      expect(runConfig({ SITE_WEEKLY_BUDGET: value }).weeklyBudget).toBe(15);
   });
 
   it('reads Retry-After seconds and HTTP dates, rejecting invalid and expired values', () => {

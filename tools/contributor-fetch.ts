@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import '../src/env.ts';
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';

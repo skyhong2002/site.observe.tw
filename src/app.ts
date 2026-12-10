@@ -879,7 +879,7 @@ export function buildApp(
     reply.type('text/html; charset=utf-8');
     return loginPage(request.query.error, editors.enabled);
   });
-  // Editors (TRAFFIC_ADMIN_EMAILS) add and remove domains by hand.
+  // Editors (SITE_ADMIN_EMAILS) add and remove domains by hand.
   const watchBack = (back: unknown) => (typeof back === 'string' && /^\/(?!\/)[^\s\\#]*$/.test(back) ? back : null);
   app.get<{
     Querystring: {
@@ -1604,7 +1604,7 @@ export function buildApp(
     };
   });
   // Tags for the other services (blog, tag), which show them and pass on their signed-in readers' votes.
-  // The reader is the verified Google email the service signed in; admin rights follow TRAFFIC_ADMIN_EMAILS.
+  // The reader is the verified Google email the service signed in; admin rights follow SITE_ADMIN_EMAILS.
   // { domains: [...], voter? } → every tag of each known domain, plus that reader's votes and admin flag.
   app.post<{ Body: { domains?: unknown; voter?: unknown } }>('/internal/v1/tags', async (request, reply) => {
     const requester = authenticate(request, reply, tokens);
