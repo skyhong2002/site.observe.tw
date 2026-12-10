@@ -206,6 +206,8 @@ systemd user unit 在 `deploy/`（複製到 `~/.config/systemd/user/` 後 `syste
 
 2026-12-11 專案由 traffic.observe.tw 改名為 site.observe.tw：設定改用 `SITE_*`（`src/env.ts` 在啟動時把舊的 `TRAFFIC_*` 對應過去，已設定的 `SITE_*` 優先）、登入 cookie 改為 `site_session`／`site_oauth`（舊 cookie 仍讀取，登入或登出時清掉）、systemd unit 改為 `site-observe-web.service`／`site-observe-worker.service`（部署腳本在新 unit 未安裝時沿用 `traffic-observe-*`）、Wappalyzer 規則目錄預設 `~/.local/share/site-observe/wappalyzer`（不存在而舊目錄存在時沿用舊目錄）。資料庫名稱 `traffic_observe`、資料表、`GET_LOCK` 名稱與 `/internal/v1/traffic` 不變：資料表是流量資料本身，鎖名改了會讓新舊版本在分開部署 web 與 worker 時互不排斥。
 
+2026-12-11 01:00（台北時間）sky-server 切換：GitHub repo 改名為 `skyhong2002/site.observe.tw`（舊網址由 GitHub 轉址）；部署根目錄 `/srv/traffic.observe.tw` 改為 `/srv/site.observe.tw`，舊路徑保留為 symlink（舊 release 內的絕對 symlink 仍可解析）；正式 `.env` 鍵名全部改為 `SITE_*`；`traffic-observe-{web,worker}.service` 停用並改為 `site-observe-{web,worker}.service`，web 與 worker 同時切到 `e109aae`（含原本只在 sky-server 的 `c000693`、`fe8b2b5`、`7b87db5`，無新 migration，0027 已於 12-09 套用）。改名前的 unit、drop-in、`.env` 與 release 指向備份在 `~/site-rename-backup-20261211/`。驗證：`/healthz`、`/`、`/table/`、`/api/v1/months` 200，canonical 為新網域，`traffic.observe.tw` 308 轉址，tag token 呼叫 `/internal/v1/traffic` 200，worker 讀到預算 15。外部探測 `/etc/sky-observatory/outside.json` 的 endpoint 改為 `https://site.observe.tw/`（service 標籤 `traffic-observe` 不變，避免 Hermes 端的 scrape 路徑失效）。
+
 服務直接執行這份 checkout 的 TypeScript。UI 修改先跑 `npm run typecheck`、`npm run lint`、`npm test`（測試僅使用 `SITE_TEST_DB_URL` 指定的測試庫），並以另一個連接埠檢查畫面。`report.html` 與 `style.css` 在程序啟動時讀取，發布 UI 時執行 `systemctl --user restart traffic-observe-web.service`；不需重啟 worker 或套用資料庫 migration。部署後確認本機與公開站的 `/healthz`、`/api/v1/history` 及各頁面正常，並確認 HTML 引用新的 CSS 內容雜湊。若需回復，還原此次修改的 UI 檔案至部署前版本，再重啟 web 服務。
 
 ## 標籤投票（`src/crowd.ts`）
