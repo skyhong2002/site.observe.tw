@@ -8,10 +8,10 @@
   "homepage": "https://site.observe.tw",
   "repository": {
     "type": "git",
-    "url": "https://github.com/skyhong2002/traffic.observe.tw.git"
+    "url": "https://github.com/skyhong2002/site.observe.tw.git"
   },
   "bugs": {
-    "url": "https://github.com/skyhong2002/traffic.observe.tw/issues"
+    "url": "https://github.com/skyhong2002/site.observe.tw/issues"
   },
   "keywords": [
     "web-analytics",

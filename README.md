@@ -37,7 +37,7 @@
 需求：Node.js 24.x、MariaDB 10.6+（或相容版本）及 npm。
 
 ```sh
-git clone https://github.com/skyhong2002/traffic.observe.tw.git site.observe.tw
+git clone https://github.com/skyhong2002/site.observe.tw.git
 cd site.observe.tw
 npm ci
 cp .env.example .env
@@ -143,7 +143,7 @@ bash tools/deploy-worker.sh <commit> --activate
 3. 不把估算值宣稱為 Similarweb、CrUX 或 Radar 的原始測量。
 4. 不繞過第三方服務的限制或條款。
 
-社群節點、簽名上傳、資料驗證與抓取順序最佳化的部署後 24 小時觀察追蹤於 [Issue #3](https://github.com/skyhong2002/traffic.observe.tw/issues/3)。
+社群節點、簽名上傳、資料驗證與抓取順序最佳化的部署後 24 小時觀察追蹤於 [Issue #3](https://github.com/skyhong2002/site.observe.tw/issues/3)。
 
 ## 授權與第三方資料
 
