@@ -896,7 +896,7 @@ describe.skipIf(!url)('with a database', () => {
     const sheet = [row, { ...row, rowNo: 3 }, { ...row, rowNo: 4, domain: 'other.example.tw' }, { ...row, month: '202507' }];
     await saveSheet(pool, sheet);
     const url = `/site/${domain}/manual/`;
-    const cookie = 'traffic_session=editor';
+    const cookie = 'site_session=editor';
     const post = (month: string, headers = { cookie, origin }) =>
       server.inject({
         method: 'POST',
@@ -909,7 +909,7 @@ describe.skipIf(!url)('with a database', () => {
     try {
       const page = load((await server.inject({ url, headers: { cookie } })).body);
       expect(page('#sheet-months button[aria-label="刪除 2025/06 的試算表匯入資料"]')).toHaveLength(1);
-      expect((await post(row.month, { cookie: 'traffic_session=reader', origin })).statusCode).toBe(403);
+      expect((await post(row.month, { cookie: 'site_session=reader', origin })).statusCode).toBe(403);
       expect((await post(row.month, { cookie, origin: 'https://elsewhere.example' })).statusCode).toBe(403);
       expect((await post('202513')).statusCode).toBe(400);
       expect((await post('202505')).statusCode).toBe(404);
