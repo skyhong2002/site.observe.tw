@@ -42,7 +42,7 @@ import {
 } from './crowd.ts';
 import { loadCrux } from './crux.ts';
 import { inTransaction, type Pool, rows } from './db.ts';
-import { collectorPermit, distributedEnabled } from './distributed-collectors.ts';
+import { collectorControl, collectorPermit, distributedEnabled } from './distributed-collectors.ts';
 import { fetchPolicy } from './fetch-policy.ts';
 import { buildHistory, type History } from './history.ts';
 import { iconDomains, knownIconDomain } from './icon-catalog.ts';
@@ -1110,11 +1110,12 @@ export function buildApp(
     const month = request.query.month ?? currentMonth;
     const search = collectionSearchText(request.query.q);
     if (!validCollectionMonth(month)) return reply.code(400).send({ error: 'invalid month' });
+    const independentSchedules = config.distributedCollectors && (await collectorControl(pool)).mode === 'distributed';
     const [collection, months, editor, policy] = await Promise.all([
       loadCollection(pool, config, month),
       collectionMonths(pool, config),
       editors.currentEditor(request),
-      fetchPolicy(pool, config),
+      independentSchedules ? undefined : fetchPolicy(pool, config),
     ]);
     const state = ['all', 'missing', 'pending', 'retry', 'retry-wait', 'manual-needed', 'complete'].includes(request.query.state ?? '')
       ? request.query.state!
@@ -1144,6 +1145,7 @@ export function buildApp(
       {
         search,
         unupdated: request.query.unupdated === '1',
+        independentSchedules,
         expedite: {
           enabled: config.collectionEnabled && month === currentMonth,
           notice: request.query.expedite === 'add' || request.query.expedite === 'remove' ? request.query.expedite : undefined,

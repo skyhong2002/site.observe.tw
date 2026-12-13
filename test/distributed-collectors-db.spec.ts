@@ -94,6 +94,52 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(sent).toEqual(['b.tw']);
     expect(await backoffState(pool, base())).toBeNull();
   });
+  it('spaces repeated 403s per node and resumes only after saved responses', async () => {
+    await pool.query(
+      "INSERT INTO traffic_profiles(domain,month,profile,first_seen_at,fetched_at) VALUES ('published.tw','202610','{}',?,?)",
+      [at, at],
+    );
+    const node = config('local');
+    const refusal = (async () => new Response('Request blocked.', { status: 403 })) as typeof fetch;
+    const send = (when: Date, request = refusal) => runOnce(pool, { config: node, request, now: () => when });
+    await send(at);
+    const first = (await backoffState(pool, node))!.next_attempt_at!;
+    expect(first.getTime() - at.getTime()).toBe(50 * 60000);
+    await send(first);
+    const policy = await fetchPolicy(pool, node, first);
+    expect(policy.recovery).toMatchObject({ consecutive403: 2, refusals: 0, source: 'local-403-backoff' });
+    const next = new Date(policy.resumeAt!);
+    expect(next.getTime() - first.getTime()).toBeGreaterThanOrEqual(2 * 3600000);
+    expect(next.getTime() - first.getTime()).toBeLessThanOrEqual(2.2 * 3600000);
+    expect(await send(new Date(next.getTime() - 1000))).toHaveProperty('skipped');
+    expect((await fetchPolicy(pool, config('node-a'), first)).maxPerRun).toBe(1);
+    const ok = (async (url: string) => new Response(answer(new URL(url).searchParams.get('domain')!))) as typeof fetch;
+    expect(await send(next, ok)).toMatchObject({ sent: 1, ok: 1 });
+    expect((await fetchPolicy(pool, node, next)).recovery).toMatchObject({ consecutive403: 0, phase: 'recovering', successes: 1 });
+    expect(await rows(pool, 'SELECT domain FROM traffic_months')).toHaveLength(1);
+  });
+  it('applies the 403 delay to old records without changing them or counting other nodes', async () => {
+    for (const name of ['local', 'node-a']) {
+      await pool.query("INSERT INTO sends(domain,at,outcome,http_status,node_id) VALUES ('a.tw',?,'ok',200,?)", [at, name]);
+      await pool.query('INSERT INTO sends(domain,at,outcome,http_status,node_id) VALUES ?', [
+        Array.from({ length: 25 }, () => ['a.tw', at, 'refused', 403, name]),
+      ]);
+      await pool.query(
+        "INSERT INTO collector_backoff(node_id,phase,http_status,retry_source,next_attempt_at,last_refused_at,updated_at) VALUES (?,'open',403,'local-refusal',?,?,?)",
+        [name, new Date(at.getTime() + 50 * 60000), at, at],
+      );
+    }
+    await pool.query('INSERT INTO runs(started_at,finished_at,budget) VALUES (?,?,1)', [at, at]);
+    const before = await rows(pool, 'SELECT * FROM collector_backoff');
+    const state = await serviceStatus(pool, base(), new Date(at.getTime() + 3600000));
+    expect(state.policy.recovery).toMatchObject({ consecutive403: 25, refusals: 0, source: 'local-403-backoff' });
+    expect(state.policy.resumeAt).toBe(new Date(at.getTime() + 86400000).toISOString());
+    const $ = load(statusPage(state));
+    expect($('.status-current').text()).toContain('持續拒絕 · HTTP 403');
+    expect($('[data-node="local"]').text()).toContain('連續 25 次 HTTP 403');
+    expect(await rows(pool, 'SELECT * FROM collector_backoff')).toEqual(before);
+    expect(await rows(pool, 'SELECT id FROM sends')).toHaveLength(52);
+  });
   it('preserves per-node rolling usage across fresh policy reads', async () => {
     await pool.query("INSERT INTO sends(domain,at,outcome,node_id) VALUES ('x.tw',?,'ok','node-a'),('y.tw',?,'error','node-a')", [at, at]);
     expect((await fetchPolicy(pool, config('node-a'), at)).hourly.remaining).toBe(0);

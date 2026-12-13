@@ -87,6 +87,16 @@ describe.skipIf(!url)('adaptive quota recovery with a database', () => {
     expect(second.getTime() - first.getTime()).toBeLessThanOrEqual(4.4 * HOUR);
     expect((await backoffState(pool, config()))?.refusals).toBe(2);
   });
+  it('uses the longer of a repeated 403 wait and Retry-After without incrementing quota refusals', async () => {
+    await send('a.tw', start, fetcher(403));
+    const second = await due();
+    await send('b.tw', second, fetcher(403, { 'retry-after': '60' }));
+    expect((await due()).getTime() - second.getTime()).toBeGreaterThanOrEqual(2 * HOUR);
+    const third = await due();
+    await send('c.tw', third, fetcher(403, { 'retry-after': '604800' }));
+    expect(await due()).toEqual(new Date(third.getTime() + 168 * HOUR));
+    expect((await fetchPolicy(pool, config(), third)).recovery).toMatchObject({ consecutive403: 3, refusals: 0, source: 'provider' });
+  });
   it('honors a seven-day provider Retry-After even with the shorter local policy', async () => {
     await send('a.tw', start, fetcher(429, { 'retry-after': '604800' }));
     expect((await due()).toISOString()).toBe('2026-11-17T08:00:00.000Z');

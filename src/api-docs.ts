@@ -458,7 +458,7 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'policy',
         type: 'object',
-        desc: '本機抓取政策（不是已確認的伺服器額度）。reason：disabled、weekly-limit、hourly-limit、request-spacing、recovery-probe-limit、provider-cooldown、waiting-for-month 或 null；resumeAt：最早可恢復時間（不保證伺服器已解除限制）；maxPerRun：當前可送數；initialPending：相容舊模式的首次抓取網域數（月份收集模式為 0）；nextProbeAt：最早可再次探查的時間；hourly：limit、used、remaining（滾動一小時，含所有預留）；minIntervalSeconds：一般請求間隔；recovery：phase、source、providerRetryAt、nextAttemptAt、refusals、successes、requiredSuccesses、intervalMinutes、limit、used、remaining、budgetResumesAt、spacingUntil（null 表示不在恢復階段；恢復探查另受滾動 24 小時上限）；weekly：limit、used、remaining、startsAt、resetsAt（UTC 週一重置，所有預留及送出的請求均計入；auto 模式的 limit、remaining 為 null，代表未設本機固定週上限，仍遵守探查間隔及拒絕退避，不代表伺服器無限額）；waitingForMonth、targetMonth、latestMonth、latestProfileMonth、probeIntervalHours、coolingDownUntil',
+        desc: '本機抓取政策（不是已確認的伺服器額度）。reason：disabled、weekly-limit、hourly-limit、request-spacing、recovery-probe-limit、provider-cooldown、waiting-for-month 或 null；resumeAt：最早可恢復時間（不保證伺服器已解除限制）；maxPerRun：當前可送數；initialPending：相容舊模式的首次抓取網域數（月份收集模式為 0）；nextProbeAt：最早可再次探查的時間；hourly：limit、used、remaining（滾動一小時，含所有預留）；minIntervalSeconds：一般請求間隔；recovery：phase、source、providerRetryAt、nextAttemptAt、refusals（本輪額度拒絕次數）、consecutive403（連續 HTTP 403 次數）、successes、requiredSuccesses、intervalMinutes、limit、used、remaining、budgetResumesAt、spacingUntil（null 表示不在恢復階段；恢復探查另受滾動 24 小時上限）；weekly：limit、used、remaining、startsAt、resetsAt（UTC 週一重置，所有預留及送出的請求均計入；auto 模式的 limit、remaining 為 null，代表未設本機固定週上限，仍遵守探查間隔及拒絕退避，不代表伺服器無限額）；waitingForMonth、targetMonth、latestMonth、latestProfileMonth、probeIntervalHours、coolingDownUntil',
       },
       { name: 'priority', type: 'string[]', desc: '相容舊模式的來源優先序' },
       {

@@ -530,7 +530,7 @@ export async function runOnce(
               JSON.stringify({
                 ...error.responseMeta,
                 retrySource: adaptive?.source ?? (error.retryAt ? 'provider' : 'local-policy'),
-                refusalStreak: adaptive?.refusals ?? null,
+                refusalStreak: status === 403 ? (adaptive?.forbidden ?? null) : (adaptive?.refusals ?? null),
               }),
               send.insertId,
             ],

@@ -18,10 +18,37 @@ export interface BackoffState {
   last_refused_at: Date | null;
 }
 
+// Keep HTTP 403 separate from the quota counter. Include pre-upgrade refusals,
+// excluding the still-pending reservation when deciding the next wait.
+async function forbiddenStreak(pool: Pool, config: RunConfig) {
+  const scope = config.collectorNode ? ' AND node_id=?' : '';
+  const params = config.collectorNode ? [config.collectorNode] : [];
+  const [row] = await rows<{ n: number }>(
+    pool,
+    `SELECT COUNT(*) AS n FROM sends WHERE outcome='refused' AND http_status=403${scope}
+     AND id > COALESCE((SELECT MAX(id) FROM sends WHERE outcome<>'pending'${scope}
+       AND (outcome<>'refused' OR COALESCE(http_status,0)<>403)),0)`,
+    [...params, ...params],
+  );
+  return Number(row.n);
+}
+
 export async function backoffState(pool: Pool, config: RunConfig) {
   if (!config.adaptiveBackoff) return null;
   const db = storage(config);
-  return (await rows<BackoffState>(pool, `SELECT * FROM ${db.table} WHERE ${db.key} = ?`, [db.value]))[0] ?? null;
+  const [state] = await rows<BackoffState>(pool, `SELECT * FROM ${db.table} WHERE ${db.key} = ?`, [db.value]);
+  if (!state) return null;
+  const forbidden = state.phase === 'open' && state.http_status === 403 ? await forbiddenStreak(pool, config) : 0;
+  // Existing 403 rows only stored a flat cooldown. Derive a stable minimum
+  // from the original refusal time, never from the time of a status read.
+  if (forbidden > 1 && state.last_refused_at) {
+    const floor = state.last_refused_at.getTime() + backoffDelay(config, forbidden - 1, () => 0);
+    if (floor > (state.next_attempt_at?.getTime() ?? 0)) {
+      state.next_attempt_at = new Date(floor);
+      state.retry_source = 'local-403-backoff';
+    }
+  }
+  return { ...state, forbidden };
 }
 
 /** Positive jitter never shortens the minimum wait; its sampled result is persisted once. */
@@ -36,10 +63,18 @@ export async function refuseProvider(pool: Pool, config: RunConfig, error: Traff
   const previous = await backoffState(pool, config);
   const refusals = Number(previous?.refusals ?? 0) + (error.status === 429 ? 1 : 0);
   const minimum = at.getTime() + config.cooldownMinutes * 60_000;
-  const until = error.retryAt
-    ? new Date(Math.max(minimum, error.retryAt.getTime()))
-    : new Date(Math.max(minimum, at.getTime() + (error.status === 429 ? backoffDelay(config, refusals) : 0)));
-  const source = error.retryAt ? 'provider' : error.status === 429 ? 'local-backoff' : 'local-refusal';
+  const forbidden = error.status === 403 ? (await forbiddenStreak(pool, config)) + 1 : 0;
+  const delay =
+    forbidden > 1 ? backoffDelay(config, forbidden - 1) : error.status === 429 && !error.retryAt ? backoffDelay(config, refusals) : 0;
+  const until = new Date(Math.max(minimum, error.retryAt?.getTime() ?? 0, at.getTime() + delay));
+  const source =
+    error.retryAt && (forbidden <= 1 || error.retryAt >= until)
+      ? 'provider'
+      : forbidden > 1
+        ? 'local-403-backoff'
+        : error.status === 429
+          ? 'local-backoff'
+          : 'local-refusal';
   await pool.query(
     `INSERT INTO ${db.table} (${db.key},phase,refusals,successes,http_status,retry_source,next_attempt_at,provider_retry_at,last_refused_at,updated_at)
      VALUES (?,'open',?,0,?,?,?,?,?,?) ON DUPLICATE KEY UPDATE phase='open',refusals=VALUES(refusals),successes=0,
@@ -47,7 +82,7 @@ export async function refuseProvider(pool: Pool, config: RunConfig, error: Traff
      provider_retry_at=VALUES(provider_retry_at),last_refused_at=VALUES(last_refused_at),updated_at=VALUES(updated_at)`,
     [db.value, refusals, error.status, source, until, error.retryAt, at, at],
   );
-  return { until, source, refusals };
+  return { until, source, refusals, forbidden };
 }
 
 export async function recoveryAllowance(pool: Pool, config: RunConfig, now: Date) {
@@ -62,6 +97,7 @@ export async function recoveryAllowance(pool: Pool, config: RunConfig, now: Date
   return {
     phase: state.phase,
     refusals: Number(state.refusals),
+    consecutive403: state.forbidden,
     successes: Number(state.successes),
     requiredSuccesses: config.recoverySuccesses,
     source: state.retry_source,
