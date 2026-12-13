@@ -39,15 +39,8 @@ export async function backoffState(pool: Pool, config: RunConfig) {
   const [state] = await rows<BackoffState>(pool, `SELECT * FROM ${db.table} WHERE ${db.key} = ?`, [db.value]);
   if (!state) return null;
   const forbidden = state.phase === 'open' && state.http_status === 403 ? await forbiddenStreak(pool, config) : 0;
-  // Existing 403 rows only stored a flat cooldown. Derive a stable minimum
-  // from the original refusal time, never from the time of a status read.
-  if (forbidden > 1 && state.last_refused_at) {
-    const floor = state.last_refused_at.getTime() + backoffDelay(config, forbidden - 1, () => 0);
-    if (floor > (state.next_attempt_at?.getTime() ?? 0)) {
-      state.next_attempt_at = new Date(floor);
-      state.retry_source = 'local-403-backoff';
-    }
-  }
+  // An older refusal already has an agreed deadline. Do not retroactively
+  // turn it into a day-long hold on deployment or on a status read.
   return { ...state, forbidden };
 }
 
@@ -55,6 +48,14 @@ export async function backoffState(pool: Pool, config: RunConfig) {
 export function backoffDelay(config: RunConfig, refusals: number, random = Math.random) {
   const hours = Math.min(config.backoffMaxHours, config.backoffBaseHours * 2 ** Math.min(30, Math.max(0, refusals - 1)));
   return Math.round(hours * HOUR * (1 + Math.max(0, Math.min(1, random())) * 0.1));
+}
+
+/** Spread persistent 403 probes over the existing rolling budget. A full
+ * budget still blocks dispatch independently, as does a later Retry-After. */
+export function forbiddenDelay(config: RunConfig, count: number, random = Math.random) {
+  if (count < 2) return 0;
+  const interval = Math.ceil((24 * HOUR) / config.recoveryDailyBudget);
+  return Math.min(interval, backoffDelay(config, count - 1, random));
 }
 
 /** Called under the runner's shared database lock, before recording the domain's cooldown. */
@@ -65,7 +66,7 @@ export async function refuseProvider(pool: Pool, config: RunConfig, error: Traff
   const minimum = at.getTime() + config.cooldownMinutes * 60_000;
   const forbidden = error.status === 403 ? (await forbiddenStreak(pool, config)) + 1 : 0;
   const delay =
-    forbidden > 1 ? backoffDelay(config, forbidden - 1) : error.status === 429 && !error.retryAt ? backoffDelay(config, refusals) : 0;
+    error.status === 403 ? forbiddenDelay(config, forbidden) : error.status === 429 && !error.retryAt ? backoffDelay(config, refusals) : 0;
   const until = new Date(Math.max(minimum, error.retryAt?.getTime() ?? 0, at.getTime() + delay));
   const source =
     error.retryAt && (forbidden <= 1 || error.retryAt >= until)

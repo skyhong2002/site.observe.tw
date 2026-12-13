@@ -92,13 +92,15 @@ export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(
   const disabled = config.budget === 0 || config.weeklyBudget === 0 || config.hourlyBudget === 0;
   const reason = disabled
     ? 'disabled'
-    : cooling
-      ? 'provider-cooldown'
-      : remaining === 0
-        ? 'weekly-limit'
-        : hourlyRemaining === 0
-          ? 'hourly-limit'
-          : (holds.at(0)?.reason ?? null);
+    : holds[0]?.reason === 'recovery-probe-limit'
+      ? 'recovery-probe-limit'
+      : cooling
+        ? 'provider-cooldown'
+        : remaining === 0
+          ? 'weekly-limit'
+          : hourlyRemaining === 0
+            ? 'hourly-limit'
+            : (holds.at(0)?.reason ?? null);
   return {
     reason,
     rateExperiment: rate.experiment,

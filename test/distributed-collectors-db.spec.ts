@@ -118,7 +118,7 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect((await fetchPolicy(pool, node, next)).recovery).toMatchObject({ consecutive403: 0, phase: 'recovering', successes: 1 });
     expect(await rows(pool, 'SELECT domain FROM traffic_months')).toHaveLength(1);
   });
-  it('applies the 403 delay to old records without changing them or counting other nodes', async () => {
+  it('preserves the original 403 deadline and rolling budget across upgrades without counting other nodes', async () => {
     for (const name of ['local', 'node-a']) {
       await pool.query("INSERT INTO sends(domain,at,outcome,http_status,node_id) VALUES ('a.tw',?,'ok',200,?)", [at, name]);
       await pool.query('INSERT INTO sends(domain,at,outcome,http_status,node_id) VALUES ?', [
@@ -130,13 +130,24 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
       );
     }
     await pool.query('INSERT INTO runs(started_at,finished_at,budget) VALUES (?,?,1)', [at, at]);
+    for (const name of ['local', 'node-a']) {
+      await pool.query('UPDATE sends SET recovery_probe=1 WHERE node_id=? ORDER BY id DESC LIMIT 5', [name]);
+    }
     const before = await rows(pool, 'SELECT * FROM collector_backoff');
-    const state = await serviceStatus(pool, base(), new Date(at.getTime() + 3600000));
-    expect(state.policy.recovery).toMatchObject({ consecutive403: 25, refusals: 0, source: 'local-403-backoff' });
+    const state = await serviceStatus(pool, base(), new Date(at.getTime() + 60000));
+    expect(state.policy.reason).toBe('recovery-probe-limit');
+    expect(state.policy.recovery).toMatchObject({
+      consecutive403: 25,
+      refusals: 0,
+      source: 'local-refusal',
+      used: 5,
+      nextAttemptAt: new Date(at.getTime() + 50 * 60000).toISOString(),
+    });
     expect(state.policy.resumeAt).toBe(new Date(at.getTime() + 86400000).toISOString());
     const $ = load(statusPage(state));
     expect($('.status-current').text()).toContain('持續拒絕 · HTTP 403');
-    expect($('[data-node="local"]').text()).toContain('連續 25 次 HTTP 403');
+    expect($('[data-node="local"]').text()).toContain('連續 25 次 HTTP 403 · 24 小時重試 5 / 5');
+    expect($('.status-current').text()).toContain('重試名額');
     expect(await rows(pool, 'SELECT * FROM collector_backoff')).toEqual(before);
     expect(await rows(pool, 'SELECT id FROM sends')).toHaveLength(52);
   });

@@ -1617,7 +1617,10 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     : policy.reason !== 'disabled' && (recovery?.consecutive403 ?? 0) > 1;
   const distributedLabel = automatic.length ? '各節點獨立排程' : '派工限制待檢視';
   const explanation = repeated403
-    ? 'Similarweb 連續回傳 HTTP 403，拒絕原因未確認。系統已延長重試間隔，下方列出最早可重試時間，實際恢復時間未知。'
+    ? 'Similarweb 連續回傳 HTTP 403，拒絕原因未確認。' +
+      (policy.reason === 'recovery-probe-limit'
+        ? '最快可重試的節點已用完本站近 24 小時的重試名額。下方為最早可重試時間，實際恢復時間未知。'
+        : '下方列出本站最早可重試時間，實際恢復時間未知。')
     : distributed
       ? '各來源依自己的頻率、退避與恢復驗證執行；重新開始時間見各節點。'
       : policyMessage;
@@ -1628,7 +1631,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       ? ` <a href="${collectionHref}&amp;state=missing&amp;priority=2">查看可補登的 ${core.total - core.complete} 個核心網站</a>`
       : '';
   const hero = `<section class="status-panel status-current" aria-labelledby="sw-heading">
-    <header class="status-heading"><h2 id="sw-heading">${icon('activity')}Similarweb 流量</h2><span class="status-badge${policy.reason === 'provider-cooldown' && recovery?.source !== 'local-recovery' ? ' warning' : ''}">${icon(policy.reason === 'disabled' ? 'pause' : policy.reason || isRecovery ? 'clock' : 'activity')}${repeated403 ? '持續拒絕 · HTTP 403' : distributed ? distributedLabel : stateLabel}</span></header>
+    <header class="status-heading"><h2 id="sw-heading">${icon('activity')}Similarweb 流量</h2><span class="status-badge${repeated403 || (policy.reason === 'provider-cooldown' && recovery?.source !== 'local-recovery') ? ' warning' : ''}">${icon(policy.reason === 'disabled' ? 'pause' : policy.reason || isRecovery ? 'clock' : 'activity')}${repeated403 ? '持續拒絕 · HTTP 403' : distributed ? distributedLabel : stateLabel}</span></header>
     <p class="status-explanation">${explanation}${manualLink}</p>
     <div class="status-next"><span>${icon('clock')}下次最早可送出</span><strong>${distributed ? (earliestSource ? tw(earliestSource) : '待檢視，尚無確定重啟時間') : policy.reason === 'disabled' ? '已暫停' : nextAt ? tw(nextAt) : status.due ? '由排程安排' : '目前無待抓網域'}</strong></div>
     <p class="status-caption">最近請求／預留 ${time(activity.similarweb.lastRequestAt)} · 時間為台北時間</p>
@@ -1703,6 +1706,10 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
           : p?.recovery?.phase === 'recovering'
             ? '恢復觀察中'
             : '拒絕後冷卻 · 到時自動恢復驗證';
+      const probeNote =
+        p?.reason === 'recovery-probe-limit' && p.recovery
+          ? `${forbidden > 1 ? '連續 ' + forbidden + ' 次 HTTP 403 · ' : ''}24 小時重試 ${p.recovery.used} / ${p.recovery.limit}`
+          : null;
       const detailId = 'node-detail-' + index;
       const outcome =
         last?.outcome === 'ok'
@@ -1716,7 +1723,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
                 : '錯誤';
       return `<tbody data-node-group="${html(node.id)}"><tr class="status-node ns-row" data-node="${html(node.id)}"><th scope="row" class="ns-node"><span class="ns-name"><i class="ns-dot"></i>${node.id === 'local' ? '本機 local' : html(node.id)}</span><small class="ns-small">${node.online ? '在線' : '離線'}</small></th>
     <td><span class="ns-number">${hourly} 次 / 小時</span><small class="ns-small">至少間隔 ${Math.floor(interval / 60)} 分 ${interval % 60} 秒</small></td>
-    <td><span class="${s?.reviewRequired ? 'ns-warning' : 'ns-number'}">${start}</span><small class="ns-small">${pending ? '任務執行中' : !node.online ? '待節點連線後抓取' : s?.automaticRestart ? (p?.reason === 'provider-cooldown' ? cooldownNote : p?.reason === 'request-spacing' ? '正常間隔 · 自動排程' : '最早允許，自動依此節點排程') : s?.notBeforeAt ? '最早等待至 ' + nodeTime(s.notBeforeAt) : '重新開始時間待確認'}</small></td>
+    <td><span class="${s?.reviewRequired ? 'ns-warning' : 'ns-number'}">${start}</span><small class="ns-small">${pending ? '任務執行中' : !node.online ? '待節點連線後抓取' : s?.automaticRestart ? (probeNote ?? (p?.reason === 'provider-cooldown' ? cooldownNote : p?.reason === 'request-spacing' ? '正常間隔 · 自動排程' : '最早允許，自動依此節點排程')) : s?.notBeforeAt ? '最早等待至 ' + nodeTime(s.notBeforeAt) : '重新開始時間待確認'}</small></td>
     <td class="ns-domain">${nextDomain ? '<a href="/site/' + html(nextDomain) + '/">' + html(nextDomain) + '</a>' : '<span class="ns-muted">等待派工</span>'}<small class="ns-small">${pending ? '已預留任務' : nextDomain ? '預計抓取' : '目前無可預估網域'}</small></td>
     <td class="num ns-total">${node.last24h.successfulRequests}</td><td class="ns-more"><button class="ns-expand" type="button" aria-label="展開 ${html(node.id)} 詳細資訊" aria-controls="${detailId}" aria-expanded="false">＋</button></td></tr>
     <tr id="${detailId}" class="ns-detail" hidden><td colspan="6"><div class="ns-detail-grid"><div>最近實際任務<b>${last ? '<a href="/site/' + html(last.domain) + '/">' + html(last.domain) + '</a>' : '尚無任務'}</b>${last ? time(last.requestedAt) + ' · ' + outcome + ' · HTTP ' + last.httpStatus : ''}<br>最近回報 ${time(node.lastSeenAt)}</div>
