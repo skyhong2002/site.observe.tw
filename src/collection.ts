@@ -1,4 +1,4 @@
-import { communityProfile, loadCommunity } from './contributor.ts';
+import { communityProfile, isPanel, loadCommunity } from './contributor.ts';
 import { latestCruxRanks } from './crux.ts';
 import { type Pool, rows } from './db.ts';
 import { collectorControl } from './distributed-collectors.ts';
@@ -261,7 +261,12 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
         hasManual: !!hand,
         hasCommunity: !!contribution,
         communityProvenance: contribution
-          ? { sourceNode: contribution.sourceNode, fetchedAt: contribution.fetchedAt, payloadHash: contribution.payloadHash }
+          ? {
+              ...(isPanel(contribution) ? { manualPanel: true } : {}),
+              sourceNode: contribution.sourceNode,
+              fetchedAt: contribution.fetchedAt,
+              payloadHash: contribution.payloadHash,
+            }
           : null,
         automaticVisitsAt: trafficAt.get(domain) ?? null,
         automaticProfileAt: profileAt.get(domain) ?? null,

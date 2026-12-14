@@ -151,6 +151,32 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
       await app.close();
     }
   });
+  it('accepts manual panel observations without reporting automatic recovery or publication', async () => {
+    const app = buildApp(pool, { login: null, logger: false });
+    try {
+      const headers = { authorization: `Bearer ${signContributorToken('fixture')}` };
+      const panel = createContributorPayload({
+        ...contribution(),
+        sourceVersion: 'manual-panel-v1',
+        responseStatus: 0,
+        payload: { visits: 50100, bounceRate: 0.4691, pagesPerVisit: 1.76, timeOnSite: 19 },
+      });
+      const post = () => app.inject({ method: 'POST', url: '/api/v1/contributors/upload', headers, payload: panel });
+      expect((await post()).json()).toMatchObject({ accepted: 1, results: [{ ok: true, duplicate: false }] });
+      expect((await post()).json()).toMatchObject({ accepted: 1, results: [{ ok: true, duplicate: true }] });
+      expect(await rows(pool, 'SELECT id FROM sends')).toHaveLength(0);
+      expect(await rows(pool, 'SELECT * FROM traffic_months')).toHaveLength(0);
+      expect((await loadCommunity(pool))[0]).toMatchObject({ sourceVersion: 'manual-panel-v1', responseStatus: 0 });
+      expect(
+        (await loadCollection(pool, config(), month)).entries.find((e) => e.domain === 'example.com')?.communityProvenance?.manualPanel,
+      ).toBe(true);
+      expect(await fetchPolicy(pool, config())).toMatchObject({ latestProfileMonth: null });
+      await saveContributorPayload(pool, contribution('example.com', 'other'));
+      expect((await loadCommunity(pool))[0].sourceNode).toBe('other');
+    } finally {
+      await app.close();
+    }
+  });
   it('returns partial batch results, rejects secret fields without storing them, and rejects an expired token', async () => {
     const app = buildApp(pool, { login: null, logger: false });
     try {

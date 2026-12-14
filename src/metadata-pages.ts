@@ -206,6 +206,13 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
 <form id="manual-month-picker" class="manual-month-picker" method="get" action="/site/${html(site.domain)}/manual/">
 <label for="manual-other-month">其他月份</label><input id="manual-other-month" type="month" name="month" min="2000-01" max="${latestMonth.slice(0, 4)}-${latestMonth.slice(4)}" value="${validManualMonth(month) ? `${month.slice(0, 4)}-${month.slice(4)}` : ''}" required><button type="submit" class="quiet">切換月份</button>
 </form>
+<details class="panel-paste">
+<summary>貼上 Similarweb 擴充功能文字</summary>
+<label for="panel-text">從英文版面板的網域複製到 Avg. Visit Duration 的數值，包含 All Traffic 與月份。</label>
+<textarea id="panel-text" rows="4" maxlength="32768" autocomplete="off" spellcheck="false" placeholder="例如 ${html(site.domain)}、Visits Over Time、All Traffic…"></textarea>
+<p class="note" id="panel-preview" role="status" aria-live="polite">只在本機解析。造訪量為面板顯示的概數，僅填入空白欄位。</p>
+<button type="button" class="quiet" id="panel-apply" disabled>填入空白欄位</button>
+</details>
 <div class="manual-columns">
 <section id="manual-import" class="manual-import" data-domain="${html(site.domain)}" aria-labelledby="manual-import-heading">
 <div class="ocr-upload" data-dropzone><div><h3 id="manual-import-heading">原始截圖</h3><p class="note">同一網站、同一月份 · 可一次多選，最多 4 張</p></div><label class="ocr-choose" for="manual-screenshots">＋ 加入截圖（可多選）</label><input type="file" id="manual-screenshots" aria-label="加入截圖" accept="image/png,image/jpeg,image/webp" multiple></div>

@@ -310,3 +310,31 @@ it.skipIf(!available)(
   },
   120000,
 );
+
+it.skipIf(!available)('previews a matching panel locally, preserving edits and keeping raw text out of drafts', async () => {
+  await run(async (page) => {
+    const raw =
+      's3.com.tw Similarweb platform Visits Over Time All Traffic Oct 2026 Sep Oct Bounce Rate 47.31% Pages per Visit 2.49 Monthly Visits 234.9K Avg. Visit Duration 00:01:09';
+    await page.locator('.panel-paste summary').click();
+    const input = page.locator('#panel-text'),
+      apply = page.locator('#panel-apply');
+    await page.locator('#manual-pages').fill('4.9');
+    await input.fill(raw.replace('s3.com.tw', 'elsewhere.com'));
+    expect(await apply.isDisabled()).toBe(true);
+    await input.fill(raw);
+    expect(await page.locator('#manual-visits').inputValue()).toBe('');
+    await page.locator('#manual-month').selectOption('202609');
+    expect(await apply.isDisabled()).toBe(true);
+    await page.locator('#manual-month').selectOption('202610');
+    await apply.click();
+    expect(await page.locator('#manual-pages').inputValue()).toBe('4.9');
+    expect(await page.locator('#manual-duration').inputValue()).toBe('00:01:09');
+    expect(await page.locator('#manual-bounce').inputValue()).toBe('47.31');
+    expect(await page.locator('#manual-visits').inputValue()).toBe('234.9K');
+    expect(await page.evaluate(() => JSON.stringify(sessionStorage))).not.toContain('Visits Over Time');
+    await page.setViewportSize({ width: 390, height: 840 });
+    expect(await page.evaluate('document.documentElement.scrollWidth <= 390')).toBe(true);
+    await page.reload();
+    expect(await page.locator('#manual-visits').inputValue()).toBe('234.9K');
+  });
+});

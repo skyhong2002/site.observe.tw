@@ -1,3 +1,4 @@
+import { parseExtensionPanel } from './extension-panel.js';
 import {
   mergeScreenshots,
   parseScreenshot,
@@ -941,3 +942,48 @@ async function runRecognition(uploadNotes = []) {
   }
 }
 renderFiles();
+
+const panelText = document.getElementById('panel-text');
+const panelPreview = document.getElementById('panel-preview');
+const panelApply = document.getElementById('panel-apply');
+function previewPanel() {
+  panelApply.disabled = true;
+  if (!panelText.value.trim()) {
+    panelPreview.textContent = '只在本機解析。造訪量為面板顯示的概數，僅填入空白欄位。';
+    return;
+  }
+  try {
+    const result = parseExtensionPanel(panelText.value, host.dataset.domain, month.value);
+    const { visits, bounce, pages, duration } = result.fields;
+    panelPreview.textContent = [
+      result.domain,
+      result.month,
+      '約 ' + visits + ' 次造訪',
+      '跳出率 ' + bounce + '%',
+      pages + ' 頁',
+      duration,
+    ].join(' · ');
+    panelApply.disabled = false;
+    return result;
+  } catch (error) {
+    panelPreview.textContent = error.message;
+  }
+}
+panelText.addEventListener('input', previewPanel);
+month.addEventListener('change', previewPanel);
+panelApply.addEventListener('click', () => {
+  const result = previewPanel();
+  if (!result) return;
+  let count = 0;
+  for (const [key, value] of Object.entries(result.fields)) {
+    const control = form.elements.namedItem(key);
+    if (control.value !== '') continue;
+    control.value = value;
+    control.dispatchEvent(new Event('input', { bubbles: true }));
+    count++;
+  }
+  panelPreview.textContent = count
+    ? '已填入 ' + count + ' 欄，保留原有數值。請核對後按「儲存此月份」。'
+    : '四個欄位都已有內容，未變更表單。';
+  panelApply.disabled = true;
+});

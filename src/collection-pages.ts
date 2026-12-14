@@ -83,7 +83,7 @@ function sourceCell(e: CollectionEntry) {
     e.automaticProfileAt ? `<div>自動組成：${stamp(e.automaticProfileAt)}</div>` : '',
     e.manualUpdatedAt ? `<div>人工補登：${stamp(e.manualUpdatedAt)}</div>` : '',
     e.communityProvenance
-      ? `<div>可信社群 ${html(e.communityProvenance.sourceNode)}：${stamp(e.communityProvenance.fetchedAt)} <a href="/api/v1/contributors/${html(e.domain)}?month=${e.month}">來源</a></div>`
+      ? `<div>可信社群 ${html(e.communityProvenance.sourceNode)}${e.communityProvenance.manualPanel ? '（面板人工補登，概數）' : ''}：${stamp(e.communityProvenance.fetchedAt)} <a href="/api/v1/contributors/${html(e.domain)}?month=${e.month}">來源</a></div>`
       : '',
   ].join('');
   return `<details class="collection-source"><summary><span class="collection-source-label ${e.hasManual ? 'has-manual' : ''}">${glyph(kind)}${label}</span></summary>${details || '<div>更新時間未記錄。</div>'}</details>`;

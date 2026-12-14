@@ -510,7 +510,7 @@ export const ENDPOINTS: Endpoint[] = [
     path: '/api/v1/contributors/upload',
     summary: '提交社群節點觀察紀錄',
     detail:
-      '需要維護者簽發的 15 分鐘 Bearer token。單筆或最多 100 筆陣列，整個 request 最多 1 MiB，每個 payload 最多 256 KiB；節點每分鐘 30 次。造訪量為整數次（不是百萬）。不接受 Cookie、裝置 ID、headers 或任何額外欄位。只接受已追蹤網域。2xx 來源必須有正整數 visits；失敗來源必須是空 payload。批次部分成功回 207，每筆有 ok/error；全成功 201。重送冪等。',
+      '需使用節點金鑰或維護者簽發的 15 分鐘 Bearer token。單筆或最多 100 筆陣列，整個 request 最多 1 MiB，每個 payload 最多 256 KiB；節點每分鐘 30 次。造訪量為整數次（不是百萬）。不接受 Cookie、裝置 ID、headers 或任何額外欄位。只接受已追蹤網域。2xx 來源必須有正整數 visits；失敗來源必須是空 payload。人工面板使用 manual-panel-v1 與狀態 0，僅在沒有可信的成功觀察時採用。批次部分成功回 207，每筆有 ok/error；全成功 201。重送冪等。',
     params: [],
     example: '/api/v1/contributors/upload',
     type: 'application/json',
@@ -526,7 +526,7 @@ export const ENDPOINTS: Endpoint[] = [
     path: '/api/v1/contributors/{domain}',
     summary: '查詢社群節點觀測與 canonical 選擇',
     detail:
-      '只讀已保存的 contributor provenance；所有來源列都保留，canonical 依來源信任、欄位完整度與抓取時間決定。上傳需短期 token，不會由此端點觸發上游請求。',
+      '只讀已保存的 contributor provenance；所有來源列都保留，canonical 依來源信任、欄位完整度與抓取時間決定。本端點不會觸發上游請求。',
     params: [
       { name: 'domain', in: 'path', type: 'string', desc: '網域，例如 example.com', required: true },
       { name: 'month', in: 'query', type: 'string (YYYYMM)', desc: '只看指定月份' },
@@ -646,7 +646,9 @@ export const openApi = (origin: string) => ({
   },
   servers: [{ url: origin }],
   components: {
-    securitySchemes: { contributorToken: { type: 'http', scheme: 'bearer', description: 'Node-bound HMAC token, valid for 15 minutes' } },
+    securitySchemes: {
+      contributorToken: { type: 'http', scheme: 'bearer', description: 'Node key or node-bound HMAC token valid for 15 minutes' },
+    },
     schemas: {
       ContributorObservation: {
         type: 'object',
@@ -670,7 +672,10 @@ export const openApi = (origin: string) => ({
           sourceNode: { type: 'string', maxLength: 64 },
           sourceVersion: { type: 'string', maxLength: 64 },
           schemaVersion: { const: 1 },
-          responseStatus: { type: 'integer', minimum: 100, maximum: 599 },
+          responseStatus: {
+            oneOf: [{ type: 'integer', minimum: 100, maximum: 599 }, { const: 0 }],
+            description: '0 only for manual-panel-v1, without an HTTP response',
+          },
           fields: { type: 'array', items: { type: 'string' } },
           payloadHash: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           payload: {

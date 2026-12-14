@@ -1560,7 +1560,8 @@ export function buildApp(
       domain,
       month: month ?? null,
       enabled: communityEnabled(),
-      selection: 'trusted positive score, field count, freshest, stable node/hash; automatic > manual > community > sheet',
+      selection:
+        'trusted observations first, manual panels as fallback, trust score, field count, freshest, stable node/hash; automatic > manual > community > sheet',
       trust: Object.fromEntries([...new Set(observations.map((r) => r.sourceNode))].map((node) => [node, contributorTrust()[node] ?? 0])),
       canonical,
       decisions: Object.fromEntries(
