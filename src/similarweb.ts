@@ -161,15 +161,14 @@ export function retryAfter(value: string | null, now: Date): Date | null {
 }
 
 /**
- * CloudFront answers 403 unless the request looks like the extension's own call:
- * a browser user agent plus the extension origin and version headers (verified 2026-10-10).
+ * Keep this request contract aligned with the current public extension. The
+ * extension sends only these headers for the data request. In particular, an
+ * invented browser origin or user agent can trigger CloudFront rejection.
  */
+const extensionVersion = process.env.SITE_SIMILARWEB_EXTENSION_VERSION || '6.12.27';
 export const extensionHeaders = {
-  accept: 'application/json',
   'content-type': 'application/json',
-  'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
-  origin: 'chrome-extension://hoklmmgfnpapgjgcpechhaamimifchmp',
-  'x-extension-version': '6.12.26',
+  'x-extension-version': extensionVersion,
 };
 
 /**

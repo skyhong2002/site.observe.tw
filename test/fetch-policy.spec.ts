@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { utcWeek } from '../src/fetch-policy.ts';
 import { runConfig } from '../src/scheduler.ts';
-import { requestSimilarweb, responseMetadata, retryAfter, TrafficFetchError } from '../src/similarweb.ts';
+import { extensionHeaders, requestSimilarweb, responseMetadata, retryAfter, TrafficFetchError } from '../src/similarweb.ts';
 
 describe('Similarweb request policy', () => {
   it('resets on UTC Monday, including year boundaries and Taipei Monday morning', () => {
@@ -46,6 +46,21 @@ describe('Similarweb request policy', () => {
     });
     const refused = (async () => new Response('', { status: 429 })) as typeof fetch;
     await expect(requestSimilarweb('example.com', refused, now)).rejects.toBeInstanceOf(TrafficFetchError);
+  });
+
+  it('uses the current extension data-request headers without browser-only headers', async () => {
+    let init: RequestInit | undefined;
+    const request = (async (_input: string | URL | Request, requestInit?: RequestInit) => {
+      init = requestInit;
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch;
+    await requestSimilarweb('example.com', request, new Date('2026-12-19T00:00:00Z'));
+    expect(extensionHeaders).toEqual({ 'content-type': 'application/json', 'x-extension-version': '6.12.27' });
+    expect(init?.headers).toMatchObject(extensionHeaders);
+    expect(init?.headers).not.toHaveProperty('accept');
+    expect(init?.headers).not.toHaveProperty('origin');
+    expect(init?.headers).not.toHaveProperty('user-agent');
+    expect(init?.headers).toHaveProperty('x-sw-ctx');
   });
 
   it('keeps only safe CloudFront diagnostics and never captures body or request identifiers', () => {
