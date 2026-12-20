@@ -49,6 +49,12 @@ const [id, domain, sourceVersion] = process.argv.slice(2);
 if (!/^[1-9]\d{0,15}$/.test(id) || existsSync('/state/' + id + '.job.json')) throw Error('Check job');
 const reply = JSON.parse(readFileSync('/state/responses/' + id + '.json', 'utf8'));
 if (reply.requestId !== id || reply.domain !== domain || !domain.startsWith('xvfb:')) throw Error('Check reply');
+if (!/^[a-zA-Z0-9._+-]{1,64}$/.test(sourceVersion) || !Number.isFinite(Date.parse(reply.fetchedAt)) ||
+    typeof reply.fetchedAt !== 'string' || typeof reply.body !== 'string' ||
+    !Number.isInteger(reply.status) || reply.status < 200 || reply.status > 599 ||
+    !reply.headers || typeof reply.headers !== 'object' || Array.isArray(reply.headers) ||
+    Object.keys(reply.headers).length > 20 || Object.entries(reply.headers).some(([k,v]) =>
+      !/^[a-z0-9-]{1,64}$/.test(k) || typeof v !== 'string' || v.length > 256)) throw Error('Check protocol');
 decodePanel(reply, sourceVersion);
 const file = '/state/' + id + '.outbox.json';
 writeFileSync(file + '.restore', JSON.stringify({ sourceVersion, reply }), { flag: 'wx', mode: 0o600 });
