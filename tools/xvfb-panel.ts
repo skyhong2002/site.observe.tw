@@ -9,6 +9,19 @@ const id = 'hoklmmgfnpapgjgcpechhaamimifchmp';
 const origin = 'chrome-extension://' + id;
 const extension = resolve('extension');
 
+export async function preparePanelTab(context: BrowserContext, target: string) {
+  const page = await context.newPage();
+  const tabSession = await context.newCDPSession(page);
+  await tabSession.send('Network.enable');
+  await tabSession.send('Network.setBypassServiceWorker', { bypass: true });
+  // The extension needs only a tab URL. Do not execute publisher content, follow
+  // redirects, or filter the extension's own feature configuration and quota requests.
+  await page.route(target, (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Panel</title><link rel="icon" href="data:,">' }),
+  );
+  return page;
+}
+
 export async function openPanel(context: BrowserContext, domain: string, permit: () => Promise<string>): Promise<PanelReply> {
   const cdp = await context.browser()!.newBrowserCDPSession();
   const workerUrl = origin + '/background/background.js';
@@ -16,15 +29,8 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
     await context.waitForEvent('serviceworker', { predicate: (w) => w.url() === workerUrl, timeout: 10000 });
   const info = (await cdp.send('Extensions.getExtensions')).extensions.find((e) => e.id === id && e.enabled);
   if (!info || info.path !== extension || info.version !== PANEL_VERSION) throw Error('Unexpected extension');
-  const page = await context.newPage();
-  const tabSession = await context.newCDPSession(page);
-  await tabSession.send('Network.setBypassServiceWorker', { bypass: true });
-  // The extension needs only a tab URL. Do not execute publisher content, follow
-  // redirects, or filter the extension's own feature configuration and quota requests.
   const target = 'https://' + domain + '/';
-  await page.route(target, (route) =>
-    route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Panel</title><link rel="icon" href="data:,">' }),
-  );
+  const page = await preparePanelTab(context, target);
   const result: PanelReply = { status: null, retryAt: null, summary: '' };
   context.on('response', (response) => {
     const url = new URL(response.url());
