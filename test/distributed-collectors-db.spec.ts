@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { load } from 'cheerio';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { continueCollectorDispatch } from '../src/collector-continuation.ts';
@@ -5,10 +6,12 @@ import { collectorForecastStatus } from '../src/collector-forecast.ts';
 import { collectorSchedule } from '../src/collector-schedule.ts';
 import { reviewLegacyScope } from '../src/collector-scope-review.ts';
 import { claimContributorJob } from '../src/contributor-jobs.ts';
+import { expirePendingSends, recoverContributorRefusals } from '../src/contributor-recovery.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
 import { advanceCollectorMode, collectorGate, collectorPermit, distributedStatus, reserveDomain } from '../src/distributed-collectors.ts';
 import { fetchPolicy } from '../src/fetch-policy.ts';
 import { statusPage } from '../src/pages.ts';
+import { encodePanel, PANEL_AGENT } from '../src/panel-wire.ts';
 import { backoffState, finishRecovery, refuseProvider } from '../src/provider-backoff.ts';
 import { loadCandidates, runConfig, runOnce } from '../src/scheduler.ts';
 import { TrafficFetchError } from '../src/similarweb.ts';
@@ -105,6 +108,80 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(await rows(pool, 'SELECT attempts FROM collection_domains WHERE attempts>0')).toEqual([]);
     expect(await rows(pool, 'SELECT * FROM fetch_state')).toEqual([]);
     expect(request).not.toHaveBeenCalled();
+  });
+  it('keeps another node eligible after a browser error but deduplicates an accepted panel globally', async () => {
+    await pool.query(
+      `INSERT INTO sends (node_id,domain,target_month,at,outcome,response_meta)
+      VALUES ('node-a','a.tw','202610',?,'error','{"httpClient":"xvfb"}'),
+             ('node-a','b.tw','202610',?,'ok','{"httpClient":"xvfb"}')`,
+      [at, at],
+    );
+    const panelReader = vi.fn(async (_dir: string, domain: string) => ({ status: 200, retryAt: null, summary: summary(domain) }));
+    expect(await runOnce(pool, { config: { ...panelConfig(), xvfbContributors: true }, now: () => at, panelReader })).toMatchObject({
+      due: 1,
+      sent: 1,
+      ok: 1,
+    });
+    expect(panelReader.mock.calls[0][1]).toBe('a.tw');
+  });
+  it('releases only a confirmed lost result and retains the charge and any delivered reply', async () => {
+    const old = new Date(Date.now() - 3600000);
+    await pool.query(
+      `INSERT INTO sends (id,node_id,domain,at,outcome,permit_at,response_meta)
+       VALUES (101,'node-a','a.tw',?,'error',?,'{"httpClient":"xvfb"}'),(102,'node-a','b.tw',?,'error',?,'{"httpClient":"xvfb"}')`,
+      [old, old, old, old],
+    );
+    await pool.query(
+      `INSERT INTO contributor_jobs (send_id,source_node,domain,created_at,expires_at,claimed_at)
+       SELECT id,node_id,CONCAT('xvfb:',domain),at,at,at FROM sends`,
+    );
+    await pool.query(`UPDATE contributor_jobs SET result='{"reply":{"status":403}}',completed_at=? WHERE send_id=102`, [old]);
+    const now = new Date();
+    expect(await reserveDomain(pool, 'local', ['a.tw'], now)).toBeNull();
+    const sql = await readFile(new URL('../tools/reconcile-lost-panel.sql', import.meta.url), 'utf8');
+    for (const id of [102, 101]) await pool.query(`SET @lost_node='node-a',@lost_send_id=?;\n${sql}`, [id]);
+    expect(await reserveDomain(pool, 'local', ['a.tw'], now)).toBe('a.tw');
+    expect(await reserveDomain(pool, 'local', ['b.tw'], now)).toBeNull();
+    expect(await rows(pool, "SELECT id FROM sends WHERE permit_at IS NOT NULL AND outcome='error' ORDER BY id")).toEqual([
+      { id: 101 },
+      { id: 102 },
+    ]);
+  });
+  it('expires failed starts but holds permitted panels through late refusal replay on the original node', async () => {
+    const now = new Date();
+    const old = new Date(now.getTime() - 3600000);
+    await pool.query(
+      `INSERT INTO sends (id,node_id,domain,target_month,at,outcome,permit_at,response_meta)
+      VALUES (101,'node-a','a.tw','202610',?,'pending',NULL,'{"httpClient":"xvfb"}'),
+             (102,'node-a','b.tw','202610',?,'pending',?,'{"httpClient":"xvfb"}')`,
+      [old, old, old],
+    );
+    await pool.query('INSERT INTO collector_claims (domain,node_id,send_id,until_at) SELECT domain,node_id,id,at FROM sends');
+    await pool.query(
+      "INSERT INTO contributor_jobs (send_id,source_node,domain,created_at,expires_at,claimed_at) VALUES (102,'node-a','xvfb:b.tw',?,?,?)",
+      [old, old, old],
+    );
+    await expirePendingSends(pool);
+    expect(await reserveDomain(pool, 'local', ['a.tw'], now)).toBe('a.tw');
+    expect(await reserveDomain(pool, 'local', ['b.tw'], now)).toBeNull();
+    const reply = {
+      domain: 'xvfb:b.tw',
+      requestId: '102',
+      fetchedAt: old.toISOString(),
+      ...encodePanel({ status: 403, summary: '', retryAt: null }),
+    };
+    await pool.query('UPDATE contributor_jobs SET result=?,completed_at=? WHERE send_id=102', [
+      JSON.stringify({ sourceVersion: PANEL_AGENT + 'test', reply }),
+      now,
+    ]);
+    expect(await reserveDomain(pool, 'local', ['b.tw'], now)).toBeNull();
+    await pool.query("UPDATE collector_claims SET node_id='local',send_id=NULL WHERE domain='b.tw'");
+    await recoverContributorRefusals(pool, base(), now);
+    expect(await rows(pool, "SELECT node_id,affinity,send_id FROM collector_claims WHERE domain='b.tw'")).toEqual([
+      { node_id: 'node-a', affinity: 1, send_id: 102 },
+    ]);
+    expect(await reserveDomain(pool, 'local', ['b.tw'], new Date(now.getTime() + 86400000))).toBeNull();
+    expect(await rows(pool, 'SELECT outcome FROM sends WHERE id=102')).toEqual([{ outcome: 'refused' }]);
   });
   it('limits only this profile on a weekly limit screen without an upstream refusal', async () => {
     await pool.query("INSERT INTO collector_groups VALUES ('local','shared',2),('node-a','shared',2)");

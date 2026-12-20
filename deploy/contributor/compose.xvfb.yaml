@@ -1,0 +1,42 @@
+services:
+  contributor:
+    environment:
+      CONTRIBUTOR_PANEL_SOCKET: /ipc/panel.sock
+    volumes:
+      - panel-ipc:/ipc:ro
+    depends_on:
+      panel:
+        condition: service_healthy
+    stop_grace_period: 75s
+  panel:
+    build:
+      context: ../..
+      dockerfile: deploy/contributor/Dockerfile.panel
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+      - seccomp=${PANEL_SECCOMP:?Set the absolute browser seccomp file}
+    tmpfs: [/tmp]
+    shm_size: 256m
+    volumes:
+      - panel-profile:/panel/profile
+      - panel-ipc:/ipc
+      - type: bind
+        source: ${PANEL_EXTENSION:?Set the absolute extension directory}
+        target: /panel/extension
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "test -S /ipc/panel.sock && test -r /panel/extension/manifest.json"]
+      interval: 10s
+      start_interval: 2s
+      start_period: 15s
+      timeout: 3s
+      retries: 3
+volumes:
+  panel-profile:
+  panel-ipc:

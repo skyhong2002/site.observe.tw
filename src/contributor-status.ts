@@ -21,7 +21,7 @@ export async function contributorStatus(pool: Pool, now = new Date(), config?: R
       http_status: number | null;
     }>(
       pool,
-      `SELECT j.source_node,j.send_id,j.domain,j.created_at,j.expires_at,j.claimed_at,j.completed_at,s.outcome,s.http_status
+      `SELECT j.source_node,j.send_id,s.domain,j.created_at,j.expires_at,j.claimed_at,j.completed_at,s.outcome,s.http_status
       FROM contributor_jobs j JOIN (SELECT source_node,MAX(send_id) AS send_id FROM contributor_jobs GROUP BY source_node) recent
       ON j.send_id=recent.send_id JOIN sends s ON s.id=j.send_id`,
     ),

@@ -16,3 +16,52 @@
 只有對應網域的成功回應和通過網域、月份、欄位驗證的可見面板才能入庫。讀取 `sends` 的 `response_meta.httpClient`（xvfb）、`panelRemaining` 和 `outcome` 查核。概數寫入 `contributor_observations`，來源 `xvfb-panel`，版本 `xvfb-6.12.27`，相同觀察去重。保留原有完整流量、人工輸入和查詢摘要。未取得的國別、渠道等欄位繼續顯示缺漏。
 
 回滾時移除 Worker 的 `SITE_XVFB_DIR`，重啟同一服務即可恢復原傳輸。移除新來源的信任設定可停止採用其觀察。保留預留、退避及觀察紀錄。
+
+## Docker 貢獻節點
+
+在中央 Worker 設定 `SITE_XVFB_CONTRIBUTORS=1` 可讓所有現役貢獻節點也使用面板。保留本機設定及各節點原有的名稱、金鑰和信任分數。Worker 只向最近一分鐘內回報相符面板版本的節點派工。每個節點的預留、面板剩餘額度與退避獨立計算，既有群組限制與拒絕網域的原節點限制仍生效。已成功的面板在當月跨節點去重。
+
+每個節點使用原本的 Compose 專案名稱和 contributor-state volume。準備官方解壓目錄、專用 panel-profile volume 與已取得同意的空白設定檔。容器的 UID 1000 需要能讀取外掛並寫入設定檔。不要複製其他節點的設定檔。從 deploy/contributor 執行下列指令，並保留節點原有的環境檔參數。
+
+```sh
+export PANEL_EXTENSION=/absolute/path/to/extension
+export PANEL_SECCOMP=/absolute/path/to/browser.json
+bash panel-seccomp.sh > "$PANEL_SECCOMP"
+docker compose -f compose.yaml -f compose.xvfb.yaml up -d --build --wait
+```
+
+瀏覽器使用 Playwright 的 seccomp 清單，在 Chromium 自己建立的使用者命名空間內允許 chroot。容器移除所有 capabilities，保留 Chrome 沙箱。只有 agent 掛載節點金鑰，瀏覽器透過私有 Unix socket 等待一次性許可。先確認沒有在途任務並更新中央 Worker，再逐台切換，核對 agent 回報的 `xvfb-6.12.27+` 版本與兩個容器的健康狀態。網站仍使用 protocol 2，文字面板由 Worker 檢核及保存，來源為 `xvfb-panel`，實際節點記在 `sends.node_id`。網站的額度預估可能不含 Worker 專用設定，應以 Worker 和資料庫為準。
+
+回復時先停用中央的 `SITE_XVFB_CONTRIBUTORS` 並重啟 Worker，再依原 Compose 設定重建 agent，停止 panel 容器，保留所有 volume。節點的 protocol、版本或瀏覽器不符時，請先修復節點，勿重送已預留的工作。
+
+為了與舊版網站相容，protocol 2 的面板工作以 `xvfb:` 標記工作網域，舊版 agent 會在申請許可前拒絕。原始網域保留於 `sends.domain`。超過 248 字元的網域由本機處理。瀏覽器失敗後的 24 小時等待僅套用至出錯節點，上游拒絕仍保留原節點限制。
+
+### 已取得許可但回傳遺失
+
+即使工作逾時，排程仍保留該網域，讓延遲的拒絕回應能套用退避。先停止該節點的 agent，按 sends.id 核對原 volume 的工作檔、outbox、responses（含暫存檔）及備份。若仍有工作檔或 outbox，應保留紀錄並讓原 agent 回傳。
+
+若只剩 `/state/responses/<id>.json`，重啟不會自動回傳。先核對原節點、工作編號、許可、原始 agent 版本及 MariaDB 尚未收件。確認回應的 requestId、含 xvfb: 的 domain 與工作相符，fetchedAt 在建立至到期之間。用原 agent 映像、原 /state volume 及 UID 1000，在 /app 以 `node --input-type=module - "$id" "$domain" "$version"` 從標準輸入執行下列程式。依序傳入編號、工作網域及原完整版本（含 xvfb-6.12.27+ 前綴）。保留快取，不覆寫既有工作或 outbox。
+
+```js
+import { existsSync, linkSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { decodePanel } from './src/panel-wire.ts';
+const [id, domain, sourceVersion] = process.argv.slice(2);
+if (!/^[1-9]\d{0,15}$/.test(id) || existsSync('/state/' + id + '.job.json')) throw Error('Check job');
+const reply = JSON.parse(readFileSync('/state/responses/' + id + '.json', 'utf8'));
+if (reply.requestId !== id || reply.domain !== domain || !domain.startsWith('xvfb:')) throw Error('Check reply');
+if (!/^[a-zA-Z0-9._+-]{1,64}$/.test(sourceVersion) || !Number.isFinite(Date.parse(reply.fetchedAt)) ||
+    typeof reply.fetchedAt !== 'string' || typeof reply.body !== 'string' ||
+    !Number.isInteger(reply.status) || reply.status < 200 || reply.status > 599 ||
+    !reply.headers || typeof reply.headers !== 'object' || Array.isArray(reply.headers) ||
+    Object.keys(reply.headers).length > 20 || Object.entries(reply.headers).some(([k,v]) =>
+      !/^[a-z0-9-]{1,64}$/.test(k) || typeof v !== 'string' || v.length > 256)) throw Error('Check protocol');
+decodePanel(reply, sourceVersion);
+const file = '/state/' + id + '.outbox.json';
+writeFileSync(file + '.restore', JSON.stringify({ sourceVersion, reply }), { flag: 'wx', mode: 0o600 });
+linkSync(file + '.restore', file);
+unlinkSync(file + '.restore');
+```
+
+重新啟動原 agent 後確認該工作已收件及處理，全程不需重新取得許可。如驗證失敗，先保留檔案並查明原因。
+
+僅在確認永久遺失且沒有在途回應時，才在 MariaDB 用戶端將 `@lost_node` 與 `@lost_send_id` 設為該節點名稱和送出編號，再從專案根目錄執行 `SOURCE tools/reconcile-lost-panel.sql`。此操作會終結該工作，之後送達的回應將被忽略。只應更新一筆逾 15 分鐘且已標為 error 的工作。若為零筆請重新核對。原預留、許可和退避均保留，恢復 agent 後交由排程選取下一筆工作。

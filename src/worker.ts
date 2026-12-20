@@ -4,13 +4,14 @@ import { advanceRateTrial } from './collector-rate.ts';
 import { collectorSchedule } from './collector-schedule.ts';
 import { communityEnabled, contributorTrust } from './contributor.ts';
 import { configuredNodes } from './contributor-jobs.ts';
-import { recoverContributorRefusals } from './contributor-recovery.ts';
+import { expirePendingSends, recoverContributorRefusals } from './contributor-recovery.ts';
 import { contributorTransport } from './contributor-transport.ts';
 import { cruxConfig, runCrux } from './crux.ts';
 import { createPool } from './db.ts';
 import { advanceCollectorMode, collectorControl, collectorEnabled, collectorGate, collectorIds } from './distributed-collectors.ts';
 import { experimentalRequest } from './egress-experiment.ts';
 import { fetchPolicy } from './fetch-policy.ts';
+import { PANEL_AGENT } from './panel-wire.ts';
 import { runRadar } from './radar.ts';
 import { releaseRevision } from './release.ts';
 import { runConfig, runOnce } from './scheduler.ts';
@@ -28,6 +29,7 @@ const contributorNodes = communityEnabled() ? configuredNodes() : [];
 if (contributorNodes.some((node) => !contributorTrust()[node])) throw Error('Automatic contributors require explicit contributor trust');
 const contributors = contributorTransport(pool, contributorNodes, releaseRevision() ?? 'development', experimentalRequest(pool));
 const initial = runConfig();
+if (initial.xvfbContributors && !initial.xvfbDir) throw Error('Xvfb contributors require local Xvfb configuration');
 if (initial.distributedCollectors && !initial.adaptiveBackoff) throw Error('Distributed collectors require persistent adaptive backoff');
 if (
   initial.xvfbDir &&
@@ -91,10 +93,11 @@ const nodeClocks = new CollectorClocks<NodeResult>(
       if (!(await collectorEnabled(pool, node))) return { sent: 0, ok: 0, failed: 0, due: 0 };
       if (node !== 'local') {
         const [heartbeat] = await pool.query(
-          'SELECT source_node FROM contributor_nodes WHERE source_node=? AND last_seen_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 60 SECOND)',
+          'SELECT source_version FROM contributor_nodes WHERE source_node=? AND last_seen_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 60 SECOND)',
           [node],
         );
-        if (!(heartbeat as unknown[]).length) return { sent: 0, ok: 0, failed: 0, due: 0 };
+        const version = (heartbeat as { source_version: string }[])[0]?.source_version;
+        if (!version || version.startsWith(PANEL_AGENT) !== config.xvfbContributors) return { sent: 0, ok: 0, failed: 0, due: 0 };
       }
       const scoped = { ...config, collectorNode: node, budget: Math.min(1, config.budget) };
       if (await collectorGate(pool, scoped)) return { sent: 0, ok: 0, failed: 0, due: 0 };
@@ -171,11 +174,7 @@ const similarwebRun = async () => {
     recoverContributorRefusals(pool, runConfig()).then(async () => {
       const config = runConfig();
       if (!config.distributedCollectors) return runOnce(pool, { config, request: contributors.request, save: contributors.save });
-      // A crashed pending send remains charged and its domain waits a day, never instant fallback.
-      await pool.query(
-        `UPDATE collector_claims c JOIN sends s ON c.send_id=s.id SET c.until_at=GREATEST(c.until_at,DATE_ADD(s.at,INTERVAL 1 DAY)) WHERE s.outcome='pending' AND s.at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)`,
-      );
-      await pool.query(`UPDATE sends SET outcome='error' WHERE outcome='pending' AND at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)`);
+      await expirePendingSends(pool);
       const control = await advanceCollectorMode(pool, config);
       if (control.mode === 'legacy-drain')
         return runOnce(pool, { config: { ...config, legacyDrain: true }, request: contributors.request, save: contributors.save });
@@ -247,6 +246,7 @@ process.once('SIGINT', stop);
 console.log(
   JSON.stringify({
     worker: 'site-observe',
+    contributorTransport: initial.xvfbContributors ? 'xvfb' : 'fetch',
     localTransport: initial.xvfbDir ? 'xvfb' : 'fetch',
     budget: initial.budget,
     techBudget: techConfig().budget,
