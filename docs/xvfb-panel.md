@@ -1,0 +1,18 @@
+# 使用 Xvfb 收集 Similarweb 面板概數
+
+預設關閉。啟用後，分散排程的 local 節點只讀取官方擴充功能顯示的 All Traffic 四項數值。其他節點的傳輸方式不變。請先確認有權自動查詢、保存及使用這些資料，並了解外掛的瀏覽資料分享條款。
+
+## 執行環境
+
+- Linux、Node 24、systemd 使用者管理器、Xvfb、xauth、Chrome for Testing 完整版，執行檔位於 `/opt/google/chrome/chrome`。Chrome 必須能以服務帳號使用沙箱。
+- 建立服務帳號專用的絕對路徑，權限 0700。`extension/` 放官方 Similarweb 6.12.27 的解壓檔，略過 Chrome 保留的 `_metadata/`。`profile/` 使用獨立且已由使用者同意條款的設定檔。不要複製日常瀏覽資料、重置識別碼或同時開啟這個設定檔。
+- 保持 `SITE_DISTRIBUTED_COLLECTORS=1`、`SITE_COLLECTION_ENABLED=1`、`SITE_ADAPTIVE_BACKOFF=1`、`SITE_COMMUNITY_ENABLED=1`。確認分散模式已生效，保留原有信任名單並加入低於完整資料來源的 `xvfb-panel:1`。這是觀察來源，勿加入派工節點。設定 `SITE_XVFB_DIR` 後重啟 Worker。網站依自身載入的信任名單決定是否顯示新來源。
+- Worker 使用獨立、最長 75 秒的暫時服務啟動瀏覽器，不把資料庫憑證帶入。只載入已驗證公開位址的同網域 HTTPS 首頁，停用頁面腳本與外部資源。取得五秒啟動許可後只觸發一次外掛，不會自動同意條款或切換到直接 API。
+
+## 計帳與驗收
+
+沿用原本的排序、鎖、送出預留、間隔和退避。限當期仍追蹤且缺少造訪量、跳出率、頁數或時間的網域。每週本機上限取設定與 15 的較小值，auto 仍限制 15。按 UTC 週一重算，本週切換前的本機預留、失敗和逾時都計入。面板顯示的剩餘量會進一步限制後續預留。上游拒絕或 Retry-After 會進入既有退避。
+
+只有對應網域的成功回應和通過網域、月份、欄位驗證的可見面板才能入庫。讀取 `sends` 的 `response_meta.httpClient`（xvfb）、`panelRemaining` 和 `outcome` 查核。概數寫入 `contributor_observations`，來源 `xvfb-panel`，版本 `xvfb-6.12.27`，相同觀察去重。保留原有完整流量、人工輸入和查詢摘要。未取得的國別、渠道等欄位繼續顯示缺漏。
+
+回滾時移除 Worker 的 `SITE_XVFB_DIR`，重啟同一服務即可恢復原傳輸。移除新來源的信任設定可停止採用其觀察。保留預留、退避及觀察紀錄。

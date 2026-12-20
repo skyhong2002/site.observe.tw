@@ -55,6 +55,63 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
       at,
     ]);
   });
+  const panelConfig = () => ({ ...config('local'), collectionEnabled: true, xvfbDir: '/private/panel' });
+  const summary = (domain: string, count = 1) =>
+    `Weekly usage: ${count}/15
+    ${domain} Similarweb platform Visits Over Time All Traffic Oct 2026 Aug Sep Oct
+    Bounce Rate 54.21% Pages per Visit 3.25 Monthly Visits 3.2B Avg. Visit Duration 00:03:04`;
+  it('reserves and permits one Xvfb panel, then saves only a provenance-bearing estimate', async () => {
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');
+    const request = vi.fn();
+    const panelReader = vi.fn(async (_dir: string, domain: string, permit: () => Promise<string | null>) => {
+      expect(await rows(pool, "SELECT domain FROM sends WHERE outcome='pending' AND node_id='local'")).toEqual([{ domain }]);
+      expect(await permit()).toBe(new Date(at.getTime() + 5000).toISOString());
+      expect(await permit()).toBeNull();
+      return { status: 200, retryAt: null, summary: summary(domain, 15) };
+    });
+    const options = { config: panelConfig(), now: () => at, request, panelReader };
+    expect(await runOnce(pool, options)).toMatchObject({ ok: 1, sent: 1 });
+    expect(request).not.toHaveBeenCalled();
+    expect(
+      await rows(
+        pool,
+        'SELECT source_node,source_version,target_month,response_status,JSON_VALUE(payload,"$.visits") AS visits FROM contributor_observations',
+      ),
+    ).toMatchObject([
+      { source_node: 'xvfb-panel', source_version: 'xvfb-6.12.27', target_month: '202610', response_status: 200, visits: '3200000000' },
+    ]);
+    expect(await rows(pool, 'SELECT * FROM traffic_months')).toEqual([]);
+    expect(await rows(pool, 'SELECT * FROM traffic_profiles')).toEqual([]);
+    const later = new Date(at.getTime() + 3600000);
+    expect(await fetchPolicy(pool, panelConfig(), later)).toMatchObject({ reason: 'weekly-limit', weekly: { remaining: 0 } });
+    expect(await runOnce(pool, { ...options, now: () => later })).toHaveProperty('skipped');
+    expect(panelReader).toHaveBeenCalledTimes(1);
+    expect((await fetchPolicy(pool, { ...panelConfig(), collectorNode: 'node-a' }, later)).weekly.limit).toBeNull();
+    expect((await fetchPolicy(pool, panelConfig(), new Date('2026-11-23T00:00:01Z'))).weekly.remaining).toBe(15);
+  });
+  it('keeps malformed or wrong-month panel results out of storage and never falls back to HTTP', async () => {
+    const request = vi.fn();
+    const options = {
+      config: panelConfig(),
+      now: () => at,
+      request,
+      panelReader: async () => ({ status: 200, retryAt: null, summary: summary('a.tw').replace('Oct 2026', 'Sep 2026') }),
+    };
+    expect(await runOnce(pool, options)).toMatchObject({ sent: 1, failed: 1 });
+    expect(await rows(pool, 'SELECT * FROM contributor_observations')).toEqual([]);
+    expect(await rows(pool, 'SELECT outcome FROM sends')).toEqual([{ outcome: 'error' }]);
+    expect(request).not.toHaveBeenCalled();
+  });
+  it('honours extension retry deadlines and does not relaunch the browser during cooldown', async () => {
+    const retryAt = '2026-11-21T00:00:00.000Z';
+    const panelReader = vi.fn(async () => ({ status: 403, retryAt, summary: '' }));
+    const options = { config: panelConfig(), now: () => at, panelReader };
+    expect(await runOnce(pool, options)).toMatchObject({ sent: 1, refused: true });
+    expect((await backoffState(pool, panelConfig()))?.next_attempt_at?.toISOString()).toBe(retryAt);
+    expect(await runOnce(pool, { ...options, now: () => new Date('2026-11-20T12:00:00Z') })).toHaveProperty('skipped');
+    expect(panelReader).toHaveBeenCalledTimes(1);
+    expect(await rows(pool, 'SELECT id FROM contributor_observations')).toEqual([]);
+  });
   it('allows another node to dispatch a distinct domain while the first HTTP is still in flight', async () => {
     let release!: () => void;
     const barrier = new Promise<void>((r) => {

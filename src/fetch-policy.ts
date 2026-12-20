@@ -68,7 +68,23 @@ export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(
     latestCommunityMonths(pool),
   ]);
   const used = Number(usage?.used ?? 0);
-  const remaining = config.weeklyBudget === null ? null : Math.max(0, config.weeklyBudget - used);
+  let panelRemaining = 15;
+  if (config.xvfbDir && config.collectorNode === 'local') {
+    // All local reservations still count, even failed starts and pre-cutover sends.
+    // Each displayed counter also bounds subsequent attempts, including pending ones.
+    config = { ...config, weeklyBudget: Math.min(15, config.weeklyBudget ?? 15) };
+    const recent = await rows<{ remaining: number | null }>(
+      pool,
+      "SELECT JSON_VALUE(response_meta,'$.panelRemaining') AS remaining FROM sends WHERE node_id='local' AND at>=? AND at<? ORDER BY id DESC LIMIT 15",
+      [start, end],
+    );
+    for (const [later, r] of recent.entries())
+      if (r.remaining != null) panelRemaining = Math.min(panelRemaining, Number(r.remaining) - later);
+  }
+  const remaining =
+    config.weeklyBudget === null
+      ? null
+      : Math.max(0, Math.min(config.weeklyBudget - used, config.xvfbDir && config.collectorNode === 'local' ? panelRemaining : Infinity));
   const latestMonth = [latest?.month ?? '', community.latestMonth ?? ''].sort().at(-1) || null;
   const latestProfileMonth = [profile?.month ?? '', community.latestProfileMonth ?? ''].sort().at(-1) || null;
   const waitingForMonth = (latestProfileMonth ?? '') < target;
