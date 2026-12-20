@@ -2,8 +2,8 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { type BrowserContext, chromium } from 'playwright-core';
+import { PANEL_VERSION, type PanelReply } from '../src/panel-wire.ts';
 import { publicDomain, retryAfter } from '../src/similarweb.ts';
-import { PANEL_VERSION, type PanelReply } from '../src/xvfb.ts';
 
 const id = 'hoklmmgfnpapgjgcpechhaamimifchmp';
 const origin = 'chrome-extension://' + id;
@@ -64,10 +64,10 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   return result;
 }
 
-async function run(domain: string) {
+export async function runPanel(domain: string, permit: () => Promise<string>, executablePath: string) {
   if (publicDomain(domain) !== domain || !/^[a-z0-9.-]+$/.test(domain)) throw Error('Invalid domain');
   const context = await chromium.launchPersistentContext(resolve('profile'), {
-    executablePath: '/opt/google/chrome/chrome',
+    executablePath,
     chromiumSandbox: true,
     headless: false,
     ignoreDefaultArgs: ['--disable-extensions'],
@@ -81,15 +81,21 @@ async function run(domain: string) {
     ],
   });
   try {
-    const result = await openPanel(context, domain, async () => {
-      const lines = createInterface({ input: process.stdin });
-      console.log('ready');
-      for await (const line of lines) return line;
-      throw Error('Missing permit');
-    });
-    console.log(JSON.stringify(result));
+    return await openPanel(context, domain, permit);
   } finally {
     await context.close();
   }
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await run(process.argv[2]);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const result = await runPanel(
+    process.argv[2],
+    async () => {
+      const lines = createInterface({ input: process.stdin });
+      console.log('ready');
+      for await (const line of lines) return line;
+      throw Error('Missing permit');
+    },
+    '/opt/google/chrome/chrome',
+  );
+  console.log(JSON.stringify(result));
+}

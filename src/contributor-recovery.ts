@@ -4,6 +4,7 @@ import { collectorControl, recordCollectorRefusal } from './distributed-collecto
 import { refuseProvider } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
 import { retryAfter, TrafficFetchError } from './similarweb.ts';
+import { collectPanel, remotePanel } from './xvfb.ts';
 
 /** Apply a persisted refusal if the worker exited before consuming the result. */
 export async function recoverContributorRefusals(pool: Pool, config: RunConfig, now = new Date()) {
@@ -11,9 +12,16 @@ export async function recoverContributorRefusals(pool: Pool, config: RunConfig, 
   try {
     const [lock] = await rows<{ got: number }>(connection, "SELECT GET_LOCK('traffic-similarweb',0) AS got");
     if (lock.got !== 1) return;
-    const jobs = await rows<{ send_id: number; domain: string; node_id: string | null; result: string }>(
+    const jobs = await rows<{
+      send_id: number;
+      domain: string;
+      node_id: string | null;
+      result: string;
+      client: string | null;
+      target_month: string | null;
+    }>(
       pool,
-      "SELECT j.send_id,j.domain,s.node_id,j.result FROM contributor_jobs j JOIN sends s ON s.id=j.send_id WHERE j.completed_at IS NOT NULL AND j.consumed_at IS NULL AND s.outcome IN ('pending','error') AND (?=0 OR s.at<DATE_SUB(?,INTERVAL 2 MINUTE)) ORDER BY j.send_id",
+      "SELECT j.send_id,j.domain,s.node_id,s.target_month,JSON_VALUE(s.response_meta,'$.httpClient') AS client,j.result FROM contributor_jobs j JOIN sends s ON s.id=j.send_id WHERE j.completed_at IS NOT NULL AND j.consumed_at IS NULL AND s.outcome IN ('pending','error') AND (?=0 OR s.at<DATE_SUB(?,INTERVAL 2 MINUTE)) ORDER BY j.send_id",
       [config.distributedCollectors ? 1 : 0, now],
     );
     for (const job of jobs) {
@@ -21,7 +29,30 @@ export async function recoverContributorRefusals(pool: Pool, config: RunConfig, 
       const reply = result.reply;
       if (!reply) continue;
       let status = reply.status;
-      if (status === 200) {
+      const panel = job.client === 'xvfb';
+      if (panel && job.node_id && job.target_month) {
+        // A durable protocol-2 result can arrive after the worker timed out or restarted.
+        try {
+          await collectPanel(
+            pool,
+            job.send_id,
+            job.domain,
+            job.target_month,
+            () => remotePanel(pool, job.node_id!, job.domain, job.send_id, result),
+            () => now,
+          );
+          await pool.query('DELETE FROM collector_claims WHERE send_id=?', [job.send_id]);
+        } catch (e) {
+          if (!(e instanceof TrafficFetchError)) {
+            if (e && typeof e === 'object' && 'code' in e) throw e;
+            await pool.query("UPDATE sends SET outcome='error' WHERE id=?", [job.send_id]);
+          } else status = e.status;
+        }
+        if (![401, 403, 429].includes(status)) {
+          await pool.query('UPDATE contributor_jobs SET consumed_at=? WHERE send_id=?', [now, job.send_id]);
+          continue;
+        }
+      } else if (status === 200) {
         try {
           if (JSON.parse(reply.body)?.exceeded === true) status = 429;
         } catch {
@@ -39,19 +70,21 @@ export async function recoverContributorRefusals(pool: Pool, config: RunConfig, 
         config.distributedCollectors && (await collectorControl(pool)).mode === 'distributed' && job.node_id
           ? { ...config, collectorNode: job.node_id }
           : config;
-      if (scoped.collectorNode) await recordCollectorRefusal(pool, scoped, job.domain, error, now);
+      if (scoped.collectorNode && (!panel || [401, 403, 429].includes(reply.status)))
+        await recordCollectorRefusal(pool, scoped, job.domain, error, now);
       const adaptive = config.adaptiveBackoff ? await refuseProvider(pool, scoped, error, now) : null;
       const until =
         adaptive?.until ??
         error.retryAt ??
         new Date(now.getTime() + (status === 429 ? config.quotaCooldownHours * 3_600_000 : config.cooldownMinutes * 60_000));
-      await pool.query('UPDATE fetch_state SET refused_at=?,retry_after_at=?,next_attempt_at=?,last_error=? WHERE domain=?', [
-        now,
-        until,
-        scoped.collectorNode ? until : null,
-        error.message,
-        job.domain,
-      ]);
+      if (!panel)
+        await pool.query('UPDATE fetch_state SET refused_at=?,retry_after_at=?,next_attempt_at=?,last_error=? WHERE domain=?', [
+          now,
+          until,
+          scoped.collectorNode ? until : null,
+          error.message,
+          job.domain,
+        ]);
       await pool.query("UPDATE sends SET outcome='refused',http_status=? WHERE id=?", [reply.status, job.send_id]);
       if (config.queueOptimization)
         await pool.query('UPDATE queue_canaries SET rolled_back_at=?,reason=? WHERE id=? AND rolled_back_at IS NULL', [

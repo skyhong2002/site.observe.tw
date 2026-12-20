@@ -9,8 +9,10 @@ import { recoverContributorRefusals } from '../src/contributor-recovery.ts';
 import { contributorStatus } from '../src/contributor-status.ts';
 import { contributorTransport } from '../src/contributor-transport.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
+import { fetchPolicy } from '../src/fetch-policy.ts';
 import { localCollectorStatus } from '../src/local-collector-status.ts';
 import { statusPage } from '../src/pages.ts';
+import { encodePanel, PANEL_AGENT } from '../src/panel-wire.ts';
 import { recentRequestDiagnostics } from '../src/request-diagnostics.ts';
 import { runConfig, runOnce } from '../src/scheduler.ts';
 import { serviceStatus } from '../src/status.ts';
@@ -91,6 +93,73 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     }
     throw Error('no contributor job');
   }
+  it('collects a remote Xvfb panel through protocol 2, charges its node only and replays a late result', async () => {
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'sky-mini:10,xvfb-panel:1');
+    vi.stubEnv('SITE_DISTRIBUTED_COLLECTORS', '1');
+    await pool.query("UPDATE collector_control SET mode='distributed',promoted_at=UTC_TIMESTAMP(),continuous_at=UTC_TIMESTAMP()");
+    const config = {
+      ...runConfig({
+        SITE_RUN_BUDGET: '1',
+        SITE_WEEKLY_BUDGET: 'auto',
+        SITE_DISTRIBUTED_COLLECTORS: '1',
+        SITE_COLLECTION_ENABLED: '1',
+        SITE_ADAPTIVE_BACKOFF: '1',
+        SITE_XVFB_DIR: '/local',
+        SITE_XVFB_CONTRIBUTORS: '1',
+      }),
+      collectorNode: 'sky-mini',
+    };
+    const api = (path: string, payload: object) =>
+      app.inject({ method: 'POST', url: '/api/v1/contributors/jobs/' + path, headers: { authorization: 'Bearer ' + token }, payload });
+    const sourceVersion = PANEL_AGENT + 'test';
+    const forbidden = vi.fn(async () => {
+      throw Error('unexpected local transport');
+    });
+    const run = runOnce(pool, { config, request: forbidden, panelReader: forbidden });
+    let job: { domain: string; requestId: string; requiresPermit: boolean } | undefined;
+    for (let i = 0; i < 100 && !job; i++) {
+      job = (await api('claim', { sourceVersion, protocol: 2 })).json().job;
+      if (!job) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    if (!job) throw Error('No remote panel assigned');
+    expect(job.requiresPermit).toBe(true);
+    expect((await api(job.requestId + '/permit', {})).statusCode).toBe(200);
+    expect((await api(job.requestId + '/permit', {})).statusCode).toBe(409);
+    const label = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[Number(month.slice(4)) - 1] + ' ' + month.slice(0, 4);
+    const summary =
+      'Weekly usage: 15/15 ' +
+      job.domain +
+      ' Similarweb platform Visits Over Time All Traffic ' +
+      label +
+      ' Bounce Rate 54.21% Pages per Visit 3.25 Monthly Visits 3.2B Avg. Visit Duration 00:03:04';
+    const reply = {
+      domain: job.domain,
+      requestId: job.requestId,
+      fetchedAt: new Date().toISOString(),
+      ...encodePanel({ summary, status: 200, retryAt: null }),
+    };
+    expect((await api(job.requestId + '/result', { sourceVersion, reply })).statusCode).toBe(200);
+    expect(await run).toMatchObject({ sent: 1, ok: 1 });
+    expect(forbidden).not.toHaveBeenCalled();
+    expect(await rows(pool, "SELECT node_id,outcome,JSON_VALUE(response_meta,'$.httpClient') AS client FROM sends")).toEqual([
+      { node_id: 'sky-mini', outcome: 'ok', client: 'xvfb' },
+    ]);
+    expect((await fetchPolicy(pool, config)).weekly).toMatchObject({ limit: 15, used: 1, remaining: 0 });
+    const local = { ...config, collectorNode: 'local' };
+    expect((await fetchPolicy(pool, local)).weekly.remaining).toBe(15);
+    await runOnce(pool, { config: local, only: [job.domain], panelReader: forbidden });
+    expect(forbidden).not.toHaveBeenCalled();
+    expect(await rows(pool, 'SELECT source_node,target_month FROM contributor_observations')).toEqual([
+      { source_node: 'xvfb-panel', target_month: month },
+    ]);
+    expect(await rows(pool, 'SELECT domain FROM fetch_state')).toEqual([]);
+    expect(await rows(pool, 'SELECT attempts FROM collection_domains WHERE attempts>0')).toEqual([]);
+    await pool.query("UPDATE sends SET outcome='error',at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 4 MINUTE)");
+    await pool.query('UPDATE contributor_jobs SET consumed_at=NULL');
+    await recoverContributorRefusals(pool, config);
+    expect(await rows(pool, 'SELECT outcome FROM sends')).toEqual([{ outcome: 'ok' }]);
+    expect(await rows(pool, 'SELECT id FROM contributor_observations')).toHaveLength(1);
+  }, 10000);
   it('saves a node response only as community data, deduplicates retries and preserves shared spacing', async () => {
     await claim();
     const local = vi.fn(async () => new Response('{}')) as unknown as typeof fetch;

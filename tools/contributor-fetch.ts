@@ -22,12 +22,13 @@ export interface FetchReply {
 }
 export const MAX_REPLY_BYTES = 4 * 1024 * 1024;
 
-/** Called over SSH only after the controller reserves a send under its shared lock. */
+/** Called only after the controller reserves a send under its shared lock. */
 export async function fetchContributorJob(
   job: FetchJob,
   directory: string,
   request: typeof fetch = fetch,
   now = new Date(),
+  panel?: () => Promise<FetchReply>,
 ): Promise<FetchReply> {
   if (publicDomain(job.domain) !== job.domain || !/^[1-9]\d{0,15}$/.test(job.requestId)) throw Error('invalid contributor job');
   await mkdir(directory, { recursive: true, mode: 0o700 });
@@ -44,6 +45,15 @@ export async function fetchContributorJob(
   // Retain the reservation on any failure: the same job must never send twice.
   const reservation = await open(`${file}.started`, 'wx', 0o600);
   await reservation.close();
+  const reply = panel ? await panel() : await directReply(job, directory, request, now);
+  const temporary = `${file}.${process.pid}.tmp`;
+  await writeFile(temporary, JSON.stringify(reply), { mode: 0o600 });
+  await rename(temporary, file);
+  await unlink(`${file}.started`);
+  return reply;
+}
+
+async function directReply(job: FetchJob, directory: string, request: typeof fetch, now: Date): Promise<FetchReply> {
   let device: string;
   const deviceFile = join(directory, 'device-id');
   try {
@@ -87,18 +97,13 @@ export async function fetchContributorJob(
     const value = response.headers.get(name);
     if (value) headers[name] = value.slice(0, 256);
   }
-  const reply: FetchReply = {
+  return {
     ...job,
     fetchedAt: now.toISOString(),
     status: response.status,
     headers,
     body: Buffer.concat(chunks).toString('utf8'),
   };
-  const temporary = `${file}.${process.pid}.tmp`;
-  await writeFile(temporary, JSON.stringify(reply), { mode: 0o600 });
-  await rename(temporary, file);
-  await unlink(`${file}.started`);
-  return reply;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

@@ -2,17 +2,14 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { createContributorPayload, saveContributorPayload, validateContributorPayload } from './contributor.ts';
-import type { Pool } from './db.ts';
+import { type JobResult, waitForContributor } from './contributor-jobs.ts';
+import { type Pool, rows } from './db.ts';
 import { parseExtensionPanel } from './extension-panel.js';
+import { decodePanel, PANEL_VERSION, type PanelReply } from './panel-wire.ts';
 import { publicDomain, TrafficFetchError } from './similarweb.ts';
 
 export const PANEL_NODE = 'xvfb-panel';
-export const PANEL_VERSION = '6.12.27';
-export interface PanelReply {
-  status: number | null;
-  retryAt: string | null;
-  summary: string;
-}
+export { PANEL_VERSION };
 export type PanelReader = (dir: string, domain: string, permit: () => Promise<string | null>) => Promise<PanelReply>;
 
 // The user service bounds the lifetime of the entire Chrome / Xvfb process tree.
@@ -79,18 +76,24 @@ export const readPanel: PanelReader = async (dir, domain, permit) => {
   }
 };
 
+export async function remotePanel(pool: Pool, node: string, domain: string, sendId: number, stored?: JobResult) {
+  const result = stored ?? (await waitForContributor(pool, node, domain, sendId));
+  const reply = result.reply!;
+  const [send] = await rows<{ permit_at: Date | null }>(pool, 'SELECT permit_at FROM sends WHERE id=? AND node_id=?', [sendId, node]);
+  if (!send?.permit_at || reply.domain !== domain || reply.requestId !== String(sendId)) throw Error('Unpermitted contributor panel');
+  return { ...decodePanel(reply, result.sourceVersion), fetchedAt: reply.fetchedAt };
+}
+
 export async function collectPanel(
   pool: Pool,
   sendId: number,
   domain: string,
   month: string,
-  dir: string,
-  reader: PanelReader,
-  permit: () => Promise<string | null>,
+  read: () => Promise<PanelReply & { fetchedAt?: string }>,
   now: () => Date,
 ) {
   if (publicDomain(domain) !== domain) throw Error('Invalid panel domain');
-  const { status, retryAt, summary } = await reader(dir, domain, permit);
+  const { status, retryAt, summary, fetchedAt } = await read();
   const retry = retryAt ? new Date(retryAt) : null;
   const usage = /Weekly usage:\s*(\d+)\s*\/\s*(\d+)/i.exec(summary);
   const limited = /limit reached|quota exceeded|weekly (?:usage )?limit/i.test(summary) && !/Monthly Visits/i.test(summary);
@@ -114,7 +117,7 @@ export async function collectPanel(
       sourceVersion: 'xvfb-' + PANEL_VERSION,
       domain,
       targetMonth: month,
-      fetchedAt: observed.toISOString(),
+      fetchedAt: fetchedAt ?? observed.toISOString(),
       responseStatus: status,
       payload: panel.payload,
     }),
@@ -123,4 +126,8 @@ export async function collectPanel(
   );
   if (!checked.ok) throw Error('Invalid Similarweb panel observation');
   await saveContributorPayload(pool, checked.payload, observed);
+  await pool.query("UPDATE sends SET outcome='ok', response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?", [
+    JSON.stringify({ targetMonthSaved: true, latestMonth: month, latestProfileMonth: month }),
+    sendId,
+  ]);
 }

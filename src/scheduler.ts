@@ -12,12 +12,12 @@ import {
 } from './collection.ts';
 import { type Pool, rows } from './db.ts';
 import { collectorEnabled, collectorGate, collectorPermit, recordCollectorRefusal, reserveDomain } from './distributed-collectors.ts';
-import { fetchPolicy, policyNote } from './fetch-policy.ts';
+import { fetchPolicy, policyNote, usesPanel } from './fetch-policy.ts';
 import { shiftMonth } from './metrics.ts';
 import { finishRecovery, refuseProvider, reserveRecovery } from './provider-backoff.ts';
 import { fetchSummary, isRefusal, parseDomainTraffic, requestSimilarweb, responseMetadata, TrafficFetchError } from './similarweb.ts';
 import { saveTraffic } from './store.ts';
-import { collectPanel, PANEL_NODE, PANEL_VERSION, readPanel } from './xvfb.ts';
+import { collectPanel, PANEL_NODE, PANEL_VERSION, readPanel, remotePanel } from './xvfb.ts';
 
 // The one place that sends requests to data.similarweb.com. This machine has
 // one IP. Every run shares an optional weekly budget, sends requests 3 s apart,
@@ -51,6 +51,7 @@ export function runConfig(env: Record<string, string | undefined> = process.env)
     throw Error('SITE_SIMILARWEB_RELEASE_DAY must be an integer from 1 to 28');
   }
   return {
+    xvfbContributors: env.SITE_XVFB_CONTRIBUTORS === '1',
     xvfbDir: env.SITE_XVFB_DIR?.trim() || null,
     distributedCollectors: env.SITE_DISTRIBUTED_COLLECTORS === '1',
     rateTrial: /^[a-zA-Z0-9_-]{1,64}$/.test(env.SITE_COLLECTOR_RATE_TRIAL ?? '') ? env.SITE_COLLECTOR_RATE_TRIAL! : null,
@@ -354,7 +355,7 @@ export async function runOnce(
   if (config.distributedCollectors && !config.collectorNode && !config.legacyDrain)
     return { skipped: 'distributed scheduler owns dispatch' };
   if (config.budget <= 0) return { skipped: 'budget is 0' };
-  const panelDir = config.collectorNode === 'local' ? config.xvfbDir : null;
+  const panelDir = usesPanel(config) ? config.xvfbDir : null;
   if (config.xvfbDir && !config.collectorNode) return { skipped: 'Xvfb requires distributed local dispatch' };
   const conn = await pool.getConnection();
   const lockName = config.collectorNode ? `traffic-node:${config.collectorNode}` : 'traffic-similarweb';
@@ -366,32 +367,29 @@ export async function runOnce(
     const started = now();
     if (config.collectionEnabled) await syncCollections(pool, config, started);
     const activeMonth = collectionMonth(config, started);
-    // The local lock serializes this history. Do not spend full-profile attempts or
-    // repeat a saved panel just because another source is canonical for the month.
-    const recentPanels = new Set(
-      panelDir
-        ? (
-            await rows<{ domain: string }>(
-              pool,
-              `SELECT domain FROM sends WHERE node_id='local' AND target_month=? AND JSON_VALUE(response_meta,'$.httpClient')='xvfb'
+    // Re-read under the allocator lock so different nodes cannot repeat a saved panel.
+    const eligible = async (db: Pool, list: Candidate[]) => {
+      if (!panelDir) return list;
+      const recentPanels = new Set(
+        (
+          await rows<{ domain: string }>(
+            db,
+            `SELECT domain FROM sends WHERE target_month=? AND JSON_VALUE(response_meta,'$.httpClient')='xvfb'
        AND (outcome='ok' OR (outcome IN ('error','pending') AND at>?))`,
-              [activeMonth, new Date(started.getTime() - DAY)],
-            )
-          ).map((r) => r.domain)
-        : [],
-    );
-    const eligible = (list: Candidate[]) =>
-      panelDir
-        ? list.filter(
-            (c) =>
-              c.watched &&
-              !recentPanels.has(c.domain) &&
-              c.collection?.month === activeMonth &&
-              c.collection.sources.length > 0 &&
-              c.collection.missing.some((field) => ['visits', 'bounceRate', 'pagesPerVisit', 'timeOnSite'].includes(field)),
+            [activeMonth, new Date(started.getTime() - DAY)],
           )
-        : list;
-    let candidates = eligible(await loadCandidates(pool, config, started));
+        ).map((r) => r.domain),
+      );
+      return list.filter(
+        (c) =>
+          c.watched &&
+          !recentPanels.has(c.domain) &&
+          c.collection?.month === activeMonth &&
+          c.collection.sources.length > 0 &&
+          c.collection.missing.some((field) => ['visits', 'bounceRate', 'pagesPerVisit', 'timeOnSite'].includes(field)),
+      );
+    };
+    let candidates = await eligible(pool, await loadCandidates(pool, config, started));
     const initial = new Set(candidates.filter((c) => !c.lastAttempt && c.nextAttempt <= started.getTime()).map((c) => c.domain));
     if (only?.length) {
       const attempted = new Set(
@@ -460,7 +458,7 @@ export async function runOnce(
         allocationTransaction = true;
         database = conn as unknown as Pool;
         if (!(await collectorEnabled(database, config.collectorNode)) || (await collectorGate(database, config, at))) break;
-        candidates = eligible(await loadCandidates(database, config, at));
+        candidates = await eligible(database, await loadCandidates(database, config, at));
         const fresh = only ? candidates.filter((c) => only.includes(c.domain)) : candidates;
         const available = dueDomains(fresh, at, Infinity, config.similarwebReleaseDay);
         const reserved = await reserveDomain(database, config.collectorNode, available, at);
@@ -537,15 +535,16 @@ export async function runOnce(
             send.insertId,
             domain,
             requestMonth,
-            panelDir,
-            panelReader,
-            async () => (await collectorPermit(pool, 'local', send.insertId, config, now()))?.startBy ?? null,
+            () =>
+              config.collectorNode === 'local'
+                ? panelReader(
+                    panelDir,
+                    domain,
+                    async () => (await collectorPermit(pool, 'local', send.insertId, config, now()))?.startBy ?? null,
+                  )
+                : remotePanel(pool, config.collectorNode!, domain, send.insertId),
             now,
           );
-          await pool.query("UPDATE sends SET outcome='ok', response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?", [
-            JSON.stringify({ targetMonthSaved: true, latestMonth: requestMonth, latestProfileMonth: requestMonth }),
-            send.insertId,
-          ]);
           // Panel estimates are partial. Leave raw API summaries and lookup freshness untouched.
           if (current.recovery) await finishRecovery(pool, config, at, true);
           tally.ok++;

@@ -4,7 +4,9 @@ import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/pro
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { PANEL_AGENT } from '../src/panel-wire.ts';
 import { type FetchJob, fetchContributorJob } from './contributor-fetch.ts';
+import { requestPanel } from './panel-client.ts';
 
 interface Result {
   sourceVersion: string;
@@ -27,7 +29,9 @@ export async function runContributorAgent() {
   )
     throw Error('CONTRIBUTOR_URL must be an HTTPS origin');
   const state = process.env.CONTRIBUTOR_STATE ?? '/state';
-  const version = process.env.CONTRIBUTOR_VERSION ?? 'development';
+  const socket = process.env.CONTRIBUTOR_PANEL_SOCKET;
+  const version = (socket ? PANEL_AGENT : '') + (process.env.CONTRIBUTOR_VERSION ?? 'development');
+  if (!/^[a-zA-Z0-9._+-]{1,64}$/.test(version)) throw Error('Invalid contributor version');
   await mkdir(state, { recursive: true, mode: 0o700 });
   let stopping = false;
   let lastContactAt: string | null = null;
@@ -63,16 +67,26 @@ export async function runContributorAgent() {
   const finish = async (job: FetchJob) => {
     let result: Result;
     try {
+      const permit = async () => {
+        if (!job.requiresPermit || !job.expiresAt || !(Date.parse(job.expiresAt) > Date.now())) throw Error('expired job');
+        const grant = (await api(`/api/v1/contributors/jobs/${job.requestId}/permit`, {})) as { startBy: string };
+        if (!(Date.parse(grant.startBy) > Date.now())) throw Error('expired permit');
+        return grant.startBy;
+      };
+      const direct = (async (input: string, init: RequestInit) => {
+        if (socket || (job.expiresAt && Date.parse(job.expiresAt) <= Date.now())) throw Error('invalid direct job');
+        if (job.requiresPermit) await permit();
+        return fetch(input, init);
+      }) as typeof fetch;
       result = {
         sourceVersion: version,
-        reply: await fetchContributorJob(job, join(state, 'responses'), (async (input: string, init: RequestInit) => {
-          if (job.expiresAt && Date.parse(job.expiresAt) <= Date.now()) throw Error('expired job');
-          if (job.requiresPermit) {
-            const permit = (await api(`/api/v1/contributors/jobs/${job.requestId}/permit`, {})) as { startBy: string };
-            if (!permit.startBy || Date.parse(permit.startBy) <= Date.now()) throw Error('expired permit');
-          }
-          return fetch(input, init);
-        }) as typeof fetch),
+        reply: await fetchContributorJob(
+          job,
+          join(state, 'responses'),
+          direct,
+          new Date(),
+          socket ? () => requestPanel(socket, job, permit) : undefined,
+        ),
       };
     } catch {
       result = { sourceVersion: version, error: 'fetch_failed' };
