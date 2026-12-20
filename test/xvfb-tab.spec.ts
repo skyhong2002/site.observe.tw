@@ -1,10 +1,11 @@
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
 import { preparePanelTab } from '../tools/xvfb-panel.ts';
 
-it('keeps a previously registered site worker from replacing the blank panel tab', async () => {
+it.skipIf(!existsSync(chromium.executablePath()))('bypasses registered site workers on the panel tab', async () => {
   const browser = await chromium.launch();
   const server = createServer((req, res) => {
     if (req.url === '/sw.js') {
