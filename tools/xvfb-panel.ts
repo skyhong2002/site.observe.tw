@@ -3,14 +3,13 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { type BrowserContext, chromium } from 'playwright-core';
 import { publicDomain, retryAfter } from '../src/similarweb.ts';
-import { homepageFetcher, httpGet, type Page } from '../src/tech-scan.ts';
 import { PANEL_VERSION, type PanelReply } from '../src/xvfb.ts';
 
 const id = 'hoklmmgfnpapgjgcpechhaamimifchmp';
 const origin = 'chrome-extension://' + id;
 const extension = resolve('extension');
 
-export async function openPanel(context: BrowserContext, domain: string, home: Page, permit: () => Promise<string>): Promise<PanelReply> {
+export async function openPanel(context: BrowserContext, domain: string, permit: () => Promise<string>): Promise<PanelReply> {
   const cdp = await context.browser()!.newBrowserCDPSession();
   const workerUrl = origin + '/background/background.js';
   if (!context.serviceWorkers().some((w) => w.url() === workerUrl))
@@ -18,28 +17,12 @@ export async function openPanel(context: BrowserContext, domain: string, home: P
   const info = (await cdp.send('Extensions.getExtensions')).extensions.find((e) => e.id === id && e.enabled);
   if (!info || info.path !== extension || info.version !== PANEL_VERSION) throw Error('Unexpected extension');
   const page = await context.newPage();
-  // Render only the public homepage already checked by the server. No publisher scripts,
-  // subresources, redirects or navigations can reach services on the worker's LAN.
-  await page.route(/^https?:/, (route) => {
-    const req = route.request();
-    if (req.isNavigationRequest() && req.url() === home.url && req.frame() === page.mainFrame())
-      return route.fulfill({
-        contentType: 'text/html',
-        body: home.html,
-        headers: {
-          'content-security-policy': "default-src 'none'; frame-src chrome-extension:; style-src 'unsafe-inline'",
-        },
-      });
-    const frameUrl = req.frame().url();
-    if (frameUrl.startsWith(origin + '/') && new URL(req.url()).hostname.endsWith('.similarweb.com')) return route.fallback();
-    return route.abort();
-  });
-  await page.goto(home.url, { waitUntil: 'domcontentloaded', timeout: 10000 });
-  await page.waitForLoadState('networkidle', { timeout: 5000 });
-  await page.bringToFront();
-  const tabs = (await cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] })).targetInfos;
-  const tab = tabs.find((t) => t.url === home.url);
-  if (!tab) throw Error('Missing target tab');
+  // The extension needs only a tab URL. Do not execute publisher content, follow
+  // redirects, or filter the extension's own feature configuration and quota requests.
+  const target = 'https://' + domain + '/';
+  await page.route(target, (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Panel</title><link rel="icon" href="data:,">' }),
+  );
   const result: PanelReply = { status: null, retryAt: null, summary: '' };
   context.on('response', (response) => {
     const url = new URL(response.url());
@@ -49,7 +32,13 @@ export async function openPanel(context: BrowserContext, domain: string, home: P
     result.retryAt = retryAfter(response.headers()['retry-after'] ?? null, new Date())?.toISOString() ?? null;
   });
   const deadline = Date.parse(await permit());
-  if (!(Date.now() < deadline) || page.url() !== home.url) throw Error('Panel permit expired');
+  if (!(Date.now() < deadline)) throw Error('Panel permit expired');
+  await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 5000 });
+  await page.waitForLoadState('networkidle', { timeout: 5000 });
+  await page.bringToFront();
+  const tabs = (await cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] })).targetInfos;
+  const tab = tabs.find((t) => t.url === target);
+  if (!tab || Date.now() >= deadline || page.url() !== target) throw Error('Panel permit expired');
   await cdp.send('Extensions.triggerAction', { id, targetId: tab.targetId });
   const panelUrl = (url: URL) => url.href.split(/[?#]/)[0] === origin + '/panel/panel.html';
   const until = Date.now() + 25000;
@@ -68,12 +57,7 @@ export async function openPanel(context: BrowserContext, domain: string, home: P
 }
 
 async function run(domain: string) {
-  if (publicDomain(domain) !== domain) throw Error('Invalid domain');
-  const home = await homepageFetcher((url, ...args) => {
-    if (url.protocol !== 'https:' || publicDomain(url.hostname) !== domain) throw Error('Unexpected redirect');
-    return httpGet(url, ...args);
-  })(domain);
-  if (home.status !== 200) throw Error('Homepage unavailable');
+  if (publicDomain(domain) !== domain || !/^[a-z0-9.-]+$/.test(domain)) throw Error('Invalid domain');
   const context = await chromium.launchPersistentContext(resolve('profile'), {
     executablePath: '/opt/google/chrome/chrome',
     chromiumSandbox: true,
@@ -89,7 +73,7 @@ async function run(domain: string) {
     ],
   });
   try {
-    const result = await openPanel(context, domain, home, async () => {
+    const result = await openPanel(context, domain, async () => {
       const lines = createInterface({ input: process.stdin });
       console.log('ready');
       for await (const line of lines) return line;

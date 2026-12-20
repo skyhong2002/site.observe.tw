@@ -366,11 +366,26 @@ export async function runOnce(
     const started = now();
     if (config.collectionEnabled) await syncCollections(pool, config, started);
     const activeMonth = collectionMonth(config, started);
+    // The local lock serializes this history. Do not spend full-profile attempts or
+    // repeat a saved panel just because another source is canonical for the month.
+    const recentPanels = new Set(
+      panelDir
+        ? (
+            await rows<{ domain: string }>(
+              pool,
+              `SELECT domain FROM sends WHERE node_id='local' AND target_month=? AND JSON_VALUE(response_meta,'$.httpClient')='xvfb'
+       AND (outcome='ok' OR (outcome IN ('error','pending') AND at>?))`,
+              [activeMonth, new Date(started.getTime() - DAY)],
+            )
+          ).map((r) => r.domain)
+        : [],
+    );
     const eligible = (list: Candidate[]) =>
       panelDir
         ? list.filter(
             (c) =>
               c.watched &&
+              !recentPanels.has(c.domain) &&
               c.collection?.month === activeMonth &&
               c.collection.sources.length > 0 &&
               c.collection.missing.some((field) => ['visits', 'bounceRate', 'pagesPerVisit', 'timeOnSite'].includes(field)),
@@ -464,7 +479,7 @@ export async function runOnce(
         tally.note = hold;
         break;
       }
-      await upsertState(database, domain, { last_attempt_at: at, next_attempt_at: new Date(at.getTime() + CLAIM) });
+      if (!panelDir) await upsertState(database, domain, { last_attempt_at: at, next_attempt_at: new Date(at.getTime() + CLAIM) });
       // Reserve before the network call. A crash/timeout still consumes allowance.
       const [send] = (await database.query(
         'INSERT INTO sends (domain, at, outcome, target_month, recovery_probe, response_meta, node_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -532,9 +547,7 @@ export async function runOnce(
             send.insertId,
           ]);
           // Panel estimates are partial. Leave raw API summaries and lookup freshness untouched.
-          await upsertState(pool, domain, { next_attempt_at: null, failures: 0, last_error: null });
           if (current.recovery) await finishRecovery(pool, config, at, true);
-          await recordCollectionAttempt(pool, requestMonth, domain, at, 'response');
           tally.ok++;
           break;
         }
@@ -554,7 +567,8 @@ export async function runOnce(
         const status = error instanceof TrafficFetchError ? error.status : null;
         const message = (error instanceof Error ? error.message : String(error)).slice(0, 255);
         if (isRefusal(error)) {
-          if (config.collectorNode) await recordCollectorRefusal(pool, config, domain, error, at);
+          if (config.collectorNode && (!panelDir || [401, 403, 429].includes(error.httpStatus)))
+            await recordCollectorRefusal(pool, config, domain, error, at);
           if (config.queueOptimization)
             await pool.query('UPDATE queue_canaries SET rolled_back_at = ?, reason = ? WHERE id = ? AND rolled_back_at IS NULL', [
               at,
@@ -595,6 +609,12 @@ export async function runOnce(
           status,
           send.insertId,
         ]);
+        if (panelDir) {
+          if (current.recovery) await finishRecovery(pool, config, at, false);
+          tally.failed++;
+          tally.note = message;
+          break;
+        }
         await recordFailure(pool, domain, at, message);
         if (current.recovery) await finishRecovery(pool, config, at, false);
         if (config.collectionEnabled) await recordCollectionAttempt(pool, requestMonth, domain, at, 'error');

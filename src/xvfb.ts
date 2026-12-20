@@ -93,22 +93,18 @@ export async function collectPanel(
   const { status, retryAt, summary } = await reader(dir, domain, permit);
   const retry = retryAt ? new Date(retryAt) : null;
   const usage = /Weekly usage:\s*(\d+)\s*\/\s*(\d+)/i.exec(summary);
-  const remaining = usage ? Math.max(0, Number(usage[2]) - Number(usage[1])) : null;
+  const limited = /limit reached|quota exceeded|weekly (?:usage )?limit/i.test(summary) && !/Monthly Visits/i.test(summary);
+  const remaining = limited ? 0 : usage ? Math.max(0, Number(usage[2]) - Number(usage[1])) : null;
   await pool.query('UPDATE sends SET http_status=?,response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?', [
     status,
     JSON.stringify({ panelRemaining: remaining }),
     sendId,
   ]);
-  if (
-    status === 401 ||
-    status === 403 ||
-    status === 429 ||
-    retry ||
-    /limit reached|quota exceeded|weekly (?:usage )?limit/i.test(summary) ||
-    (remaining === 0 && !/Monthly Visits/i.test(summary))
-  ) {
+  if (status === 401 || status === 403 || status === 429 || retry) {
     throw new TrafficFetchError(status === 401 || status === 403 ? status : 429, 'Similarweb panel refused', retry, status ?? 429);
   }
+  // A local view limit isn't an upstream 429 and must not freeze other collectors.
+  if (remaining === 0 && !/Monthly Visits/i.test(summary)) throw Error('Panel weekly limit');
   if (status !== 200) throw Error('No successful Similarweb panel response');
   const panel = parseExtensionPanel(summary, domain, month);
   const observed = now();

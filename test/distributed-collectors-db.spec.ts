@@ -82,6 +82,8 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     ]);
     expect(await rows(pool, 'SELECT * FROM traffic_months')).toEqual([]);
     expect(await rows(pool, 'SELECT * FROM traffic_profiles')).toEqual([]);
+    expect(await rows(pool, 'SELECT attempts FROM collection_domains WHERE attempts>0')).toEqual([]);
+    expect(await rows(pool, 'SELECT * FROM fetch_state')).toEqual([]);
     const later = new Date(at.getTime() + 3600000);
     expect(await fetchPolicy(pool, panelConfig(), later)).toMatchObject({ reason: 'weekly-limit', weekly: { remaining: 0 } });
     expect(await runOnce(pool, { ...options, now: () => later })).toHaveProperty('skipped');
@@ -100,7 +102,22 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(await runOnce(pool, options)).toMatchObject({ sent: 1, failed: 1 });
     expect(await rows(pool, 'SELECT * FROM contributor_observations')).toEqual([]);
     expect(await rows(pool, 'SELECT outcome FROM sends')).toEqual([{ outcome: 'error' }]);
+    expect(await rows(pool, 'SELECT attempts FROM collection_domains WHERE attempts>0')).toEqual([]);
+    expect(await rows(pool, 'SELECT * FROM fetch_state')).toEqual([]);
     expect(request).not.toHaveBeenCalled();
+  });
+  it('limits only this profile on a weekly limit screen without an upstream refusal', async () => {
+    await pool.query("INSERT INTO collector_groups VALUES ('local','shared',2),('node-a','shared',2)");
+    const panelReader = async () => ({ status: null, retryAt: null, summary: 'Weekly limit reached' });
+    expect(await runOnce(pool, { config: panelConfig(), now: () => at, panelReader })).toMatchObject({
+      sent: 1,
+      failed: 1,
+      refused: false,
+    });
+    expect(await rows(pool, 'SELECT * FROM collector_holds')).toEqual([]);
+    expect(await rows(pool, 'SELECT http_status FROM sends')).toEqual([{ http_status: null }]);
+    expect((await fetchPolicy(pool, panelConfig(), at)).weekly.remaining).toBe(0);
+    expect(await collectorGate(pool, config('node-a'), at)).toBeNull();
   });
   it('honours extension retry deadlines and does not relaunch the browser during cooldown', async () => {
     const retryAt = '2026-11-21T00:00:00.000Z';
