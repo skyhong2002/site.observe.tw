@@ -104,7 +104,18 @@ export async function reserveDomain(pool: Pool, node: string, domains: string[],
     pool,
     'SELECT domain,node_id,until_at,affinity FROM collector_claims',
   );
-  const pending = await rows<{ domain: string }>(pool, "SELECT domain FROM sends WHERE outcome='pending'");
+  // Keep an issued remote panel's domain reserved through delayed delivery
+  // and replay. A terminal browser failure has no provider response to apply.
+  const pending = await rows<{ domain: string }>(
+    pool,
+    `
+    SELECT domain FROM sends WHERE outcome='pending'
+    UNION ALL
+    SELECT s.domain FROM sends s JOIN contributor_jobs j ON j.send_id=s.id
+    WHERE s.outcome='error' AND s.permit_at IS NOT NULL AND j.consumed_at IS NULL
+      AND JSON_VALUE(s.response_meta,'$.httpClient')='xvfb'
+      AND (j.completed_at IS NULL OR JSON_VALUE(j.result,'$.error') IS NULL)`,
+  );
   const domain = nextCollectorDomain(node, domains, claims, pending, now);
   if (!domain) return null;
   await pool.query(
@@ -114,10 +125,29 @@ export async function reserveDomain(pool: Pool, node: string, domains: string[],
   return domain;
 }
 
-export async function recordCollectorRefusal(pool: Pool, config: RunConfig, domain: string, error: TrafficFetchError, now: Date) {
+export async function recordCollectorRefusal(
+  pool: Pool,
+  config: RunConfig,
+  domain: string,
+  error: TrafficFetchError,
+  now: Date,
+  replayedPanelId?: number,
+) {
   await freezeRateNode(pool, config, 'provider-refusal', now);
   const until = new Date(Math.max(now.getTime() + config.cooldownMinutes * 60000, error.retryAt?.getTime() ?? 0));
-  await pool.query('UPDATE collector_claims SET affinity=1,until_at=? WHERE domain=? AND node_id=?', [until, domain, config.collectorNode]);
+  if (replayedPanelId) {
+    // Restore the original owner even if an earlier lease was removed or replaced.
+    await pool.query(
+      `INSERT INTO collector_claims(domain,node_id,send_id,until_at,affinity) VALUES(?,?,?,?,1)
+      ON DUPLICATE KEY UPDATE node_id=VALUES(node_id),send_id=VALUES(send_id),until_at=GREATEST(until_at,VALUES(until_at)),affinity=1`,
+      [domain, config.collectorNode, replayedPanelId, until],
+    );
+  } else
+    await pool.query('UPDATE collector_claims SET affinity=1,until_at=? WHERE domain=? AND node_id=?', [
+      until,
+      domain,
+      config.collectorNode,
+    ]);
   if ([401, 429].includes(error.status)) {
     const groups = await rows<{ group_id: string }>(pool, 'SELECT group_id FROM collector_groups WHERE node_id=?', [config.collectorNode]);
     for (const g of groups)

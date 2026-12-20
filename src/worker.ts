@@ -4,7 +4,7 @@ import { advanceRateTrial } from './collector-rate.ts';
 import { collectorSchedule } from './collector-schedule.ts';
 import { communityEnabled, contributorTrust } from './contributor.ts';
 import { configuredNodes } from './contributor-jobs.ts';
-import { recoverContributorRefusals } from './contributor-recovery.ts';
+import { expirePendingSends, recoverContributorRefusals } from './contributor-recovery.ts';
 import { contributorTransport } from './contributor-transport.ts';
 import { cruxConfig, runCrux } from './crux.ts';
 import { createPool } from './db.ts';
@@ -174,11 +174,7 @@ const similarwebRun = async () => {
     recoverContributorRefusals(pool, runConfig()).then(async () => {
       const config = runConfig();
       if (!config.distributedCollectors) return runOnce(pool, { config, request: contributors.request, save: contributors.save });
-      // A crashed pending send remains charged and its domain waits a day, never instant fallback.
-      await pool.query(
-        `UPDATE collector_claims c JOIN sends s ON c.send_id=s.id SET c.until_at=GREATEST(c.until_at,DATE_ADD(s.at,INTERVAL 1 DAY)) WHERE s.outcome='pending' AND s.at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)`,
-      );
-      await pool.query(`UPDATE sends SET outcome='error' WHERE outcome='pending' AND at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)`);
+      await expirePendingSends(pool);
       const control = await advanceCollectorMode(pool, config);
       if (control.mode === 'legacy-drain')
         return runOnce(pool, { config: { ...config, legacyDrain: true }, request: contributors.request, save: contributors.save });

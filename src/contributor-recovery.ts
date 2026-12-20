@@ -6,6 +6,16 @@ import type { RunConfig } from './scheduler.ts';
 import { retryAfter, TrafficFetchError } from './similarweb.ts';
 import { collectPanel, remotePanel } from './xvfb.ts';
 
+// Xvfb startup errors have a per-node cooldown in the scheduler. An issued
+// permit with an outstanding result remains protected by reserveDomain.
+export async function expirePendingSends(pool: Pool) {
+  await pool.query(`UPDATE collector_claims c JOIN sends s ON c.send_id=s.id
+    SET c.until_at=GREATEST(c.until_at,DATE_ADD(s.at,INTERVAL 1 DAY))
+    WHERE s.outcome='pending' AND s.at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)
+      AND COALESCE(JSON_VALUE(s.response_meta,'$.httpClient'),'')<>'xvfb'`);
+  await pool.query("UPDATE sends SET outcome='error' WHERE outcome='pending' AND at<DATE_SUB(UTC_TIMESTAMP(),INTERVAL 15 MINUTE)");
+}
+
 /** Apply a persisted refusal if the worker exited before consuming the result. */
 export async function recoverContributorRefusals(pool: Pool, config: RunConfig, now = new Date()) {
   const connection = await pool.getConnection();
@@ -73,7 +83,7 @@ export async function recoverContributorRefusals(pool: Pool, config: RunConfig, 
           ? { ...config, collectorNode: job.node_id }
           : config;
       if (scoped.collectorNode && (!panel || [401, 403, 429].includes(reply.status)))
-        await recordCollectorRefusal(pool, scoped, job.domain, error, now);
+        await recordCollectorRefusal(pool, scoped, job.domain, error, now, panel ? job.send_id : undefined);
       const adaptive = config.adaptiveBackoff ? await refuseProvider(pool, scoped, error, now) : null;
       const until =
         adaptive?.until ??
