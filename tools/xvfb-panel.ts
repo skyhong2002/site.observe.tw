@@ -1,0 +1,95 @@
+import { resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { pathToFileURL } from 'node:url';
+import { type BrowserContext, chromium } from 'playwright-core';
+import { publicDomain, retryAfter } from '../src/similarweb.ts';
+import { PANEL_VERSION, type PanelReply } from '../src/xvfb.ts';
+
+const id = 'hoklmmgfnpapgjgcpechhaamimifchmp';
+const origin = 'chrome-extension://' + id;
+const extension = resolve('extension');
+
+export async function preparePanelTab(context: BrowserContext, target: string) {
+  const page = await context.newPage();
+  const tabSession = await context.newCDPSession(page);
+  await tabSession.send('Network.enable');
+  await tabSession.send('Network.setBypassServiceWorker', { bypass: true });
+  // The extension needs only a tab URL. Do not execute publisher content, follow
+  // redirects, or filter the extension's own feature configuration and quota requests.
+  await page.route(target, (route) =>
+    route.fulfill({ contentType: 'text/html', body: '<!doctype html><title>Panel</title><link rel="icon" href="data:,">' }),
+  );
+  return page;
+}
+
+export async function openPanel(context: BrowserContext, domain: string, permit: () => Promise<string>): Promise<PanelReply> {
+  const cdp = await context.browser()!.newBrowserCDPSession();
+  const workerUrl = origin + '/background/background.js';
+  if (!context.serviceWorkers().some((w) => w.url() === workerUrl))
+    await context.waitForEvent('serviceworker', { predicate: (w) => w.url() === workerUrl, timeout: 10000 });
+  const info = (await cdp.send('Extensions.getExtensions')).extensions.find((e) => e.id === id && e.enabled);
+  if (!info || info.path !== extension || info.version !== PANEL_VERSION) throw Error('Unexpected extension');
+  const target = 'https://' + domain + '/';
+  const page = await preparePanelTab(context, target);
+  const result: PanelReply = { status: null, retryAt: null, summary: '' };
+  context.on('response', (response) => {
+    const url = new URL(response.url());
+    if (url.origin !== 'https://data.similarweb.com' || url.searchParams.get('domain') !== domain) return;
+    if ([401, 403, 429].includes(result.status ?? 0) || result.retryAt) return;
+    result.status = response.status();
+    result.retryAt = retryAfter(response.headers()['retry-after'] ?? null, new Date())?.toISOString() ?? null;
+  });
+  const deadline = Date.parse(await permit());
+  if (!(Date.now() < deadline)) throw Error('Panel permit expired');
+  await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 5000 });
+  await page.waitForLoadState('networkidle', { timeout: 5000 });
+  await page.bringToFront();
+  const tabs = (await cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] })).targetInfos;
+  const tab = tabs.find((t) => t.url === target);
+  if (!tab || Date.now() >= deadline || page.url() !== target) throw Error('Panel permit expired');
+  await cdp.send('Extensions.triggerAction', { id, targetId: tab.targetId });
+  const panelUrl = (url: URL) => url.href.split(/[?#]/)[0] === origin + '/panel/panel.html';
+  const until = Date.now() + 25000;
+  while (Date.now() < until && !result.retryAt && ![401, 403, 429].includes(result.status ?? 0)) {
+    await page.waitForTimeout(300);
+    const frame = page.frame({ url: panelUrl });
+    if (!frame) continue;
+    const text = await frame
+      .locator('body')
+      .innerText({ timeout: 1000 })
+      .catch(() => '');
+    result.summary = text.split(/Go to traffic and engagement|Top Keywords|Geography|Traffic Sources/i)[0].slice(0, 4096);
+    if (/Avg\. Visit Duration\s+\d\d:\d\d:\d\d|Oops!|I agree|limit reached|quota exceeded|no data/i.test(result.summary)) break;
+  }
+  return result;
+}
+
+async function run(domain: string) {
+  if (publicDomain(domain) !== domain || !/^[a-z0-9.-]+$/.test(domain)) throw Error('Invalid domain');
+  const context = await chromium.launchPersistentContext(resolve('profile'), {
+    executablePath: '/opt/google/chrome/chrome',
+    chromiumSandbox: true,
+    headless: false,
+    ignoreDefaultArgs: ['--disable-extensions'],
+    acceptDownloads: false,
+    viewport: { width: 1440, height: 1120 },
+    args: [
+      '--window-size=1500,1250',
+      '--enable-unsafe-extension-debugging',
+      '--disable-extensions-except=' + extension,
+      '--load-extension=' + extension,
+    ],
+  });
+  try {
+    const result = await openPanel(context, domain, async () => {
+      const lines = createInterface({ input: process.stdin });
+      console.log('ready');
+      for await (const line of lines) return line;
+      throw Error('Missing permit');
+    });
+    console.log(JSON.stringify(result));
+  } finally {
+    await context.close();
+  }
+}
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await run(process.argv[2]);

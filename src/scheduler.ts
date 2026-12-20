@@ -11,12 +11,13 @@ import {
   validCollectionMonth,
 } from './collection.ts';
 import { type Pool, rows } from './db.ts';
-import { collectorEnabled, collectorGate, recordCollectorRefusal, reserveDomain } from './distributed-collectors.ts';
+import { collectorEnabled, collectorGate, collectorPermit, recordCollectorRefusal, reserveDomain } from './distributed-collectors.ts';
 import { fetchPolicy, policyNote } from './fetch-policy.ts';
 import { shiftMonth } from './metrics.ts';
 import { finishRecovery, refuseProvider, reserveRecovery } from './provider-backoff.ts';
 import { fetchSummary, isRefusal, parseDomainTraffic, requestSimilarweb, responseMetadata, TrafficFetchError } from './similarweb.ts';
 import { saveTraffic } from './store.ts';
+import { collectPanel, PANEL_NODE, PANEL_VERSION, readPanel } from './xvfb.ts';
 
 // The one place that sends requests to data.similarweb.com. This machine has
 // one IP. Every run shares an optional weekly budget, sends requests 3 s apart,
@@ -50,6 +51,7 @@ export function runConfig(env: Record<string, string | undefined> = process.env)
     throw Error('SITE_SIMILARWEB_RELEASE_DAY must be an integer from 1 to 28');
   }
   return {
+    xvfbDir: env.SITE_XVFB_DIR?.trim() || null,
     distributedCollectors: env.SITE_DISTRIBUTED_COLLECTORS === '1',
     rateTrial: /^[a-zA-Z0-9_-]{1,64}$/.test(env.SITE_COLLECTOR_RATE_TRIAL ?? '') ? env.SITE_COLLECTOR_RATE_TRIAL! : null,
     collectorNode: undefined as string | undefined,
@@ -334,6 +336,7 @@ export async function runOnce(
     delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
     only,
     save = saveTraffic,
+    panelReader = readPanel,
   }: {
     config?: RunConfig;
     request?: typeof fetch;
@@ -345,11 +348,14 @@ export async function runOnce(
     only?: string[];
     /** Alternate persistence for provenance-bearing contributor observations. */
     save?: typeof saveTraffic;
+    panelReader?: typeof readPanel;
   } = {},
 ) {
   if (config.distributedCollectors && !config.collectorNode && !config.legacyDrain)
     return { skipped: 'distributed scheduler owns dispatch' };
   if (config.budget <= 0) return { skipped: 'budget is 0' };
+  const panelDir = config.collectorNode === 'local' ? config.xvfbDir : null;
+  if (config.xvfbDir && !config.collectorNode) return { skipped: 'Xvfb requires distributed local dispatch' };
   const conn = await pool.getConnection();
   const lockName = config.collectorNode ? `traffic-node:${config.collectorNode}` : 'traffic-similarweb';
   let allocator = false;
@@ -359,7 +365,33 @@ export async function runOnce(
     if (lock.got !== 1) return { skipped: 'another run holds the lock' };
     const started = now();
     if (config.collectionEnabled) await syncCollections(pool, config, started);
-    let candidates = await loadCandidates(pool, config, started);
+    const activeMonth = collectionMonth(config, started);
+    // The local lock serializes this history. Do not spend full-profile attempts or
+    // repeat a saved panel just because another source is canonical for the month.
+    const recentPanels = new Set(
+      panelDir
+        ? (
+            await rows<{ domain: string }>(
+              pool,
+              `SELECT domain FROM sends WHERE node_id='local' AND target_month=? AND JSON_VALUE(response_meta,'$.httpClient')='xvfb'
+       AND (outcome='ok' OR (outcome IN ('error','pending') AND at>?))`,
+              [activeMonth, new Date(started.getTime() - DAY)],
+            )
+          ).map((r) => r.domain)
+        : [],
+    );
+    const eligible = (list: Candidate[]) =>
+      panelDir
+        ? list.filter(
+            (c) =>
+              c.watched &&
+              !recentPanels.has(c.domain) &&
+              c.collection?.month === activeMonth &&
+              c.collection.sources.length > 0 &&
+              c.collection.missing.some((field) => ['visits', 'bounceRate', 'pagesPerVisit', 'timeOnSite'].includes(field)),
+          )
+        : list;
+    let candidates = eligible(await loadCandidates(pool, config, started));
     const initial = new Set(candidates.filter((c) => !c.lastAttempt && c.nextAttempt <= started.getTime()).map((c) => c.domain));
     if (only?.length) {
       const attempted = new Set(
@@ -403,7 +435,7 @@ export async function runOnce(
       0,
       policy.maxPerRun,
     );
-    const targetMonth = collectionMonth(config, started);
+    const targetMonth = activeMonth;
     const [run] = (await pool.query('INSERT INTO runs (started_at, budget) VALUES (?, ?)', [started, config.budget])) as unknown as [
       { insertId: number },
     ];
@@ -428,7 +460,7 @@ export async function runOnce(
         allocationTransaction = true;
         database = conn as unknown as Pool;
         if (!(await collectorEnabled(database, config.collectorNode)) || (await collectorGate(database, config, at))) break;
-        candidates = await loadCandidates(database, config, at);
+        candidates = eligible(await loadCandidates(database, config, at));
         const fresh = only ? candidates.filter((c) => only.includes(c.domain)) : candidates;
         const available = dueDomains(fresh, at, Infinity, config.similarwebReleaseDay);
         const reserved = await reserveDomain(database, config.collectorNode, available, at);
@@ -447,7 +479,7 @@ export async function runOnce(
         tally.note = hold;
         break;
       }
-      await upsertState(database, domain, { last_attempt_at: at, next_attempt_at: new Date(at.getTime() + CLAIM) });
+      if (!panelDir) await upsertState(database, domain, { last_attempt_at: at, next_attempt_at: new Date(at.getTime() + CLAIM) });
       // Reserve before the network call. A crash/timeout still consumes allowance.
       const [send] = (await database.query(
         'INSERT INTO sends (domain, at, outcome, target_month, recovery_probe, response_meta, node_id) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -459,7 +491,8 @@ export async function runOnce(
           current.recovery ? 1 : 0,
           JSON.stringify({
             egressRoute: config.collectorNode && config.collectorNode !== 'local' ? `contributor:${config.collectorNode}` : 'direct',
-            httpClient: 'node-fetch',
+            httpClient: panelDir ? 'xvfb' : 'node-fetch',
+            ...(panelDir ? { sourceNode: PANEL_NODE, sourceVersion: 'xvfb-' + PANEL_VERSION } : {}),
             ...(current.rateExperiment?.tagRequests
               ? {
                   rateTrialId: current.rateExperiment.id,
@@ -498,6 +531,26 @@ export async function runOnce(
       if (current.recovery) await reserveRecovery(pool, config, at);
       let data: Record<string, unknown>;
       try {
+        if (panelDir) {
+          await collectPanel(
+            pool,
+            send.insertId,
+            domain,
+            requestMonth,
+            panelDir,
+            panelReader,
+            async () => (await collectorPermit(pool, 'local', send.insertId, config, now()))?.startBy ?? null,
+            now,
+          );
+          await pool.query("UPDATE sends SET outcome='ok', response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?", [
+            JSON.stringify({ targetMonthSaved: true, latestMonth: requestMonth, latestProfileMonth: requestMonth }),
+            send.insertId,
+          ]);
+          // Panel estimates are partial. Leave raw API summaries and lookup freshness untouched.
+          if (current.recovery) await finishRecovery(pool, config, at, true);
+          tally.ok++;
+          break;
+        }
         // Record the actual HTTP response before parsing, including success and malformed JSON.
         // Transport adapters may replace the default route/client on this reservation first.
         const observedRequest = (async (input: string, init: RequestInit) => {
@@ -514,7 +567,8 @@ export async function runOnce(
         const status = error instanceof TrafficFetchError ? error.status : null;
         const message = (error instanceof Error ? error.message : String(error)).slice(0, 255);
         if (isRefusal(error)) {
-          if (config.collectorNode) await recordCollectorRefusal(pool, config, domain, error, at);
+          if (config.collectorNode && (!panelDir || [401, 403, 429].includes(error.httpStatus)))
+            await recordCollectorRefusal(pool, config, domain, error, at);
           if (config.queueOptimization)
             await pool.query('UPDATE queue_canaries SET rolled_back_at = ?, reason = ? WHERE id = ? AND rolled_back_at IS NULL', [
               at,
@@ -540,12 +594,13 @@ export async function runOnce(
             adaptive?.until ??
             error.retryAt ??
             new Date(at.getTime() + (status === 429 ? config.quotaCooldownHours * 3_600_000 : config.cooldownMinutes * 60_000));
-          await upsertState(pool, domain, {
-            refused_at: at,
-            retry_after_at: retryAt,
-            next_attempt_at: config.collectorNode ? retryAt : null,
-            last_error: message,
-          });
+          if (!panelDir)
+            await upsertState(pool, domain, {
+              refused_at: at,
+              retry_after_at: retryAt,
+              next_attempt_at: config.collectorNode ? retryAt : null,
+              last_error: message,
+            });
           tally.refused = true;
           tally.note = message;
           break;
@@ -555,6 +610,12 @@ export async function runOnce(
           status,
           send.insertId,
         ]);
+        if (panelDir) {
+          if (current.recovery) await finishRecovery(pool, config, at, false);
+          tally.failed++;
+          tally.note = message;
+          break;
+        }
         await recordFailure(pool, domain, at, message);
         if (current.recovery) await finishRecovery(pool, config, at, false);
         if (config.collectionEnabled) await recordCollectionAttempt(pool, requestMonth, domain, at, 'error');

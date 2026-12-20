@@ -17,6 +17,7 @@ import { runConfig, runOnce } from './scheduler.ts';
 import { browserFetcher } from './tech-browser.ts';
 import { runTech, techConfig } from './tech-scan.ts';
 import { nextPacedRun } from './worker-timing.ts';
+import { PANEL_NODE } from './xvfb.ts';
 
 // Similarweb sends are paced only while eligible; long waits keep an hourly database-only heartbeat.
 // Homepage scans have their own persisted daily interval. Radar retains its daily schedule.
@@ -26,9 +27,14 @@ const pool = createPool(undefined, { size: 12 });
 const contributorNodes = communityEnabled() ? configuredNodes() : [];
 if (contributorNodes.some((node) => !contributorTrust()[node])) throw Error('Automatic contributors require explicit contributor trust');
 const contributors = contributorTransport(pool, contributorNodes, releaseRevision() ?? 'development', experimentalRequest(pool));
-if (runConfig().distributedCollectors && !runConfig().adaptiveBackoff)
-  throw Error('Distributed collectors require persistent adaptive backoff');
-const minute = runConfig().runMinute;
+const initial = runConfig();
+if (initial.distributedCollectors && !initial.adaptiveBackoff) throw Error('Distributed collectors require persistent adaptive backoff');
+if (
+  initial.xvfbDir &&
+  (!initial.distributedCollectors || !initial.collectionEnabled || !communityEnabled() || !contributorTrust()[PANEL_NODE])
+)
+  throw Error('Xvfb requires distributed collection and trusted xvfb-panel observations');
+const minute = initial.runMinute;
 const radarHour = Number(process.env.SITE_RADAR_HOUR ?? 3);
 const cruxHour = cruxConfig().hour;
 const taipeiHour = (now: Date) => (now.getUTCHours() + 8) % 24;
@@ -239,7 +245,13 @@ const stop = async () => {
 process.once('SIGTERM', stop);
 process.once('SIGINT', stop);
 console.log(
-  JSON.stringify({ worker: 'site-observe', budget: runConfig().budget, techBudget: techConfig().budget, next: nextRun().toISOString() }),
+  JSON.stringify({
+    worker: 'site-observe',
+    localTransport: initial.xvfbDir ? 'xvfb' : 'fetch',
+    budget: initial.budget,
+    techBudget: techConfig().budget,
+    next: nextRun().toISOString(),
+  }),
 );
 schedule();
 schedulePaced();
