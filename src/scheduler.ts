@@ -594,12 +594,13 @@ export async function runOnce(
             adaptive?.until ??
             error.retryAt ??
             new Date(at.getTime() + (status === 429 ? config.quotaCooldownHours * 3_600_000 : config.cooldownMinutes * 60_000));
-          await upsertState(pool, domain, {
-            refused_at: at,
-            retry_after_at: retryAt,
-            next_attempt_at: config.collectorNode ? retryAt : null,
-            last_error: message,
-          });
+          if (!panelDir)
+            await upsertState(pool, domain, {
+              refused_at: at,
+              retry_after_at: retryAt,
+              next_attempt_at: config.collectorNode ? retryAt : null,
+              last_error: message,
+            });
           tally.refused = true;
           tally.note = message;
           break;

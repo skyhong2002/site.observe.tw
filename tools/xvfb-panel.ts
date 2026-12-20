@@ -17,6 +17,8 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   const info = (await cdp.send('Extensions.getExtensions')).extensions.find((e) => e.id === id && e.enabled);
   if (!info || info.path !== extension || info.version !== PANEL_VERSION) throw Error('Unexpected extension');
   const page = await context.newPage();
+  const tabSession = await context.newCDPSession(page);
+  await tabSession.send('Network.setBypassServiceWorker', { bypass: true });
   // The extension needs only a tab URL. Do not execute publisher content, follow
   // redirects, or filter the extension's own feature configuration and quota requests.
   const target = 'https://' + domain + '/';

@@ -128,6 +128,14 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(await runOnce(pool, { ...options, now: () => new Date('2026-11-20T12:00:00Z') })).toHaveProperty('skipped');
     expect(panelReader).toHaveBeenCalledTimes(1);
     expect(await rows(pool, 'SELECT id FROM contributor_observations')).toEqual([]);
+    expect(await rows(pool, 'SELECT * FROM fetch_state')).toEqual([]);
+    const [{ domain }] = await rows<{ domain: string }>(pool, 'SELECT domain FROM sends');
+    const retry = new Date(retryAt);
+    // A refused domain stays with the original node until its successful recovery.
+    expect(await reserveDomain(pool, 'node-a', [domain], retry)).toBeNull();
+    const recovered = async () => ({ status: 200, retryAt: null, summary: summary(domain) });
+    expect(await runOnce(pool, { ...options, now: () => retry, only: [domain], panelReader: recovered })).toMatchObject({ ok: 1 });
+    expect(await reserveDomain(pool, 'node-a', [domain], retry)).toBe(domain);
   });
   it('allows another node to dispatch a distinct domain while the first HTTP is still in flight', async () => {
     let release!: () => void;
