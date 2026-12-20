@@ -35,3 +35,7 @@ docker compose -f compose.yaml -f compose.xvfb.yaml up -d --build --wait
 回復時先停用中央的 `SITE_XVFB_CONTRIBUTORS` 並重啟 Worker，再依原 Compose 設定重建 agent，停止 panel 容器，保留所有 volume。節點的 protocol、版本或瀏覽器不符時，請先修復節點，勿重送已預留的工作。
 
 為了與舊版網站相容，protocol 2 的面板工作以 `xvfb:` 標記工作網域，舊版 agent 會在申請許可前拒絕。原始網域保留於 `sends.domain`。超過 248 字元的網域由本機處理。瀏覽器失敗後的 24 小時等待僅套用至出錯節點，上游拒絕仍保留原節點限制。
+
+### 已取得許可但回傳遺失
+
+即使工作逾時，排程仍保留該網域，讓延遲的拒絕回應能套用退避。先停止該節點的 agent，按 sends.id 核對原 volume 的工作檔、outbox、responses（含暫存檔）及備份。若仍可還原，應保留紀錄並讓原 agent 回傳。僅在確認永久遺失且沒有在途回應時，才在 MariaDB 用戶端將 `@lost_node` 與 `@lost_send_id` 設為該節點名稱和送出編號，再從專案根目錄執行 `SOURCE tools/reconcile-lost-panel.sql`。此操作會終結該工作，之後送達的回應將被忽略。只應更新一筆逾 15 分鐘且已標為 error 的工作。若為零筆請重新核對。原預留、許可和退避均保留，恢復 agent 後交由排程選取下一筆工作。

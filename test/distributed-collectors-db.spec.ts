@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { load } from 'cheerio';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { continueCollectorDispatch } from '../src/collector-continuation.ts';
@@ -122,6 +123,29 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
       ok: 1,
     });
     expect(panelReader.mock.calls[0][1]).toBe('a.tw');
+  });
+  it('releases only a confirmed lost result and retains the charge and any delivered reply', async () => {
+    const old = new Date(Date.now() - 3600000);
+    await pool.query(
+      `INSERT INTO sends (id,node_id,domain,at,outcome,permit_at,response_meta)
+       VALUES (101,'node-a','a.tw',?,'error',?,'{"httpClient":"xvfb"}'),(102,'node-a','b.tw',?,'error',?,'{"httpClient":"xvfb"}')`,
+      [old, old, old, old],
+    );
+    await pool.query(
+      `INSERT INTO contributor_jobs (send_id,source_node,domain,created_at,expires_at,claimed_at)
+       SELECT id,node_id,CONCAT('xvfb:',domain),at,at,at FROM sends`,
+    );
+    await pool.query(`UPDATE contributor_jobs SET result='{"reply":{"status":403}}',completed_at=? WHERE send_id=102`, [old]);
+    const now = new Date();
+    expect(await reserveDomain(pool, 'local', ['a.tw'], now)).toBeNull();
+    const sql = await readFile(new URL('../tools/reconcile-lost-panel.sql', import.meta.url), 'utf8');
+    for (const id of [102, 101]) await pool.query(`SET @lost_node='node-a',@lost_send_id=?;\n${sql}`, [id]);
+    expect(await reserveDomain(pool, 'local', ['a.tw'], now)).toBe('a.tw');
+    expect(await reserveDomain(pool, 'local', ['b.tw'], now)).toBeNull();
+    expect(await rows(pool, "SELECT id FROM sends WHERE permit_at IS NOT NULL AND outcome='error' ORDER BY id")).toEqual([
+      { id: 101 },
+      { id: 102 },
+    ]);
   });
   it('expires failed starts but holds permitted panels through late refusal replay on the original node', async () => {
     const now = new Date();
