@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { PANEL_JOB } from '../src/panel-wire.ts';
 import { extensionHeaders, publicDomain, swContext } from '../src/similarweb.ts';
 
 export interface FetchJob {
@@ -30,7 +31,9 @@ export async function fetchContributorJob(
   now = new Date(),
   panel?: () => Promise<FetchReply>,
 ): Promise<FetchReply> {
-  if (publicDomain(job.domain) !== job.domain || !/^[1-9]\d{0,15}$/.test(job.requestId)) throw Error('invalid contributor job');
+  if (!!panel !== job.domain.startsWith(PANEL_JOB)) throw Error('Unexpected job transport');
+  const domain = panel ? job.domain.slice(PANEL_JOB.length) : job.domain;
+  if (publicDomain(domain) !== domain || !/^[1-9]\d{0,15}$/.test(job.requestId)) throw Error('invalid contributor job');
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const file = join(directory, `${job.requestId}.json`);
   const cached = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {

@@ -106,6 +106,21 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(await rows(pool, 'SELECT * FROM fetch_state')).toEqual([]);
     expect(request).not.toHaveBeenCalled();
   });
+  it('keeps another node eligible after a browser error but deduplicates an accepted panel globally', async () => {
+    await pool.query(
+      `INSERT INTO sends (node_id,domain,target_month,at,outcome,response_meta)
+      VALUES ('node-a','a.tw','202610',?,'error','{"httpClient":"xvfb"}'),
+             ('node-a','b.tw','202610',?,'ok','{"httpClient":"xvfb"}')`,
+      [at, at],
+    );
+    const panelReader = vi.fn(async (_dir: string, domain: string) => ({ status: 200, retryAt: null, summary: summary(domain) }));
+    expect(await runOnce(pool, { config: { ...panelConfig(), xvfbContributors: true }, now: () => at, panelReader })).toMatchObject({
+      due: 1,
+      sent: 1,
+      ok: 1,
+    });
+    expect(panelReader.mock.calls[0][1]).toBe('a.tw');
+  });
   it('limits only this profile on a weekly limit screen without an upstream refusal', async () => {
     await pool.query("INSERT INTO collector_groups VALUES ('local','shared',2),('node-a','shared',2)");
     const panelReader = async () => ({ status: null, retryAt: null, summary: 'Weekly limit reached' });

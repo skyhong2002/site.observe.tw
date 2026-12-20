@@ -1,5 +1,8 @@
 import type { FetchReply } from '../tools/contributor-fetch.ts';
 
+// Protocol 2 has no transport field. A tagged job is deliberately not a valid
+// hostname, so an older direct agent rejects it before asking for a permit.
+export const PANEL_JOB = 'xvfb:';
 export const PANEL_VERSION = '6.12.27';
 export const PANEL_AGENT = 'xvfb-' + PANEL_VERSION + '+';
 export interface PanelReply {

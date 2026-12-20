@@ -33,3 +33,5 @@ docker compose -f compose.yaml -f compose.xvfb.yaml up -d --build --wait
 瀏覽器使用 Playwright 的 seccomp 清單，在 Chromium 自己建立的使用者命名空間內允許 chroot。容器移除所有 capabilities，保留 Chrome 沙箱。只有 agent 掛載節點金鑰，瀏覽器透過私有 Unix socket 等待一次性許可。先確認沒有在途任務並更新中央 Worker，再逐台切換，核對 agent 回報的 `xvfb-6.12.27+` 版本與兩個容器的健康狀態。網站仍使用 protocol 2，文字面板由 Worker 檢核及保存，來源為 `xvfb-panel`，實際節點記在 `sends.node_id`。網站的額度預估可能不含 Worker 專用設定，應以 Worker 和資料庫為準。
 
 回復時先停用中央的 `SITE_XVFB_CONTRIBUTORS` 並重啟 Worker，再依原 Compose 設定重建 agent，停止 panel 容器，保留所有 volume。節點的 protocol、版本或瀏覽器不符時，請先修復節點，勿重送已預留的工作。
+
+為了與舊版網站相容，protocol 2 的面板工作以 `xvfb:` 標記工作網域，舊版 agent 會在申請許可前拒絕。原始網域保留於 `sends.domain`。超過 248 字元的網域由本機處理。瀏覽器失敗後的 24 小時等待僅套用至出錯節點，上游拒絕仍保留原節點限制。

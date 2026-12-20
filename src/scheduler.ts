@@ -14,6 +14,7 @@ import { type Pool, rows } from './db.ts';
 import { collectorEnabled, collectorGate, collectorPermit, recordCollectorRefusal, reserveDomain } from './distributed-collectors.ts';
 import { fetchPolicy, policyNote, usesPanel } from './fetch-policy.ts';
 import { shiftMonth } from './metrics.ts';
+import { PANEL_JOB } from './panel-wire.ts';
 import { finishRecovery, refuseProvider, reserveRecovery } from './provider-backoff.ts';
 import { fetchSummary, isRefusal, parseDomainTraffic, requestSimilarweb, responseMetadata, TrafficFetchError } from './similarweb.ts';
 import { saveTraffic } from './store.ts';
@@ -375,14 +376,15 @@ export async function runOnce(
           await rows<{ domain: string }>(
             db,
             `SELECT domain FROM sends WHERE target_month=? AND JSON_VALUE(response_meta,'$.httpClient')='xvfb'
-       AND (outcome='ok' OR (outcome IN ('error','pending') AND at>?))`,
-            [activeMonth, new Date(started.getTime() - DAY)],
+       AND (outcome='ok' OR (node_id=? AND outcome IN ('error','pending') AND at>?))`,
+            [activeMonth, config.collectorNode, new Date(started.getTime() - DAY)],
           )
         ).map((r) => r.domain),
       );
       return list.filter(
         (c) =>
           c.watched &&
+          (config.collectorNode === 'local' || c.domain.length + PANEL_JOB.length <= 253) &&
           !recentPanels.has(c.domain) &&
           c.collection?.month === activeMonth &&
           c.collection.sources.length > 0 &&
@@ -544,9 +546,8 @@ export async function runOnce(
                   )
                 : remotePanel(pool, config.collectorNode!, domain, send.insertId),
             now,
+            config,
           );
-          // Panel estimates are partial. Leave raw API summaries and lookup freshness untouched.
-          if (current.recovery) await finishRecovery(pool, config, at, true);
           tally.ok++;
           break;
         }

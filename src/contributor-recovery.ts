@@ -21,7 +21,7 @@ export async function recoverContributorRefusals(pool: Pool, config: RunConfig, 
       target_month: string | null;
     }>(
       pool,
-      "SELECT j.send_id,j.domain,s.node_id,s.target_month,JSON_VALUE(s.response_meta,'$.httpClient') AS client,j.result FROM contributor_jobs j JOIN sends s ON s.id=j.send_id WHERE j.completed_at IS NOT NULL AND j.consumed_at IS NULL AND s.outcome IN ('pending','error') AND (?=0 OR s.at<DATE_SUB(?,INTERVAL 2 MINUTE)) ORDER BY j.send_id",
+      "SELECT j.send_id,s.domain,s.node_id,s.target_month,JSON_VALUE(s.response_meta,'$.httpClient') AS client,j.result FROM contributor_jobs j JOIN sends s ON s.id=j.send_id WHERE j.completed_at IS NOT NULL AND j.consumed_at IS NULL AND s.outcome IN ('pending','error') AND (?=0 OR s.at<DATE_SUB(?,INTERVAL 2 MINUTE)) ORDER BY j.send_id",
       [config.distributedCollectors ? 1 : 0, now],
     );
     for (const job of jobs) {
@@ -30,7 +30,9 @@ export async function recoverContributorRefusals(pool: Pool, config: RunConfig, 
       if (!reply) continue;
       let status = reply.status;
       const panel = job.client === 'xvfb';
-      if (panel && job.node_id && job.target_month) {
+      if (panel) {
+        if (!job.node_id || !job.target_month) continue;
+        status = 0; // Only a validated panel refusal can change provider state.
         // A durable protocol-2 result can arrive after the worker timed out or restarted.
         try {
           await collectPanel(
@@ -40,8 +42,8 @@ export async function recoverContributorRefusals(pool: Pool, config: RunConfig, 
             job.target_month,
             () => remotePanel(pool, job.node_id!, job.domain, job.send_id, result),
             () => now,
+            { ...config, collectorNode: job.node_id },
           );
-          await pool.query('DELETE FROM collector_claims WHERE send_id=?', [job.send_id]);
         } catch (e) {
           if (!(e instanceof TrafficFetchError)) {
             if (e && typeof e === 'object' && 'code' in e) throw e;

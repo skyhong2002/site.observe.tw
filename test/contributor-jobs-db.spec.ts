@@ -123,12 +123,14 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     }
     if (!job) throw Error('No remote panel assigned');
     expect(job.requiresPermit).toBe(true);
+    expect(job.domain).toMatch(/^xvfb:/);
+    const domain = job.domain.slice(5);
     expect((await api(job.requestId + '/permit', {})).statusCode).toBe(200);
     expect((await api(job.requestId + '/permit', {})).statusCode).toBe(409);
     const label = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ')[Number(month.slice(4)) - 1] + ' ' + month.slice(0, 4);
     const summary =
       'Weekly usage: 15/15 ' +
-      job.domain +
+      domain +
       ' Similarweb platform Visits Over Time All Traffic ' +
       label +
       ' Bounce Rate 54.21% Pages per Visit 3.25 Monthly Visits 3.2B Avg. Visit Duration 00:03:04';
@@ -147,18 +149,34 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     expect((await fetchPolicy(pool, config)).weekly).toMatchObject({ limit: 15, used: 1, remaining: 0 });
     const local = { ...config, collectorNode: 'local' };
     expect((await fetchPolicy(pool, local)).weekly.remaining).toBe(15);
-    await runOnce(pool, { config: local, only: [job.domain], panelReader: forbidden });
+    await runOnce(pool, { config: local, only: [domain], panelReader: forbidden });
     expect(forbidden).not.toHaveBeenCalled();
     expect(await rows(pool, 'SELECT source_node,target_month FROM contributor_observations')).toEqual([
       { source_node: 'xvfb-panel', target_month: month },
     ]);
     expect(await rows(pool, 'SELECT domain FROM fetch_state')).toEqual([]);
     expect(await rows(pool, 'SELECT attempts FROM collection_domains WHERE attempts>0')).toEqual([]);
-    await pool.query("UPDATE sends SET outcome='error',at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 4 MINUTE)");
+    await pool.query("UPDATE sends SET outcome='error',recovery_probe=1,at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 4 MINUTE)");
+    await pool.query("INSERT INTO collector_backoff(node_id,phase,updated_at) SELECT node_id,'half-open',at FROM sends");
     await pool.query('UPDATE contributor_jobs SET consumed_at=NULL');
     await recoverContributorRefusals(pool, config);
     expect(await rows(pool, 'SELECT outcome FROM sends')).toEqual([{ outcome: 'ok' }]);
     expect(await rows(pool, 'SELECT id FROM contributor_observations')).toHaveLength(1);
+    await recoverContributorRefusals(pool, config);
+    expect(await rows(pool, 'SELECT successes FROM collector_backoff')).toEqual([{ successes: 1 }]);
+    await pool.query("UPDATE collector_backoff SET phase='open',successes=0,last_refused_at=UTC_TIMESTAMP()");
+    await pool.query("UPDATE sends SET outcome='error'");
+    await pool.query('UPDATE contributor_jobs SET consumed_at=NULL');
+    await recoverContributorRefusals(pool, config);
+    expect(await rows(pool, 'SELECT phase,successes FROM collector_backoff')).toEqual([{ phase: 'open', successes: 0 }]);
+    await pool.query("UPDATE sends SET outcome='error',permit_at=NULL");
+    await pool.query('UPDATE contributor_jobs SET consumed_at=NULL,result=?', [
+      JSON.stringify({ sourceVersion, reply: { ...reply, status: 429 } }),
+    ]);
+    await recoverContributorRefusals(pool, config);
+    expect(await rows(pool, 'SELECT outcome FROM sends')).toEqual([{ outcome: 'error' }]);
+    expect(await rows(pool, 'SELECT refusals FROM collector_backoff')).toEqual([{ refusals: 0 }]);
+    expect(await rows(pool, 'SELECT domain FROM collector_claims')).toEqual([]);
   }, 10000);
   it('saves a node response only as community data, deduplicates retries and preserves shared spacing', async () => {
     await claim();

@@ -5,7 +5,9 @@ import { createContributorPayload, saveContributorPayload, validateContributorPa
 import { type JobResult, waitForContributor } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
 import { parseExtensionPanel } from './extension-panel.js';
-import { decodePanel, PANEL_VERSION, type PanelReply } from './panel-wire.ts';
+import { decodePanel, PANEL_JOB, PANEL_VERSION, type PanelReply } from './panel-wire.ts';
+import { finishRecovery } from './provider-backoff.ts';
+import type { RunConfig } from './scheduler.ts';
 import { publicDomain, TrafficFetchError } from './similarweb.ts';
 
 export const PANEL_NODE = 'xvfb-panel';
@@ -77,10 +79,11 @@ export const readPanel: PanelReader = async (dir, domain, permit) => {
 };
 
 export async function remotePanel(pool: Pool, node: string, domain: string, sendId: number, stored?: JobResult) {
-  const result = stored ?? (await waitForContributor(pool, node, domain, sendId));
+  const result = stored ?? (await waitForContributor(pool, node, PANEL_JOB + domain, sendId));
   const reply = result.reply!;
   const [send] = await rows<{ permit_at: Date | null }>(pool, 'SELECT permit_at FROM sends WHERE id=? AND node_id=?', [sendId, node]);
-  if (!send?.permit_at || reply.domain !== domain || reply.requestId !== String(sendId)) throw Error('Unpermitted contributor panel');
+  if (!send?.permit_at || reply.domain !== PANEL_JOB + domain || reply.requestId !== String(sendId))
+    throw Error('Unpermitted contributor panel');
   return { ...decodePanel(reply, result.sourceVersion), fetchedAt: reply.fetchedAt };
 }
 
@@ -91,6 +94,7 @@ export async function collectPanel(
   month: string,
   read: () => Promise<PanelReply & { fetchedAt?: string }>,
   now: () => Date,
+  config: RunConfig,
 ) {
   if (publicDomain(domain) !== domain) throw Error('Invalid panel domain');
   const { status, retryAt, summary, fetchedAt } = await read();
@@ -126,8 +130,36 @@ export async function collectPanel(
   );
   if (!checked.ok) throw Error('Invalid Similarweb panel observation');
   await saveContributorPayload(pool, checked.payload, observed);
-  await pool.query("UPDATE sends SET outcome='ok', response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?", [
-    JSON.stringify({ targetMonthSaved: true, latestMonth: month, latestProfileMonth: month }),
-    sendId,
-  ]);
+  // Commit the send and its recovery credit together. An outbox replay must
+  // neither double-count a probe nor override a later send or refusal.
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const [send] = await rows<{ at: Date; recovery_probe: number; outcome: string }>(
+      conn,
+      'SELECT at,recovery_probe,outcome FROM sends WHERE id=? AND node_id=? FOR UPDATE',
+      [sendId, config.collectorNode],
+    );
+    if (!send || !['pending', 'error'].includes(send.outcome)) return await conn.rollback();
+    if (send.recovery_probe) {
+      const newer = await rows(conn, 'SELECT id FROM sends WHERE node_id=? AND id>? LIMIT 1', [config.collectorNode, sendId]);
+      const state = await rows(
+        conn,
+        'SELECT node_id FROM collector_backoff WHERE node_id=? AND updated_at<=? AND (last_refused_at IS NULL OR last_refused_at<=?) FOR UPDATE',
+        [config.collectorNode, send.at, send.at],
+      );
+      if (!newer.length && state.length) await finishRecovery(conn as unknown as Pool, config, send.at, true);
+    }
+    await conn.query("UPDATE sends SET outcome='ok', response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?", [
+      JSON.stringify({ targetMonthSaved: true, latestMonth: month, latestProfileMonth: month }),
+      sendId,
+    ]);
+    await conn.query('DELETE FROM collector_claims WHERE send_id=?', [sendId]);
+    await conn.commit();
+  } catch (e) {
+    await conn.rollback();
+    throw e;
+  } finally {
+    conn.release();
+  }
 }

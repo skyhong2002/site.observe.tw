@@ -26,12 +26,14 @@ it('grants a ready panel one permit, journals the refusal and never falls back t
   try {
     server.listen(socketPath);
     await once(server, 'listening');
-    const job = { domain: 'a.tw', requestId: '42', requiresPermit: true, expiresAt: new Date(Date.now() + 45000).toISOString() };
+    const job = { domain: 'xvfb:a.tw', requestId: '42', requiresPermit: true, expiresAt: new Date(Date.now() + 45000).toISOString() };
     const permit = vi.fn(async () => new Date(Date.now() + 5000).toISOString());
     const direct = vi.fn(async () => {
       throw Error('unexpected direct request');
     });
     const run = () => fetchContributorJob(job, path, direct, new Date(), () => requestPanel(socketPath, job, permit));
+    await expect(fetchContributorJob(job, path, direct)).rejects.toThrow('transport');
+    await expect(requestPanel(socketPath, { ...job, domain: 'a.tw' }, permit)).rejects.toThrow();
     const reply = await run();
     expect(decodePanel(reply, PANEL_AGENT + 'test')).toEqual(panel);
     expect(await run()).toEqual(reply);
