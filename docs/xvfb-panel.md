@@ -38,4 +38,24 @@ docker compose -f compose.yaml -f compose.xvfb.yaml up -d --build --wait
 
 ### 已取得許可但回傳遺失
 
-即使工作逾時，排程仍保留該網域，讓延遲的拒絕回應能套用退避。先停止該節點的 agent，按 sends.id 核對原 volume 的工作檔、outbox、responses（含暫存檔）及備份。若仍可還原，應保留紀錄並讓原 agent 回傳。僅在確認永久遺失且沒有在途回應時，才在 MariaDB 用戶端將 `@lost_node` 與 `@lost_send_id` 設為該節點名稱和送出編號，再從專案根目錄執行 `SOURCE tools/reconcile-lost-panel.sql`。此操作會終結該工作，之後送達的回應將被忽略。只應更新一筆逾 15 分鐘且已標為 error 的工作。若為零筆請重新核對。原預留、許可和退避均保留，恢復 agent 後交由排程選取下一筆工作。
+即使工作逾時，排程仍保留該網域，讓延遲的拒絕回應能套用退避。先停止該節點的 agent，按 sends.id 核對原 volume 的工作檔、outbox、responses（含暫存檔）及備份。若仍有工作檔或 outbox，應保留紀錄並讓原 agent 回傳。
+
+若只剩 `/state/responses/<id>.json`，重啟不會自動回傳。先核對原節點、工作編號、許可、原始 agent 版本及 MariaDB 尚未收件。確認回應的 requestId、含 xvfb: 的 domain 與工作相符，fetchedAt 在建立至到期之間。用原 agent 映像、原 /state volume 及 UID 1000，在 /app 以 `node --input-type=module - "$id" "$domain" "$version"` 從標準輸入執行下列程式。依序傳入編號、工作網域及原完整版本（含 xvfb-6.12.27+ 前綴）。保留快取，不覆寫既有工作或 outbox。
+
+```js
+import { existsSync, linkSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { decodePanel } from './src/panel-wire.ts';
+const [id, domain, sourceVersion] = process.argv.slice(2);
+if (!/^[1-9]\d{0,15}$/.test(id) || existsSync('/state/' + id + '.job.json')) throw Error('Check job');
+const reply = JSON.parse(readFileSync('/state/responses/' + id + '.json', 'utf8'));
+if (reply.requestId !== id || reply.domain !== domain || !domain.startsWith('xvfb:')) throw Error('Check reply');
+decodePanel(reply, sourceVersion);
+const file = '/state/' + id + '.outbox.json';
+writeFileSync(file + '.restore', JSON.stringify({ sourceVersion, reply }), { flag: 'wx', mode: 0o600 });
+linkSync(file + '.restore', file);
+unlinkSync(file + '.restore');
+```
+
+重新啟動原 agent 後確認該工作已收件及處理，全程不需重新取得許可。如驗證失敗，先保留檔案並查明原因。
+
+僅在確認永久遺失且沒有在途回應時，才在 MariaDB 用戶端將 `@lost_node` 與 `@lost_send_id` 設為該節點名稱和送出編號，再從專案根目錄執行 `SOURCE tools/reconcile-lost-panel.sql`。此操作會終結該工作，之後送達的回應將被忽略。只應更新一筆逾 15 分鐘且已標為 error 的工作。若為零筆請重新核對。原預留、許可和退避均保留，恢復 agent 後交由排程選取下一筆工作。
