@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -64,27 +66,57 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   return result;
 }
 
+// The local worker serializes dispatch per node. The Docker panel accepts one socket at a time.
+// A refusal, limit screen or failed launch never triggers a second attempt or advances the turn.
+export async function withPanelProfile(dir: string, paired: boolean, read: (profile: string) => Promise<PanelReply>) {
+  const primary = resolve(dir, 'profile');
+  if (!paired) return read(primary);
+  const [a, b] = await Promise.all(['profile', 'profile-b'].map((p) => stat(resolve(dir, p, 'Default', 'Preferences'))));
+  if (!a.isFile() || !b.isFile() || (a.dev === b.dev && a.ino === b.ino)) throw Error('Expected two dedicated panel profiles');
+  const marker = resolve(primary, '.last-panel-profile');
+  const last = await readFile(marker, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return 'profile';
+    throw error;
+  });
+  if (last !== 'profile' && last !== 'profile-b') throw Error('Invalid panel profile marker');
+  const next = last === 'profile' ? 'profile-b' : 'profile';
+  const reply = await read(resolve(dir, next));
+  if (
+    reply.status === 200 &&
+    !reply.retryAt &&
+    reply.summary.includes('Monthly Visits') &&
+    /Avg\. Visit Duration\s+\d\d:\d\d:\d\d/.test(reply.summary)
+  ) {
+    const tmp = marker + '.' + randomUUID();
+    await writeFile(tmp, next, { flag: 'wx', mode: 0o600 });
+    await rename(tmp, marker);
+  }
+  return reply;
+}
+
 export async function runPanel(domain: string, permit: () => Promise<string>, executablePath: string) {
   if (publicDomain(domain) !== domain || !/^[a-z0-9.-]+$/.test(domain)) throw Error('Invalid domain');
-  const context = await chromium.launchPersistentContext(resolve('profile'), {
-    executablePath,
-    chromiumSandbox: true,
-    headless: false,
-    ignoreDefaultArgs: ['--disable-extensions'],
-    acceptDownloads: false,
-    viewport: { width: 1440, height: 1120 },
-    args: [
-      '--window-size=1500,1250',
-      '--enable-unsafe-extension-debugging',
-      '--disable-extensions-except=' + extension,
-      '--load-extension=' + extension,
-    ],
+  return withPanelProfile(process.cwd(), process.env.SITE_XVFB_PAIRED === '1', async (profile) => {
+    const context = await chromium.launchPersistentContext(profile, {
+      executablePath,
+      chromiumSandbox: true,
+      headless: false,
+      ignoreDefaultArgs: ['--disable-extensions'],
+      acceptDownloads: false,
+      viewport: { width: 1440, height: 1120 },
+      args: [
+        '--window-size=1500,1250',
+        '--enable-unsafe-extension-debugging',
+        '--disable-extensions-except=' + extension,
+        '--load-extension=' + extension,
+      ],
+    });
+    try {
+      return await openPanel(context, domain, permit);
+    } finally {
+      await context.close();
+    }
   });
-  try {
-    return await openPanel(context, domain, permit);
-  } finally {
-    await context.close();
-  }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const result = await runPanel(

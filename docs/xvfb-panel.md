@@ -65,3 +65,12 @@ unlinkSync(file + '.restore');
 重新啟動原 agent 後確認該工作已收件及處理，全程不需重新取得許可。如驗證失敗，先保留檔案並查明原因。
 
 僅在確認永久遺失且沒有在途回應時，才在 MariaDB 用戶端將 `@lost_node` 與 `@lost_send_id` 設為該節點名稱和送出編號，再從專案根目錄執行 `SOURCE tools/reconcile-lost-panel.sql`。此操作會終結該工作，之後送達的回應將被忽略。只應更新一筆逾 15 分鐘且已標為 error 的工作。若為零筆請重新核對。原預留、許可和退避均保留，恢復 agent 後交由排程選取下一筆工作。
+
+## 每個節點輪流使用兩個專用設定檔
+
+預設只使用原設定檔。需要輪替時，先在同一節點以相同瀏覽器建立另一個專用設定檔，經使用者同意條款後關閉瀏覽器。確認兩份設定檔各有自己的 Default/Preferences 並可由服務帳號寫入。不可共用、複製或重置設定檔。
+
+- 中央 Worker 的本機節點在 SITE_XVFB_DIR 下保留 profile，另建 profile-b，設定 `SITE_XVFB_PAIRED=1` 並重啟 Worker。
+- Docker 節點在自己的環境檔設定 `PANEL_SECOND_PROFILE` 為第二份設定檔的絕對路徑。保留原專案名稱與參數，在 compose.xvfb.yaml 後加上 `-f compose.paired.yaml`，確認沒有在途任務後再用 `up -d --build --no-deps --wait panel` 更新面板服務。
+
+首次使用第二份設定檔。收到 HTTP 200、無 Retry-After 且面板顯示月造訪量和平均停留時間後，瀏覽器將本次使用的名稱寫入 `profile/.last-panel-profile`。這份紀錄會跨重啟保留，供下一次排程選擇另一份設定檔。入庫仍由 Worker 驗證。失敗或拒絕時不切換重試。兩份設定檔共用原節點的啟動許可、每週上限、間隔及退避，面板顯示的剩餘量只能收緊限制。停用時移除本機開關或 Docker 的額外 Compose 檔並重啟對應服務，保留設定檔與計帳紀錄。

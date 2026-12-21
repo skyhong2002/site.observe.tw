@@ -37,6 +37,7 @@ export const readPanel: PanelReader = async (dir, domain, permit) => {
       'HOME=' + dir,
       'PATH=/usr/bin:/bin',
       'LANG=C.UTF-8',
+      ...(process.env.SITE_XVFB_PAIRED === '1' ? ['SITE_XVFB_PAIRED=1'] : []),
       '/usr/bin/xvfb-run',
       '-a',
       '-s',
