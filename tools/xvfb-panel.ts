@@ -4,7 +4,8 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { type BrowserContext, chromium } from 'playwright-core';
-import { PANEL_VERSION, type PanelReply } from '../src/panel-wire.ts';
+import { parseDisplayedPanel } from '../src/extension-panel.js';
+import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply } from '../src/panel-wire.ts';
 import { publicDomain, retryAfter } from '../src/similarweb.ts';
 
 const id = 'hoklmmgfnpapgjgcpechhaamimifchmp';
@@ -68,7 +69,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
 
 // The local worker serializes dispatch per node. The Docker panel accepts one socket at a time.
 // A refusal, limit screen or failed launch never triggers a second attempt or advances the turn.
-export async function withPanelProfile(dir: string, paired: boolean, read: (profile: string) => Promise<PanelReply>) {
+export async function withPanelProfile(dir: string, paired: boolean, domain: string, read: (profile: string) => Promise<PanelReply>) {
   const primary = resolve(dir, 'profile');
   if (!paired) return read(primary);
   const [a, b] = await Promise.all(['profile', 'profile-b'].map((p) => stat(resolve(dir, p, 'Default', 'Preferences'))));
@@ -81,27 +82,26 @@ export async function withPanelProfile(dir: string, paired: boolean, read: (prof
   if (last !== 'profile' && last !== 'profile-b') throw Error('Invalid panel profile marker');
   const next = last === 'profile' ? 'profile-b' : 'profile';
   const reply = await read(resolve(dir, next));
-  if (
-    reply.status === 200 &&
-    !reply.retryAt &&
-    reply.summary.includes('Monthly Visits') &&
-    /Avg\. Visit Duration\s+\d\d:\d\d:\d\d/.test(reply.summary)
-  ) {
-    const tmp = marker + '.' + randomUUID();
-    try {
-      await writeFile(tmp, next, { flag: 'wx', mode: 0o600 });
-      await rename(tmp, marker);
-    } catch {
-      // A local disk error must not discard provider quota information or a collected observation.
-      console.error('Unable to persist panel profile selection');
-    }
+  if (reply.status !== 200 || reply.retryAt) return reply;
+  try {
+    parseDisplayedPanel(reply.summary, domain);
+  } catch {
+    return reply;
+  }
+  const tmp = marker + '.' + randomUUID();
+  try {
+    await writeFile(tmp, next, { flag: 'wx', mode: 0o600 });
+    await rename(tmp, marker);
+  } catch {
+    // A local disk error must not discard provider quota information or a collected observation.
+    console.error(PANEL_MARKER_ERROR);
   }
   return reply;
 }
 
 export async function runPanel(domain: string, permit: () => Promise<string>, executablePath: string) {
   if (publicDomain(domain) !== domain || !/^[a-z0-9.-]+$/.test(domain)) throw Error('Invalid domain');
-  return withPanelProfile(process.cwd(), process.env.SITE_XVFB_PAIRED === '1', async (profile) => {
+  return withPanelProfile(process.cwd(), process.env.SITE_XVFB_PAIRED === '1', domain, async (profile) => {
     const context = await chromium.launchPersistentContext(profile, {
       executablePath,
       chromiumSandbox: true,

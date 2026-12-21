@@ -73,4 +73,4 @@ unlinkSync(file + '.restore');
 - 中央 Worker 的本機節點在 SITE_XVFB_DIR 下保留 profile，另建 profile-b，設定 `SITE_XVFB_PAIRED=1` 並重啟 Worker。
 - Docker 節點在自己的環境檔設定 `PANEL_SECOND_PROFILE` 為第二份設定檔的絕對路徑。保留原專案名稱與參數，在 compose.xvfb.yaml 後加上 `-f compose.paired.yaml`，確認沒有在途任務後再用 `up -d --build --no-deps --wait panel` 更新面板服務。
 
-首次使用第二份設定檔。收到 HTTP 200、無 Retry-After 且面板顯示月造訪量和平均停留時間後，瀏覽器將本次使用的名稱寫入 `profile/.last-panel-profile`。這份紀錄會跨重啟保留，供下一次排程選擇另一份設定檔。入庫仍由 Worker 驗證。失敗或拒絕時不切換重試。兩份設定檔共用原節點的啟動許可、每週上限、間隔及退避，面板顯示的剩餘量只能收緊限制。停用時移除本機開關或 Docker 的額外 Compose 檔並重啟對應服務，保留設定檔與計帳紀錄。
+首次使用第二份設定檔。收到 HTTP 200、無 Retry-After 且面板網域、顯示月份格式與四項數值通過解析後，瀏覽器將本次使用的名稱寫入 `profile/.last-panel-profile`。這份紀錄會跨重啟保留，供下一次排程選擇另一份設定檔。目標月份比對與入庫仍由 Worker 驗證。失敗或拒絕時不切換重試。兩份設定檔共用原節點的啟動許可、每週上限、間隔及退避，面板顯示的剩餘量只能收緊限制。停用時移除本機開關或 Docker 的額外 Compose 檔並重啟對應服務，保留設定檔與計帳紀錄。
