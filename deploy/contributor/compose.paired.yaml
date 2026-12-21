@@ -1,0 +1,10 @@
+services:
+  panel:
+    environment:
+      SITE_XVFB_PAIRED: "1"
+    volumes:
+      - type: bind
+        source: ${PANEL_SECOND_PROFILE:?Set the absolute path to a dedicated second profile}
+        target: /panel/profile-b
+        bind:
+          create_host_path: false

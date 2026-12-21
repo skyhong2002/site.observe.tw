@@ -2,6 +2,13 @@
 const months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split(' ');
 const normalizeDomain = (name) => name.toLowerCase().replace(/^www\./, '');
 export function parseExtensionPanel(text, expectedDomain, expectedMonth) {
+  const panel = parseDisplayedPanel(text, expectedDomain);
+  if (panel.month !== expectedMonth) throw Error('面板月份為 ' + panel.month + '，請確認目標月份。');
+  return panel;
+}
+
+// The isolated browser sees the displayed month. Only the Worker knows the scheduled target.
+export function parseDisplayedPanel(text, expectedDomain) {
   if (typeof text !== 'string' || text.length > 32768) throw Error('請只貼上單一網域的流量概況。');
   const input = text.normalize('NFKC').trim().replace(/\s+/g, ' ');
   if ((input.match(/\bVisits Over Time\b/gi) || []).length !== 1 || (input.match(/\bMonthly Visits\b/gi) || []).length !== 1)
@@ -17,7 +24,6 @@ export function parseExtensionPanel(text, expectedDomain, expectedMonth) {
     domain !== normalizeDomain(expectedDomain)
   )
     throw Error('面板網域與目標網站不符，請確認轉址後的網域。');
-  if (month !== expectedMonth) throw Error('面板月份為 ' + month + '，請確認目標月份。');
   const summary = input
     .slice(header.index + header[0].length)
     .split(/Go to traffic and engagement|Top Keywords|Geography|Traffic Sources/i)[0];

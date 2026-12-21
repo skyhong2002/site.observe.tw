@@ -2,9 +2,9 @@ FROM mcr.microsoft.com/playwright:v1.64.1-noble@sha256:2f05f8a734509a7b3f26a9126
 WORKDIR /panel
 RUN npm install --ignore-scripts --no-audit --no-fund --no-save playwright-core@1.64.1 \
     && mkdir /ipc /panel/profile && chown 1000:1000 /ipc /panel/profile && chmod 700 /ipc /panel/profile
-COPY src/panel-wire.ts src/similarweb.ts src/
+COPY src/extension-panel.js src/panel-wire.ts src/similarweb.ts src/
 COPY tools/panel-browser.ts tools/xvfb-panel.ts tools/
-RUN chmod 755 /panel /panel/src /panel/tools && chmod 644 /panel/src/*.ts /panel/tools/*.ts
+RUN chmod 755 /panel /panel/src /panel/tools && chmod 644 /panel/src/*.js /panel/src/*.ts /panel/tools/*.ts
 ENV HOME=/tmp/browser LANG=C.UTF-8
 USER 1000:1000
 CMD ["xvfb-run","-a","-s","-screen 0 1600x1350x24 -nolisten tcp","node","tools/panel-browser.ts"]

@@ -5,7 +5,7 @@ import { createContributorPayload, saveContributorPayload, validateContributorPa
 import { type JobResult, waitForContributor } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
 import { parseExtensionPanel } from './extension-panel.js';
-import { decodePanel, PANEL_JOB, PANEL_VERSION, type PanelReply } from './panel-wire.ts';
+import { decodePanel, PANEL_JOB, PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply } from './panel-wire.ts';
 import { finishRecovery } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
 import { publicDomain, TrafficFetchError } from './similarweb.ts';
@@ -37,6 +37,7 @@ export const readPanel: PanelReader = async (dir, domain, permit) => {
       'HOME=' + dir,
       'PATH=/usr/bin:/bin',
       'LANG=C.UTF-8',
+      ...(process.env.SITE_XVFB_PAIRED === '1' ? ['SITE_XVFB_PAIRED=1'] : []),
       '/usr/bin/xvfb-run',
       '-a',
       '-s',
@@ -45,8 +46,12 @@ export const readPanel: PanelReader = async (dir, domain, permit) => {
       fileURLToPath(new URL('../tools/xvfb-panel.ts', import.meta.url)),
       domain,
     ],
-    { stdio: ['pipe', 'pipe', 'ignore'], timeout: 85000 },
+    { stdio: ['pipe', 'pipe', 'pipe'], timeout: 85000 },
   );
+  // Forward only the known diagnostic. Chrome's own stderr can contain browsing data.
+  createInterface({ input: child.stderr }).on('line', (line) => {
+    if (line === PANEL_MARKER_ERROR) console.error(PANEL_MARKER_ERROR);
+  });
   const finished = new Promise<boolean>((resolve) => {
     child.on('error', () => resolve(false));
     child.on('close', (code) => resolve(code === 0));
