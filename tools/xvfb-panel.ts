@@ -88,8 +88,13 @@ export async function withPanelProfile(dir: string, paired: boolean, read: (prof
     /Avg\. Visit Duration\s+\d\d:\d\d:\d\d/.test(reply.summary)
   ) {
     const tmp = marker + '.' + randomUUID();
-    await writeFile(tmp, next, { flag: 'wx', mode: 0o600 });
-    await rename(tmp, marker);
+    try {
+      await writeFile(tmp, next, { flag: 'wx', mode: 0o600 });
+      await rename(tmp, marker);
+    } catch {
+      // A local disk error must not discard provider quota information or a collected observation.
+      console.error('Unable to persist panel profile selection');
+    }
   }
   return reply;
 }
