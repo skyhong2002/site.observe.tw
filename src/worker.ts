@@ -87,13 +87,13 @@ const log = <T>(job: string, work: Promise<T>) =>
 
 type NodeResult = { sent: number; ok: number; failed: number; due: number; rechecked?: boolean };
 const nodeClocks = new CollectorClocks<NodeResult>(
-  async (node) => {
+  async (node, recheck) => {
     const work = async (): Promise<NodeResult> => {
       const config = runConfig();
       if (!(await collectorEnabled(pool, node))) return { sent: 0, ok: 0, failed: 0, due: 0 };
       const scoped = { ...config, collectorNode: node, budget: Math.min(1, config.budget) };
       const gate = await collectorGate(pool, scoped);
-      if (gate?.reason === 'awaiting-panel-result') {
+      if (recheck || gate?.reason === 'awaiting-panel-result') {
         // Process a persisted response even when the contributor has gone offline.
         // Only the next scheduling decision may dispatch another job.
         await recoverContributorRefusals(pool, config);
@@ -144,7 +144,7 @@ const scheduleNode = async (node: string, idle = false) => {
   const next = schedule.restartAt
     ? new Date(Math.max(now.getTime() + 1000, Date.parse(schedule.restartAt), idle ? nextRun(now).getTime() : 0))
     : null;
-  nodeClocks.schedule(node, schedule.recheckAt ? new Date(schedule.recheckAt) : next);
+  nodeClocks.schedule(node, schedule.recheckAt ? new Date(schedule.recheckAt) : next, !!schedule.recheckAt);
 };
 
 const schedulePaced = async (idle = false) => {
