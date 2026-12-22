@@ -191,7 +191,13 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
     const hand = manual.get(`${domain} ${m}`);
     const contribution = communityRows.get(`${domain} ${m}`);
     const cp = contribution ? communityProfile(contribution) : undefined;
-    const { profile: p, adopted, shares } = resolveProfile(mergeManualProfile(automatic, hand), cp, sw !== undefined, sh);
+    const primary = mergeManualProfile(automatic, hand);
+    const { profile: p, shares } = resolveProfile(primary, cp, sw !== undefined, sh);
+    // The ranking omits engagement metrics and countries other than Taiwan.
+    const adopted =
+      (sw === undefined && !hand) ||
+      (taiwanShare(primary) === null && taiwanShare(p) !== null) ||
+      Object.keys(p?.channels ?? {}).length > Object.keys(primary?.channels ?? {}).length;
     return {
       visits:
         sw ??
