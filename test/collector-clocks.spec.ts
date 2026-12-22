@@ -34,6 +34,17 @@ describe('independent collector clocks', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(calls).toHaveLength(4);
   });
+  it('preserves a scheduled database-only check if the outstanding result clears early', async () => {
+    vi.useFakeTimers();
+    const work = vi.fn(async (_node: string, _recheck: boolean) => 0);
+    const clocks = new CollectorClocks(work, async () => {});
+    clocks.schedule('remote', new Date(Date.now() + 60000), true);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(work).toHaveBeenLastCalledWith('remote', true);
+    await clocks.run('remote');
+    expect(work).toHaveBeenLastCalledWith('remote', false);
+    await clocks.stop();
+  });
   it('reports the latest applicable deadline and never promises a restart through review or expiry', () => {
     const now = new Date('2026-11-20T00:00:00Z'),
       expires = new Date('2026-11-20T07:15:07Z');

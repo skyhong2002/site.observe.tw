@@ -4,8 +4,22 @@ import type { FetchReply } from '../tools/contributor-fetch.ts';
 // hostname, so an older direct agent rejects it before asking for a permit.
 export const PANEL_MARKER_ERROR = 'Unable to persist panel profile selection';
 export const PANEL_JOB = 'xvfb:';
+// 5 hourly reservations for 7 days, up to 15 per independently authorized profile.
+export const PROFILE_IDS = Array.from({ length: 56 }, (_, i) => String(i + 1).padStart(2, '0'));
+export function panelTag(profile?: string) {
+  if (profile === undefined) return PANEL_JOB;
+  if (!PROFILE_IDS.includes(profile)) throw Error('Invalid panel profile');
+  return 'xv' + profile + ':';
+}
+export function parsePanelJob(job: string) {
+  const tag = job.slice(0, PANEL_JOB.length);
+  const profile = tag === PANEL_JOB ? undefined : tag.slice(2, 4);
+  if (profile !== undefined && (!PROFILE_IDS.includes(profile) || tag !== panelTag(profile))) return null;
+  return { profile, domain: job.slice(PANEL_JOB.length) };
+}
 export const PANEL_VERSION = '6.12.27';
 export const PANEL_AGENT = 'xvfb-' + PANEL_VERSION + '+';
+export const PROFILE_AGENT = PANEL_AGENT + 'profiles.';
 export interface PanelReply {
   status: number | null;
   retryAt: string | null;

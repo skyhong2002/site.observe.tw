@@ -1,4 +1,5 @@
 import { type Pool, rows } from './db.ts';
+import { PROFILE_IDS } from './panel-wire.ts';
 import type { RunConfig } from './scheduler.ts';
 
 const HOUR = 3600000;
@@ -299,12 +300,21 @@ export async function advanceRateTrial(pool: Pool, config: RunConfig, nodes: str
 
 /** Applies both at reservation and at the one-time start permit, including after a rollback. */
 export async function collectorRatePolicy(pool: Pick<Pool, 'query'>, config: RunConfig, now = new Date()) {
+  // A fully provisioned panel fleet has a separate, explicit pacing policy.
+  // Legacy transports and active rate trials keep their original ceilings.
+  const fullPanel =
+    !config.rateTrial &&
+    config.xvfbDir &&
+    config.xvfbProfileCount === PROFILE_IDS.length &&
+    (config.collectorNode === 'local' || config.xvfbContributors);
   const baseline = {
     hourlyBudget:
-      config.distributedCollectors && config.collectorNode ? Math.min(config.hourlyBudget, COLLECTOR_MAX_HOURLY) : config.hourlyBudget,
+      config.distributedCollectors && config.collectorNode
+        ? Math.min(config.hourlyBudget, fullPanel ? 5 : COLLECTOR_MAX_HOURLY)
+        : config.hourlyBudget,
     minIntervalSeconds:
       config.distributedCollectors && config.collectorNode
-        ? Math.max(config.minIntervalSeconds, COLLECTOR_MIN_SPACING)
+        ? Math.max(config.minIntervalSeconds, fullPanel ? 720 : COLLECTOR_MIN_SPACING)
         : config.minIntervalSeconds,
     experiment: null as null | Record<string, unknown>,
   };

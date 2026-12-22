@@ -14,7 +14,7 @@ import { type Pool, rows } from './db.ts';
 import { collectorEnabled, collectorGate, collectorPermit, recordCollectorRefusal, reserveDomain } from './distributed-collectors.ts';
 import { fetchPolicy, policyNote, usesPanel } from './fetch-policy.ts';
 import { shiftMonth } from './metrics.ts';
-import { PANEL_JOB } from './panel-wire.ts';
+import { PANEL_JOB, PROFILE_IDS } from './panel-wire.ts';
 import { finishRecovery, refuseProvider, reserveRecovery } from './provider-backoff.ts';
 import { fetchSummary, isRefusal, parseDomainTraffic, requestSimilarweb, responseMetadata, TrafficFetchError } from './similarweb.ts';
 import { saveTraffic } from './store.ts';
@@ -45,6 +45,9 @@ export function runConfig(env: Record<string, string | undefined> = process.env)
     const value = Number(env[name]);
     return env[name] !== undefined && env[name] !== '' && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
   };
+  const xvfbProfileCount = num('SITE_XVFB_PROFILE_COUNT', 0);
+  if (xvfbProfileCount && (env.SITE_XVFB_PAIRED !== '1' || xvfbProfileCount < 2 || xvfbProfileCount > PROFILE_IDS.length))
+    throw Error('Invalid paired Xvfb profile count');
   const target = env.SITE_TARGET_MONTH;
   if (target && target !== 'auto' && !validCollectionMonth(target)) throw Error('Invalid SITE_TARGET_MONTH');
   const similarwebReleaseDay = Number(env.SITE_SIMILARWEB_RELEASE_DAY || DEFAULT_SIMILARWEB_RELEASE_DAY);
@@ -52,6 +55,7 @@ export function runConfig(env: Record<string, string | undefined> = process.env)
     throw Error('SITE_SIMILARWEB_RELEASE_DAY must be an integer from 1 to 28');
   }
   return {
+    xvfbProfileCount,
     xvfbContributors: env.SITE_XVFB_CONTRIBUTORS === '1',
     xvfbDir: env.SITE_XVFB_DIR?.trim() || null,
     distributedCollectors: env.SITE_DISTRIBUTED_COLLECTORS === '1',
@@ -493,6 +497,7 @@ export async function runOnce(
             egressRoute: config.collectorNode && config.collectorNode !== 'local' ? `contributor:${config.collectorNode}` : 'direct',
             httpClient: panelDir ? 'xvfb' : 'node-fetch',
             ...(panelDir ? { sourceNode: PANEL_NODE, sourceVersion: 'xvfb-' + PANEL_VERSION } : {}),
+            panelProfile: current.panelProfile,
             ...(current.rateExperiment?.tagRequests
               ? {
                   rateTrialId: current.rateExperiment.id,
@@ -543,8 +548,9 @@ export async function runOnce(
                     panelDir,
                     domain,
                     async () => (await collectorPermit(pool, 'local', send.insertId, config, now()))?.startBy ?? null,
+                    current.panelProfile,
                   )
-                : remotePanel(pool, config.collectorNode!, domain, send.insertId),
+                : remotePanel(pool, config.collectorNode!, domain, send.insertId, undefined, current.panelProfile),
             now,
             config,
           );

@@ -4,7 +4,7 @@ import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/pro
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { PANEL_AGENT } from '../src/panel-wire.ts';
+import { PROFILE_AGENT } from '../src/panel-wire.ts';
 import { type FetchJob, fetchContributorJob } from './contributor-fetch.ts';
 import { requestPanel } from './panel-client.ts';
 
@@ -30,7 +30,7 @@ export async function runContributorAgent() {
     throw Error('CONTRIBUTOR_URL must be an HTTPS origin');
   const state = process.env.CONTRIBUTOR_STATE ?? '/state';
   const socket = process.env.CONTRIBUTOR_PANEL_SOCKET;
-  const version = (socket ? PANEL_AGENT : '') + (process.env.CONTRIBUTOR_VERSION ?? 'development');
+  const version = (socket ? PROFILE_AGENT : '') + (process.env.CONTRIBUTOR_VERSION ?? 'development');
   if (!/^[a-zA-Z0-9._+-]{1,64}$/.test(version)) throw Error('Invalid contributor version');
   await mkdir(state, { recursive: true, mode: 0o700 });
   let stopping = false;

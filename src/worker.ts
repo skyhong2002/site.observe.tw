@@ -11,7 +11,7 @@ import { createPool } from './db.ts';
 import { advanceCollectorMode, collectorControl, collectorEnabled, collectorGate, collectorIds } from './distributed-collectors.ts';
 import { experimentalRequest } from './egress-experiment.ts';
 import { fetchPolicy } from './fetch-policy.ts';
-import { PANEL_AGENT } from './panel-wire.ts';
+import { PANEL_AGENT, PROFILE_AGENT } from './panel-wire.ts';
 import { runRadar } from './radar.ts';
 import { releaseRevision } from './release.ts';
 import { runConfig, runOnce } from './scheduler.ts';
@@ -85,22 +85,34 @@ const log = <T>(job: string, work: Promise<T>) =>
     })
     .catch((error) => console.error(JSON.stringify({ at: new Date().toISOString(), job, error: String(error?.stack ?? error) })));
 
-type NodeResult = { sent: number; ok: number; failed: number; due: number };
+type NodeResult = { sent: number; ok: number; failed: number; due: number; rechecked?: boolean };
 const nodeClocks = new CollectorClocks<NodeResult>(
-  async (node) => {
+  async (node, recheck) => {
     const work = async (): Promise<NodeResult> => {
       const config = runConfig();
       if (!(await collectorEnabled(pool, node))) return { sent: 0, ok: 0, failed: 0, due: 0 };
+      const scoped = { ...config, collectorNode: node, budget: Math.min(1, config.budget) };
+      const gate = await collectorGate(pool, scoped);
+      if (recheck || gate?.reason === 'awaiting-panel-result') {
+        // Process a persisted response even when the contributor has gone offline.
+        // Only the next scheduling decision may dispatch another job.
+        await recoverContributorRefusals(pool, config);
+        return { sent: 0, ok: 0, failed: 0, due: 0, rechecked: true };
+      }
+      if (gate) return { sent: 0, ok: 0, failed: 0, due: 0 };
       if (node !== 'local') {
         const [heartbeat] = await pool.query(
           'SELECT source_version FROM contributor_nodes WHERE source_node=? AND last_seen_at>DATE_SUB(UTC_TIMESTAMP(),INTERVAL 60 SECOND)',
           [node],
         );
         const version = (heartbeat as { source_version: string }[])[0]?.source_version;
-        if (!version || version.startsWith(PANEL_AGENT) !== config.xvfbContributors) return { sent: 0, ok: 0, failed: 0, due: 0 };
+        if (
+          !version ||
+          version.startsWith(PANEL_AGENT) !== config.xvfbContributors ||
+          (config.xvfbContributors && config.xvfbProfileCount && !version.startsWith(PROFILE_AGENT))
+        )
+          return { sent: 0, ok: 0, failed: 0, due: 0 };
       }
-      const scoped = { ...config, collectorNode: node, budget: Math.min(1, config.budget) };
-      if (await collectorGate(pool, scoped)) return { sent: 0, ok: 0, failed: 0, due: 0 };
       const transport = contributorTransport(pool, node === 'local' ? [] : [node], releaseRevision() ?? 'development', fetch, node);
       const r = await runOnce(pool, { config: scoped, request: transport.request, save: transport.save });
       return {
@@ -114,7 +126,7 @@ const nodeClocks = new CollectorClocks<NodeResult>(
   },
   async (node, result) => {
     await advanceRateTrial(pool, runConfig(), collectorIds());
-    await scheduleNode(node, result?.due === 0);
+    await scheduleNode(node, result?.due === 0 && !result.rechecked);
   },
 );
 
@@ -132,7 +144,7 @@ const scheduleNode = async (node: string, idle = false) => {
   const next = schedule.restartAt
     ? new Date(Math.max(now.getTime() + 1000, Date.parse(schedule.restartAt), idle ? nextRun(now).getTime() : 0))
     : null;
-  nodeClocks.schedule(node, next);
+  nodeClocks.schedule(node, schedule.recheckAt ? new Date(schedule.recheckAt) : next, !!schedule.recheckAt);
 };
 
 const schedulePaced = async (idle = false) => {

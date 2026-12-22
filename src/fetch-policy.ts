@@ -2,6 +2,7 @@ import { collectionCycle, collectionMonth } from './collection.ts';
 import { collectorRatePolicy } from './collector-rate.ts';
 import { latestCommunityMonths } from './contributor.ts';
 import { type Pool, rows } from './db.ts';
+import { PROFILE_IDS } from './panel-wire.ts';
 import { backoffState, recoveryAllowance } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
 
@@ -32,6 +33,39 @@ export async function coolingDown(pool: Pool, config: RunConfig, now = new Date(
     r?.retry?.getTime() ?? 0,
   );
   return until > now.getTime() ? new Date(until) : null;
+}
+
+type PanelSend = { profile: string | null; remaining: string | null; outcome: string; limited: string | null };
+
+// Newest first. A displayed balance is already net of its own reservation.
+// Every subsequent reservation consumes one, even if it never returned a result.
+function panelBudget(sends: PanelSend[]) {
+  const limit = 15;
+  let remaining = limit - sends.length;
+  for (const [later, send] of sends.entries()) {
+    if (send.remaining === null) continue;
+    const value = Number(send.remaining);
+    remaining = Math.min(remaining, Number.isSafeInteger(value) ? value - later : 0);
+  }
+  return { limit, used: sends.length, remaining: Math.max(0, remaining) };
+}
+
+function profileBudgets(sends: PanelSend[], count: number) {
+  const ids = PROFILE_IDS.slice(0, count);
+  const profiles: Record<string, ReturnType<typeof panelBudget>> = {};
+  // Unknown history counts against every possible profile. Verified retired
+  // profiles still consume the node cap, never an active profile's balance.
+  const known = new Set([...ids, 'retired']);
+  let remaining = 0;
+  for (const id of ids) {
+    profiles[id] = panelBudget(sends.filter((s) => s.profile === id || !known.has(s.profile ?? '')));
+    remaining += profiles[id].remaining;
+  }
+  // Rotate only after success. Errors never cause an immediate second attempt.
+  const last = sends.find((s) => s.outcome === 'ok' && s.profile && ids.includes(s.profile));
+  const start = last?.profile ? ids.indexOf(last.profile) + 1 : 1;
+  const next = [...ids.slice(start), ...ids.slice(0, start)].find((id) => profiles[id].remaining > 0);
+  return { profiles, next, remaining };
 }
 
 /** Local policy, not the provider's quota. A runner may supply its own queue's first-fetch count (including manual domains). */
@@ -71,21 +105,24 @@ export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(
     latestCommunityMonths(pool),
   ]);
   const used = Number(usage?.used ?? 0);
-  let panelRemaining = 15;
+  let panelRemaining = Infinity;
+  let budgets: ReturnType<typeof profileBudgets> | undefined;
   if (usesPanel(config)) {
-    // All reservations on this node still count, even failed starts and pre-cutover sends.
-    // Each displayed counter also bounds subsequent attempts, including pending ones.
-    config = { ...config, weeklyBudget: Math.min(15, config.weeklyBudget ?? 15) };
-    const recent = await rows<{ remaining: number | null }>(
+    const cap = (config.xvfbProfileCount || 1) * 15;
+    config = { ...config, weeklyBudget: Math.min(cap, config.weeklyBudget ?? cap) };
+    const recent = await rows<PanelSend>(
       pool,
-      "SELECT JSON_VALUE(response_meta,'$.panelRemaining') AS remaining FROM sends WHERE node_id=? AND at>=? AND at<? ORDER BY id DESC LIMIT 15",
-      [config.collectorNode, start, end],
+      `SELECT JSON_VALUE(response_meta,'$.panelProfile') AS profile,
+              JSON_VALUE(response_meta,'$.panelLimit') AS limited,
+              JSON_VALUE(response_meta,'$.panelRemaining') AS remaining, outcome
+       FROM sends WHERE node_id=? AND at>=? AND at<? ORDER BY id DESC LIMIT ?`,
+      [config.collectorNode, start, end, cap],
     );
-    for (const [later, r] of recent.entries())
-      if (r.remaining != null) panelRemaining = Math.min(panelRemaining, Number(r.remaining) - later);
+    if (config.xvfbProfileCount) budgets = profileBudgets(recent, config.xvfbProfileCount);
+    // An explicit quota screen has no confirmed scope. Never respond by changing profiles.
+    panelRemaining = recent.some((s) => s.limited === '1') ? 0 : (budgets?.remaining ?? panelBudget(recent).remaining);
   }
-  const remaining =
-    config.weeklyBudget === null ? null : Math.max(0, Math.min(config.weeklyBudget - used, usesPanel(config) ? panelRemaining : Infinity));
+  const remaining = config.weeklyBudget === null ? null : Math.max(0, Math.min(config.weeklyBudget - used, panelRemaining));
   const latestMonth = [latest?.month ?? '', community.latestMonth ?? ''].sort().at(-1) || null;
   const latestProfileMonth = [profile?.month ?? '', community.latestProfileMonth ?? ''].sort().at(-1) || null;
   const waitingForMonth = (latestProfileMonth ?? '') < target;
@@ -130,7 +167,15 @@ export async function fetchPolicy(pool: Pool, config: RunConfig, now = new Date(
           waitingForMonth ? initialDomains || 1 : config.budget,
         ),
     recovery,
-    weekly: { limit: config.weeklyBudget, used, remaining, startsAt: start.toISOString(), resetsAt: end.toISOString() },
+    panelProfile: !reason ? budgets?.next : undefined,
+    weekly: {
+      limit: config.weeklyBudget,
+      used,
+      remaining,
+      profiles: budgets?.profiles,
+      startsAt: start.toISOString(),
+      resetsAt: end.toISOString(),
+    },
     hourly: { limit: config.hourlyBudget, used: hourlyUsed, remaining: hourlyRemaining },
     minIntervalSeconds: config.minIntervalSeconds,
     waitingForMonth,

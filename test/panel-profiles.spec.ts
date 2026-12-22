@@ -83,3 +83,23 @@ it('keeps the response when the marker cannot be committed after the call', asyn
     log.mockRestore();
   }
 });
+
+it('obeys the reserved profile even when the marker suggests a different turn', async () => {
+  await prepare('profile');
+  await prepare('profile-b');
+  const read = vi.fn(async (_path: string) => ok);
+  await expect(withPanelProfile(dir, false, 'a.tw', read, '02', 2)).rejects.toThrow('Paired');
+  await writeFile(join(dir, 'profile', '.last-panel-profile'), 'stale');
+  for (const profile of ['01', '01', '02', '02'] as const) await withPanelProfile(dir, true, 'a.tw', read, profile, 2);
+  expect(read.mock.calls.map(([p]) => p)).toEqual(['profile', 'profile', 'profile-b', 'profile-b'].map((p) => join(dir, p)));
+});
+
+it('accepts only configured slots and checks every dedicated profile before launching', async () => {
+  const read = vi.fn(async (_path: string) => ok);
+  for (let i = 1; i <= 56; i++) await prepare(i === 1 ? 'profile' : i === 2 ? 'profile-b' : 'profiles/' + String(i).padStart(2, '0'));
+  for (const slot of ['../', '57', '00', '3']) await expect(withPanelProfile(dir, true, 'a.tw', read, slot, 56)).rejects.toThrow();
+  await expect(withPanelProfile(dir, true, 'a.tw', read, '56', 55)).rejects.toThrow();
+  await withPanelProfile(dir, true, 'a.tw', read, '56', 56);
+  await withPanelProfile(dir, true, 'a.tw', read, '01', 56);
+  expect(read.mock.calls).toEqual([[join(dir, 'profiles/56')], [join(dir, 'profile')]]);
+});

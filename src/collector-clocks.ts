@@ -3,13 +3,13 @@ export class CollectorClocks<T> {
   private timers = new Map<string, ReturnType<typeof setTimeout>>();
   private running = new Map<string, Promise<T>>();
   private stopped = false;
-  private work: (node: string) => Promise<T>;
+  private work: (node: string, recheck: boolean) => Promise<T>;
   private after: (node: string, result?: T) => Promise<void>;
-  constructor(work: (node: string) => Promise<T>, after: (node: string, result?: T) => Promise<void>) {
+  constructor(work: (node: string, recheck: boolean) => Promise<T>, after: (node: string, result?: T) => Promise<void>) {
     this.work = work;
     this.after = after;
   }
-  schedule(node: string, at: Date | null) {
+  schedule(node: string, at: Date | null, recheck = false) {
     clearTimeout(this.timers.get(node));
     this.timers.delete(node);
     if (this.stopped || this.running.has(node) || !at) return;
@@ -18,13 +18,13 @@ export class CollectorClocks<T> {
       setTimeout(
         () => {
           this.timers.delete(node);
-          void this.run(node).catch(() => undefined);
+          void this.run(node, recheck).catch(() => undefined);
         },
         Math.max(1, at.getTime() - Date.now()),
       ),
     );
   }
-  run(node: string): Promise<T> {
+  run(node: string, recheck = false): Promise<T> {
     const active = this.running.get(node);
     if (active) return active;
     if (this.stopped) return Promise.reject(Error('collector clocks stopped'));
@@ -32,7 +32,7 @@ export class CollectorClocks<T> {
     this.timers.delete(node);
     let result: T | undefined;
     const task = Promise.resolve()
-      .then(() => this.work(node))
+      .then(() => this.work(node, recheck))
       .then((value) => {
         result = value;
         return value;

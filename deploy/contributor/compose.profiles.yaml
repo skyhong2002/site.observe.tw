@@ -1,0 +1,11 @@
+# Apply after compose.xvfb.yaml and compose.paired.yaml.
+services:
+  panel:
+    environment:
+      SITE_XVFB_PROFILE_COUNT: ${SITE_XVFB_PROFILE_COUNT:?Set the authorized profile count}
+    volumes:
+      - type: bind
+        source: ${PANEL_PROFILES:?Set the absolute path containing profiles 03 and up}
+        target: /panel/profiles
+        bind:
+          create_host_path: false
