@@ -145,31 +145,7 @@ export function manualProfile(
 }
 
 /** Automatic values take precedence; manual values fill missing fields in the same month. */
-export function mergeManualProfile(
-  automatic: TrafficProfile | undefined,
-  entry: ManualMonth | undefined,
-  community?: TrafficProfile,
-): TrafficProfile | undefined {
-  const primary = preferredProfile(automatic, entry);
-  if (!primary) return community;
-  if (!community || primary.month !== community.month) return primary;
-  // Only fill gaps. Never mix desktop channels into all-device shares or
-  // combine incompatible distributions from different sources.
-  const channels = { ...community.channels, ...primary.channels };
-  const countries = [...new Map([...community.countries, ...primary.countries].map((c) => [c.code, c])).values()].sort(
-    (a, b) => b.share - a.share,
-  );
-  return {
-    ...primary,
-    channels: Object.values(channels).reduce((s, v) => s + v, 0) <= 1.001 ? channels : primary.channels,
-    countries: countries.reduce((s, c) => s + c.share, 0) <= 1.001 ? countries : primary.countries,
-    bounceRate: primary.bounceRate ?? community.bounceRate,
-    pagesPerVisit: primary.pagesPerVisit ?? community.pagesPerVisit,
-    timeOnSite: primary.timeOnSite ?? community.timeOnSite,
-  };
-}
-
-function preferredProfile(automatic: TrafficProfile | undefined, entry: ManualMonth | undefined): TrafficProfile | undefined {
+export function mergeManualProfile(automatic: TrafficProfile | undefined, entry: ManualMonth | undefined): TrafficProfile | undefined {
   if (!entry) return automatic;
   const manual = manualProfile(entry);
   if (!automatic) return manual;

@@ -5,9 +5,63 @@ import { loadManualMonths, mergeManualProfile } from './manual.ts';
 import { loadMetadata } from './metadata.ts';
 import { divisorOf, siteName } from './sheet.ts';
 import { visibleSheetRows } from './sheet-data.ts';
-import { aiShare, estimated, searchShare, type TrafficChannel, type TrafficProfile, taiwanShare } from './similarweb.ts';
+import { aiShare, estimated, searchShare, type TrafficChannel, type TrafficProfile, taiwanShare, trafficChannels } from './similarweb.ts';
 import { latestTopics } from './tags.ts';
 import { estimateTaiwanShare, type TaiwanBasis, taiwanVisits } from './taiwan-estimate.ts';
+
+// The ranking and site API resolve the same monthly gaps. Keep the visit
+// source independent from the provenance of a contributed profile field.
+export function resolveProfile(
+  primary: TrafficProfile | undefined,
+  community: TrafficProfile | undefined,
+  hasAutomaticVisits: boolean,
+  sheet?: { search_share: number | null; ai_share: number | null; taiwan_share: number | null },
+) {
+  let profile = primary;
+  let adopted = false;
+  if (community && !primary) {
+    profile = community;
+    adopted =
+      !hasAutomaticVisits ||
+      community.countries.length > 0 ||
+      Object.keys(community.channels).length > 0 ||
+      [community.bounceRate, community.pagesPerVisit, community.timeOnSite].some((v) => v != null);
+  } else if (primary && community && primary.month === community.month) {
+    // Discard conflicting distributions as a group, except for compatible
+    // explicit zeroes. Never combine desktop and all-device traffic.
+    const channels = { ...community.channels, ...primary.channels };
+    if (Object.values(channels).reduce((s, v) => s + v, 0) > 1.001) {
+      for (const key of trafficChannels) if (primary.channels[key] == null && channels[key] !== 0) delete channels[key];
+    }
+    const known = new Set(primary.countries.map((c) => c.code));
+    let extra = community.countries.filter((c) => !known.has(c.code));
+    if ([...primary.countries, ...extra].reduce((s, c) => s + c.share, 0) > 1.001) extra = extra.filter((c) => c.share === 0);
+    profile = {
+      ...primary,
+      channels,
+      countries: [...primary.countries, ...extra].sort((a, b) => b.share - a.share),
+      bounceRate: primary.bounceRate ?? community.bounceRate,
+      pagesPerVisit: primary.pagesPerVisit ?? community.pagesPerVisit,
+      timeOnSite: primary.timeOnSite ?? community.timeOnSite,
+    };
+    adopted =
+      extra.length > 0 ||
+      Object.keys(channels).length > Object.keys(primary.channels).length ||
+      profile.bounceRate !== primary.bounceRate ||
+      profile.pagesPerVisit !== primary.pagesPerVisit ||
+      profile.timeOnSite !== primary.timeOnSite;
+  }
+  const fallback = !primary && (hasAutomaticVisits || !community) ? sheet : undefined;
+  return {
+    profile,
+    adopted,
+    shares: {
+      searchShare: searchShare(profile) ?? fallback?.search_share ?? null,
+      aiShare: aiShare(profile) ?? fallback?.ai_share ?? null,
+      taiwanShare: taiwanShare(profile) ?? fallback?.taiwan_share ?? null,
+    },
+  };
+}
 
 // The sheet's monthly view, computed from stored data: visits, growth, last
 // month's rank, search visits (搜尋S = visits × search share) and AI visits
@@ -137,7 +191,7 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
     const hand = manual.get(`${domain} ${m}`);
     const contribution = communityRows.get(`${domain} ${m}`);
     const cp = contribution ? communityProfile(contribution) : undefined;
-    const p = mergeManualProfile(automatic, hand, cp);
+    const { profile: p, adopted, shares } = resolveProfile(mergeManualProfile(automatic, hand), cp, sw !== undefined, sh);
     return {
       visits:
         sw ??
@@ -157,7 +211,7 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
                 : null,
       channels: p?.channels ?? null,
       provenance:
-        sw === undefined && !hand && contribution
+        adopted && contribution
           ? {
               sourceNode: contribution.sourceNode,
               fetchedAt: contribution.fetchedAt,
@@ -166,9 +220,9 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
               trustScore: contributorTrust()[contribution.sourceNode],
             }
           : null,
-      search: p ? searchShare(p) : (sh?.search_share ?? null),
-      ai: p ? aiShare(p) : (sh?.ai_share ?? null),
-      taiwan: p ? taiwanShare(p) : (sh?.taiwan_share ?? null),
+      search: shares.searchShare,
+      ai: shares.aiShare,
+      taiwan: shares.taiwanShare,
       // A hand-entered country list may be partial, so do not use it as a top-five bound.
       countries: automatic?.countries ?? null,
     };

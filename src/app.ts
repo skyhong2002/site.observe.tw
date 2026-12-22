@@ -64,7 +64,7 @@ import { ManualInputError } from './manual-input.ts';
 import { registerManualOcr } from './manual-ocr.ts';
 import { EditError, editSites, editSitesInTransaction, loadMetadata, type ManagedSite, managedSites } from './metadata.ts';
 import { editSitePage, type ManualForm, manageSitesPage, manualPage, tagsByUse, tagUsage } from './metadata-pages.ts';
-import { availableMonths, monthView, type SiteMonth, shiftMonth, topicSummary } from './metrics.ts';
+import { availableMonths, monthView, resolveProfile, type SiteMonth, shiftMonth, topicSummary } from './metrics.ts';
 import { publicOrigin, registerLegacyOrigin } from './origin.ts';
 import {
   discoverPage,
@@ -96,7 +96,7 @@ import { fetchProblems, runConfig } from './scheduler.ts';
 import { registerSeo } from './seo.ts';
 import { deleteSheetMonth, visibleSheetRows } from './sheet-data.ts';
 import { candidates, similarListing } from './similarsites.ts';
-import { aiShare, estimated, publicDomain, searchShare, type TrafficChannel, type TrafficProfile, taiwanShare } from './similarweb.ts';
+import { estimated, publicDomain, type TrafficChannel, type TrafficProfile } from './similarweb.ts';
 import type { Icon } from './site-icon.ts';
 import { loadQueue, serviceStatus } from './status.ts';
 import { loadTraffic } from './store.ts';
@@ -1874,17 +1874,18 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
     ...new Set([...(t?.monthly.map((m) => m.month) ?? []), ...sheetByMonth.keys(), ...byHand.keys(), ...contributions.keys()]),
   ].sort();
   const profiles = (t?.profiles ?? {}) as Record<string, TrafficProfile>;
-  const profiled = months.flatMap((month) => {
-    const hasAutomatic = t?.monthly.some((m) => m.month === month && estimated(m.visits));
-    const contribution = contributions.get(month);
-    const profile = mergeManualProfile(
-      hasAutomatic ? profiles[month] : undefined,
-      byHand.get(month),
-      contribution ? communityProfile(contribution) : undefined,
-    );
-    return profile ? [profile] : [];
-  });
-  const resolvedProfiles = new Map(profiled.map((profile) => [profile.month, profile]));
+  const resolvedProfiles = new Map(
+    months.map((month) => {
+      const hasAutomatic = !!t?.monthly.some((m) => m.month === month && estimated(m.visits));
+      const contribution = contributions.get(month);
+      const primary = mergeManualProfile(hasAutomatic ? profiles[month] : undefined, byHand.get(month));
+      return [
+        month,
+        resolveProfile(primary, contribution ? communityProfile(contribution) : undefined, hasAutomatic, sheetByMonth.get(month)),
+      ];
+    }),
+  );
+  const profiled = [...resolvedProfiles.values()].flatMap((r) => (r.profile ? [r.profile] : []));
   const raw = state?.result;
   const summary = (typeof raw === 'string' ? JSON.parse(raw) : raw) as { category?: string | null; similarSites?: string[] } | null;
   // similarsites.com's list carries a similarity grade; Similarweb's own list is the fallback for sites it has not answered for.
@@ -1911,21 +1912,17 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
       const sw = t?.monthly.find((m) => m.month === month);
       const sh = sheetByMonth.get(month);
       const noEstimate = !!sw && !estimated(sw.visits);
-      const p = resolvedProfiles.get(month);
+      const { adopted, shares } = resolvedProfiles.get(month)!;
       const c = contributions.get(month);
       return {
         community: c?.payload.visits ? c.payload.visits / 1e6 : null,
-        provenance: c
-          ? { sourceNode: c.sourceNode, fetchedAt: c.fetchedAt, payloadHash: c.payloadHash, adopted: p?.source === 'community' }
-          : null,
+        provenance: c ? { sourceNode: c.sourceNode, fetchedAt: c.fetchedAt, payloadHash: c.payloadHash, adopted } : null,
         month,
         similarweb: sw && !noEstimate ? sw.visits / 1e6 : null,
         noEstimate,
         manual: byHand.has(month) ? (byHand.get(month)?.visits ?? 0) / 1e6 : null,
         sheet: sh && !sh.adjusted ? sh.visits : null,
-        searchShare: p ? searchShare(p) : (sh?.search_share ?? null),
-        aiShare: p ? aiShare(p) : (sh?.ai_share ?? null),
-        taiwanShare: p ? taiwanShare(p) : (sh?.taiwan_share ?? null),
+        ...shares,
       };
     }),
     // The newest month Similarweb profiled with an estimate: rank, engagement, every channel and the top countries.

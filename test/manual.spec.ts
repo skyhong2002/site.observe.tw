@@ -11,6 +11,7 @@ import {
   parseVisits,
 } from '../src/manual.ts';
 import { ManualInputError } from '../src/manual-input.ts';
+import { resolveProfile } from '../src/metrics.ts';
 import { desktopChannelsSection } from '../src/pages.ts';
 import { publicTraffic, trafficAccess } from '../src/traffic-access.ts';
 
@@ -62,6 +63,18 @@ describe('manual Similarweb details', () => {
     expect(merged?.channels.Mail).toBeUndefined();
     expect(automatic.channels).toEqual({ Direct: 0, GenAi: 0 });
     expect(mergeManualProfile(automatic, undefined)).toBe(automatic);
+    const primary = { ...automatic, channels: { Direct: 0.75, SearchOrganic: 0.25 } };
+    const community = { ...automatic, channels: { Referrals: 0.05, GenAi: 0 } };
+    const result = resolveProfile(primary, community, true);
+    expect(result.adopted).toBe(true);
+    expect(result.profile?.channels).toEqual({ ...primary.channels, GenAi: 0 });
+    expect(resolveProfile(primary, { ...community, channels: { Referrals: 0.05 } }, true).adopted).toBe(false);
+    const sheet = { search_share: 0.1, ai_share: 0.2, taiwan_share: 0.3 };
+    expect(resolveProfile(undefined, { ...community, countries: [] }, true, sheet).shares).toEqual({
+      searchShare: 0.1,
+      aiShare: 0,
+      taiwanShare: 0.3,
+    });
   });
 
   it('accepts copied full-width numbers, rank prefixes and both platform time formats', () => {

@@ -292,7 +292,7 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
       const data = (await app.inject('/api/v1/sites/example.com')).json();
       const row = data.months.find((r: { month: string }) => r.month === month);
       expect(row).toMatchObject({ similarweb: 0.34, manual: 0.23, community: 0.12, aiShare: 0, searchShare: 0, taiwanShare: 1 });
-      expect(row.provenance.adopted).toBe(false);
+      expect(row.provenance.adopted).toBe(true);
       expect((await monthView(pool, month))[0]).toMatchObject({ visits: 0.345, visitsSource: 'similarweb' });
     } finally {
       await app.close();

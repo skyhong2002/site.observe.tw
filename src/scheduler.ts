@@ -380,12 +380,13 @@ export async function runOnce(
           await rows<{ domain: string }>(
             db,
             // An old four-field success may need one upgrade. Cache backfills
-            // replace the canonical choice, and new successes record panelFields
+            // add richer observations, and new successes record panelFields
             // even when the provider has no shares. Neither should loop.
             `SELECT s.domain FROM sends s WHERE s.target_month=? AND JSON_VALUE(s.response_meta,'$.httpClient')='xvfb'
              AND ((s.outcome='ok' AND (JSON_VALUE(s.response_meta,'$.panelFields') IS NOT NULL OR NOT EXISTS (
-               SELECT 1 FROM contributor_canonical c JOIN contributor_observations o ON o.id=c.observation_id
-               WHERE c.domain=s.domain AND c.target_month=s.target_month AND o.source_node='xvfb-panel' AND JSON_LENGTH(o.fields)=4
+               SELECT 1 FROM contributor_observations o
+               WHERE o.domain=s.domain AND o.target_month=s.target_month AND o.source_node='xvfb-panel'
+               GROUP BY o.domain, o.target_month HAVING MAX(JSON_LENGTH(o.fields))=4
              ))) OR (s.node_id=? AND s.outcome IN ('error','pending') AND s.at>?))`,
             [activeMonth, config.collectorNode, new Date(started.getTime() - DAY)],
           )

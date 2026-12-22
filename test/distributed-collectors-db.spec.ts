@@ -5,6 +5,7 @@ import { continueCollectorDispatch } from '../src/collector-continuation.ts';
 import { collectorForecastStatus } from '../src/collector-forecast.ts';
 import { collectorSchedule } from '../src/collector-schedule.ts';
 import { reviewLegacyScope } from '../src/collector-scope-review.ts';
+import { createContributorPayload, saveContributorPayload } from '../src/contributor.ts';
 import { claimContributorJob } from '../src/contributor-jobs.ts';
 import { expirePendingSends, recoverContributorRefusals } from '../src/contributor-recovery.ts';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
@@ -181,18 +182,28 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(await runOnce(pool, { ...options, panelReader: read })).toMatchObject({ ok: 1 });
     expect(await rows(pool, 'SELECT JSON_LENGTH(fields) n FROM contributor_observations')).toEqual([{ n: 4 }]);
     await pool.query("UPDATE sends SET response_meta=JSON_REMOVE(response_meta,'$.panelFields')");
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1,node-a:10');
+    await saveContributorPayload(
+      pool,
+      createContributorPayload({
+        domain,
+        targetMonth: '202610',
+        fetchedAt: at.toISOString(),
+        sourceNode: 'node-a',
+        sourceVersion: 'test',
+        responseStatus: 200,
+        payload: { visits: 1, bounceRate: 0, pagesPerVisit: 1, timeOnSite: 0 },
+      }),
+    );
     now = new Date(at.getTime() + 3600000);
     const panelReader = vi.fn(async () => ({
       ...(await read()),
       shares: { domain, month: '202610', countries: [{ code: 'TW', share: 0.8 }], channels: { Direct: 0 } },
     }));
     expect(await runOnce(pool, { ...options, panelReader })).toMatchObject({ ok: 1 });
-    expect(
-      await rows(
-        pool,
-        'SELECT JSON_LENGTH(fields) n FROM contributor_canonical c JOIN contributor_observations o ON o.id=c.observation_id',
-      ),
-    ).toEqual([{ n: 6 }]);
+    expect(await rows(pool, "SELECT MAX(JSON_LENGTH(fields)) n FROM contributor_observations WHERE source_node='xvfb-panel'")).toEqual([
+      { n: 6 },
+    ]);
     now = new Date(at.getTime() + 7200000);
     await runOnce(pool, { ...options, panelReader });
     expect(panelReader).toHaveBeenCalledTimes(1);
