@@ -281,13 +281,17 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
       channels: {},
       details: null,
     });
-    expect((await monthView(pool, month))[0]).toMatchObject({ visits: 0.234, visitsSource: 'manual' });
+    expect((await monthView(pool, month))[0]).toMatchObject({
+      visits: 0.234,
+      visitsSource: 'manual',
+      channels: { GenAi: 0, SearchOrganic: 0 },
+    });
     await saveTraffic(pool, [{ domain: 'example.com', fetchedAt, monthly: [{ month, visits: 345000 }], profiles: {} }]);
     const app = buildApp(pool, { login: null, logger: false });
     try {
       const data = (await app.inject('/api/v1/sites/example.com')).json();
       const row = data.months.find((r: { month: string }) => r.month === month);
-      expect(row).toMatchObject({ similarweb: 0.34, manual: 0.23, community: 0.12 });
+      expect(row).toMatchObject({ similarweb: 0.34, manual: 0.23, community: 0.12, aiShare: 0, searchShare: 0, taiwanShare: 1 });
       expect(row.provenance.adopted).toBe(false);
       expect((await monthView(pool, month))[0]).toMatchObject({ visits: 0.345, visitsSource: 'similarweb' });
     } finally {

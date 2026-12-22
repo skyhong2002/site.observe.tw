@@ -140,7 +140,12 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
       domain: job.domain,
       requestId: job.requestId,
       fetchedAt: new Date().toISOString(),
-      ...encodePanel({ summary, status: 200, retryAt: null }),
+      ...encodePanel({
+        summary,
+        status: 200,
+        retryAt: null,
+        ...(paired ? { shares: { domain, month, countries: [{ code: 'TW', share: 0.85 }], channels: { GenAi: 0, Mail: 0.01 } } } : {}),
+      }),
     };
     expect((await api(job.requestId + '/result', { sourceVersion, reply })).statusCode).toBe(200);
     expect(await run).toMatchObject({ sent: 1, ok: 1 });
@@ -156,6 +161,13 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     expect(await rows(pool, 'SELECT source_node,target_month FROM contributor_observations')).toEqual([
       { source_node: 'xvfb-panel', target_month: month },
     ]);
+    if (paired)
+      expect(
+        await rows(
+          pool,
+          "SELECT JSON_VALUE(payload,'$.channels.GenAi') AS ai, JSON_VALUE(payload,'$.countries[0].share') AS tw FROM contributor_observations",
+        ),
+      ).toEqual([{ ai: '0', tw: '0.85' }]);
     expect(await rows(pool, 'SELECT domain FROM fetch_state')).toEqual([]);
     expect(await rows(pool, 'SELECT attempts FROM collection_domains WHERE attempts>0')).toEqual([]);
     await pool.query("UPDATE sends SET outcome='error',recovery_probe=1,at=DATE_SUB(UTC_TIMESTAMP(),INTERVAL 4 MINUTE)");

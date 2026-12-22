@@ -14,7 +14,7 @@ import { statusPage } from '../src/pages.ts';
 import { encodePanel, PANEL_AGENT } from '../src/panel-wire.ts';
 import { backoffState, finishRecovery, refuseProvider } from '../src/provider-backoff.ts';
 import { loadCandidates, runConfig, runOnce } from '../src/scheduler.ts';
-import { TrafficFetchError } from '../src/similarweb.ts';
+import { TrafficFetchError, trafficChannels } from '../src/similarweb.ts';
 import { serviceStatus } from '../src/status.ts';
 
 const url = process.env.SITE_TEST_DB_URL;
@@ -166,6 +166,50 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(await runOnce(pool, { config: fleet(), now: () => at, panelReader })).toMatchObject({ sent: 1, failed: 1 });
     expect((await fetchPolicy(pool, fleet(), at)).weekly.remaining).toBe(0);
     expect(panelReader).toHaveBeenCalledTimes(1);
+  });
+  it('upgrades an old summary only once even if some channels remain unavailable', async () => {
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');
+    const domain = 'a.tw';
+    let now = at;
+    const options = { config: paired(), only: [domain], now: () => now };
+    const read = async () => ({
+      status: 200,
+      retryAt: null,
+      summary: summary(domain),
+      shares: { domain, month: '202609', countries: [{ code: 'TW', share: 1 }], channels: { Direct: 0 } },
+    });
+    expect(await runOnce(pool, { ...options, panelReader: read })).toMatchObject({ ok: 1 });
+    expect(await rows(pool, 'SELECT JSON_LENGTH(fields) n FROM contributor_observations')).toEqual([{ n: 4 }]);
+    await pool.query("UPDATE sends SET response_meta=JSON_REMOVE(response_meta,'$.panelFields')");
+    now = new Date(at.getTime() + 3600000);
+    const panelReader = vi.fn(async () => ({
+      ...(await read()),
+      shares: { domain, month: '202610', countries: [{ code: 'TW', share: 0.8 }], channels: { Direct: 0 } },
+    }));
+    expect(await runOnce(pool, { ...options, panelReader })).toMatchObject({ ok: 1 });
+    expect(
+      await rows(
+        pool,
+        'SELECT JSON_LENGTH(fields) n FROM contributor_canonical c JOIN contributor_observations o ON o.id=c.observation_id',
+      ),
+    ).toEqual([{ n: 6 }]);
+    now = new Date(at.getTime() + 7200000);
+    await runOnce(pool, { ...options, panelReader });
+    expect(panelReader).toHaveBeenCalledTimes(1);
+  });
+  it('persists all fifteen fields without replacing the displayed visit estimate', async () => {
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');
+    const channels = Object.fromEntries(trafficChannels.map((c) => [c, 0]));
+    const panelReader = async (_: string, domain: string) => ({
+      status: 200,
+      retryAt: null,
+      summary: summary(domain),
+      shares: { domain, month: '202610', countries: [{ code: 'TW', share: 0.8 }], channels },
+    });
+    expect(await runOnce(pool, { config: paired(), now: () => at, panelReader })).toMatchObject({ ok: 1 });
+    expect(await rows(pool, "SELECT JSON_LENGTH(fields) n, JSON_VALUE(payload,'$.visits') visits FROM contributor_observations")).toEqual([
+      { n: 15, visits: '3200000000' },
+    ]);
   });
   it('reserves and permits one Xvfb panel, then saves only a provenance-bearing estimate', async () => {
     vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');

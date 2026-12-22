@@ -1,4 +1,5 @@
 import type { FetchReply } from '../tools/contributor-fetch.ts';
+import type { TrafficProfile } from './similarweb.ts';
 
 // Protocol 2 has no transport field. A tagged job is deliberately not a valid
 // hostname, so an older direct agent rejects it before asking for a permit.
@@ -24,23 +25,34 @@ export interface PanelReply {
   status: number | null;
   retryAt: string | null;
   summary: string;
+  shares?: Pick<TrafficProfile, 'month' | 'countries' | 'channels'> & { domain: string };
 }
 
 // Protocol 2 accepts an HTTP envelope. Keep visible text distinct from a raw
 // provider JSON response, including on an older web server. 204 means no data.
 const prefix = 'Similarweb panel ' + PANEL_VERSION + '\n';
+const detailed = 'Similarweb panel ' + PANEL_VERSION + ' shares\n';
 export function encodePanel(panel: PanelReply) {
   const headers: Record<string, string> = { 'content-type': 'text/plain' };
   if (panel.retryAt) headers['retry-after'] = panel.retryAt;
   if (panel.status === null) headers['x-panel-no-response'] = '1';
-  return { status: panel.status ?? 204, headers, body: prefix + panel.summary };
+  const body =
+    panel.shares && panel.status === 200 && !panel.retryAt
+      ? detailed + JSON.stringify({ summary: panel.summary, shares: panel.shares })
+      : prefix + panel.summary;
+  return { status: panel.status ?? 204, headers, body };
 }
 
 export function decodePanel(reply: FetchReply, version: string): PanelReply {
-  if (!version.startsWith(PANEL_AGENT) || !reply.body.startsWith(prefix) || reply.body.length > prefix.length + 4096)
-    throw Error('Unexpected contributor panel');
+  if (!version.startsWith(PANEL_AGENT)) throw Error('Unexpected contributor panel');
   const retryAt = reply.headers['retry-after'] ?? null;
   if (retryAt && !Number.isFinite(Date.parse(retryAt))) throw Error('Invalid panel retry time');
+  if (reply.body.startsWith(detailed) && reply.body.length <= 32768) {
+    const { summary, shares } = JSON.parse(reply.body.slice(detailed.length));
+    if (typeof summary !== 'string' || summary.length > 4096) throw Error('Unexpected contributor panel');
+    return { status: reply.status, retryAt, summary, shares };
+  }
+  if (!reply.body.startsWith(prefix) || reply.body.length > prefix.length + 4096) throw Error('Unexpected contributor panel');
   return {
     status: reply.status === 204 && reply.headers['x-panel-no-response'] === '1' ? null : reply.status,
     retryAt,

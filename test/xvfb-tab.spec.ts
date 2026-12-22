@@ -3,7 +3,8 @@ import { existsSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
-import { preparePanelTab } from '../tools/xvfb-panel.ts';
+import { trafficChannels } from '../src/similarweb.ts';
+import { panelShares, preparePanelTab } from '../tools/xvfb-panel.ts';
 
 it.skipIf(!existsSync(chromium.executablePath()))('bypasses registered site workers on the panel tab', async () => {
   const browser = await chromium.launch();
@@ -31,4 +32,32 @@ it.skipIf(!existsSync(chromium.executablePath()))('bypasses registered site work
     await browser.close();
     server.close();
   }
+});
+
+it('extracts only the requested site and all reported collection shares, including zeros', () => {
+  const channels = Object.fromEntries(trafficChannels.map((c) => [c, 0]));
+  const data = {
+    SiteName: 'www.example.org',
+    Engagments: { Year: '2026', Month: '9' },
+    TopCountryShares: [{ CountryCode: 'TW', Value: 0.85, Country: 158 }],
+    TrafficSources: { ...channels, Unknown: 1 },
+    TopKeywords: ['private'],
+  };
+  const now = new Date('2026-10-01');
+  expect(panelShares(data, 'example.org', now)).toEqual({
+    domain: 'example.org',
+    month: '202609',
+    countries: [{ code: 'TW', share: 0.85 }],
+    channels,
+  });
+  const TopCountryShares = [
+    { CountryCode: 'TW', Value: 1 + Number.EPSILON },
+    { CountryCode: 'US', Value: 1.01 },
+  ];
+  expect(panelShares({ ...data, TopCountryShares }, 'example.org', now)?.countries).toEqual([{ code: 'TW', share: 1 }]);
+  expect(panelShares(data, 'other.org', now)).toBeUndefined();
+  expect(panelShares({ ...data, Engagments: {} }, 'example.org', now)).toBeUndefined();
+  expect(panelShares({ ...data, TrafficSources: { Mail: null, GenAi: 0, Direct: -1 } }, 'example.org', now)?.channels).toEqual({
+    GenAi: 0,
+  });
 });

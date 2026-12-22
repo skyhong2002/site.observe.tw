@@ -1877,9 +1877,11 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
   const profiled = months.flatMap((month) => {
     const hasAutomatic = t?.monthly.some((m) => m.month === month && estimated(m.visits));
     const contribution = contributions.get(month);
-    const profile =
-      mergeManualProfile(hasAutomatic ? profiles[month] : undefined, byHand.get(month)) ??
-      (!hasAutomatic && contribution ? communityProfile(contribution) : undefined);
+    const profile = mergeManualProfile(
+      hasAutomatic ? profiles[month] : undefined,
+      byHand.get(month),
+      contribution ? communityProfile(contribution) : undefined,
+    );
     return profile ? [profile] : [];
   });
   const resolvedProfiles = new Map(profiled.map((profile) => [profile.month, profile]));

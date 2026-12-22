@@ -135,9 +135,9 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
     const sh = sheetRow.get(`${domain} ${m}`);
     const automatic = sw === undefined ? undefined : profile.get(`${domain} ${m}`);
     const hand = manual.get(`${domain} ${m}`);
-    const contribution = sw === undefined && !hand ? communityRows.get(`${domain} ${m}`) : undefined;
+    const contribution = communityRows.get(`${domain} ${m}`);
     const cp = contribution ? communityProfile(contribution) : undefined;
-    const p = mergeManualProfile(automatic, hand) ?? cp;
+    const p = mergeManualProfile(automatic, hand, cp);
     return {
       visits:
         sw ??
@@ -156,15 +156,16 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
                 ? ('sheet' as const)
                 : null,
       channels: p?.channels ?? null,
-      provenance: contribution
-        ? {
-            sourceNode: contribution.sourceNode,
-            fetchedAt: contribution.fetchedAt,
-            payloadHash: contribution.payloadHash,
-            trust: 'configured',
-            trustScore: contributorTrust()[contribution.sourceNode],
-          }
-        : null,
+      provenance:
+        sw === undefined && !hand && contribution
+          ? {
+              sourceNode: contribution.sourceNode,
+              fetchedAt: contribution.fetchedAt,
+              payloadHash: contribution.payloadHash,
+              trust: 'configured',
+              trustScore: contributorTrust()[contribution.sourceNode],
+            }
+          : null,
       search: p ? searchShare(p) : (sh?.search_share ?? null),
       ai: p ? aiShare(p) : (sh?.ai_share ?? null),
       taiwan: p ? taiwanShare(p) : (sh?.taiwan_share ?? null),
