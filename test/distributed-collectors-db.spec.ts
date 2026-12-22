@@ -156,7 +156,10 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     const before = new Date('2026-11-22T23:59:58Z');
     await pool.query('UPDATE collector_control SET continuous_at=?', [at]);
     await pool.query("INSERT INTO sends(id,node_id,domain,at,outcome) VALUES (42,'local','old.tw',?,'pending')", [before]);
+    await pool.query(`UPDATE sends SET response_meta='{"httpClient":"xvfb","panelProfile":"01"}' WHERE id=42`);
     expect(await collectorPermit(pool, 'local', 42, fleet(), before)).toBeNull();
+    await pool.query(`UPDATE sends SET response_meta='{"httpClient":"node-fetch"}' WHERE id=42`);
+    expect(await collectorPermit(pool, 'local', 42, fleet(), before)).toBeTruthy();
   });
   it('never moves to another profile on an explicit quota screen', async () => {
     const panelReader = vi.fn(async () => ({ status: null, summary: 'Quota exceeded', retryAt: null }));
@@ -283,6 +286,37 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     ]);
     expect(await reserveDomain(pool, 'local', ['b.tw'], new Date(now.getTime() + 86400000))).toBeNull();
     expect(await rows(pool, 'SELECT outcome FROM sends WHERE id=102')).toEqual([{ outcome: 'refused' }]);
+  });
+  it('holds other profiles through a late legacy refusal even after historical attribution', async () => {
+    const old = new Date(at.getTime() - 3600000);
+    const remote = { ...fleet(), collectorNode: 'node-a', xvfbContributors: true };
+    await pool.query(
+      `INSERT INTO sends(id,node_id,domain,target_month,at,outcome,permit_at,response_meta)
+      VALUES (101,'node-a','a.tw','202610',?,'error',?,'{"httpClient":"xvfb","panelProfile":"retired"}'),
+             (102,'node-a','b.tw','202610',?,'pending',NULL,'{"httpClient":"xvfb","panelProfile":"03"}')`,
+      [old, old, at],
+    );
+    await pool.query(
+      `INSERT INTO contributor_jobs(send_id,source_node,domain,created_at,claimed_at,expires_at)
+      VALUES (101,'node-a','xvfb:a.tw',?,?,?),(102,'node-a','xv03:b.tw',?,?,?)`,
+      [old, old, old, at, at, new Date(at.getTime() + 45000)],
+    );
+    expect(await collectorPermit(pool, 'node-a', 102, remote, at)).toBeNull();
+    const reply = {
+      domain: 'xvfb:a.tw',
+      requestId: '101',
+      fetchedAt: old.toISOString(),
+      ...encodePanel({ status: 429, retryAt: null, summary: '' }),
+    };
+    await pool.query('UPDATE contributor_jobs SET result=?,completed_at=? WHERE send_id=101', [
+      JSON.stringify({ sourceVersion: PANEL_AGENT + 'test', reply }),
+      at,
+    ]);
+    expect(await collectorGate(pool, remote, at)).toMatchObject({ reason: 'awaiting-panel-result' });
+    expect(await collectorPermit(pool, 'node-a', 102, remote, at)).toBeNull();
+    await recoverContributorRefusals(pool, base(), at);
+    expect(await rows(pool, 'SELECT outcome FROM sends WHERE id=101')).toEqual([{ outcome: 'refused' }]);
+    expect((await fetchPolicy(pool, remote, at)).reason).toBe('provider-cooldown');
   });
   it('limits only this profile on a weekly limit screen without an upstream refusal', async () => {
     await pool.query("INSERT INTO collector_groups VALUES ('local','shared',2),('node-a','shared',2)");

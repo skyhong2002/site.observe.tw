@@ -5,7 +5,7 @@ import { createContributorPayload, saveContributorPayload, validateContributorPa
 import { type JobResult, waitForContributor } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
 import { parseExtensionPanel } from './extension-panel.js';
-import { decodePanel, PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, panelTag } from './panel-wire.ts';
+import { decodePanel, PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, panelTag, parsePanelJob } from './panel-wire.ts';
 import { finishRecovery } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
 import { publicDomain, TrafficFetchError } from './similarweb.ts';
@@ -84,17 +84,18 @@ export const readPanel: PanelReader = async (dir, domain, permit, profile) => {
   }
 };
 
-export async function remotePanel(pool: Pool, node: string, domain: string, sendId: number, stored?: JobResult) {
-  const [reservation] = await rows<{ profile: string | null }>(
+export async function remotePanel(pool: Pool, node: string, domain: string, sendId: number, stored?: JobResult, profile?: string) {
+  const result = stored ?? (await waitForContributor(pool, node, panelTag(profile) + domain, sendId));
+  const reply = result.reply!;
+  // Replay must match the original job even if usage was attributed later.
+  const [send] = await rows<{ permit_at: Date | null; job: string }>(
     pool,
-    "SELECT JSON_VALUE(response_meta,'$.panelProfile') AS profile FROM sends WHERE id=? AND node_id=?",
+    `SELECT s.permit_at,j.domain AS job FROM sends s JOIN contributor_jobs j ON j.send_id=s.id
+     WHERE s.id=? AND s.node_id=? AND j.source_node=s.node_id`,
     [sendId, node],
   );
-  const tagged = panelTag(reservation.profile ?? undefined) + domain;
-  const result = stored ?? (await waitForContributor(pool, node, tagged, sendId));
-  const reply = result.reply!;
-  const [send] = await rows<{ permit_at: Date | null }>(pool, 'SELECT permit_at FROM sends WHERE id=? AND node_id=?', [sendId, node]);
-  if (!send?.permit_at || reply.domain !== tagged || reply.requestId !== String(sendId)) throw Error('Unpermitted contributor panel');
+  if (!send?.permit_at || reply.domain !== send.job || parsePanelJob(send.job)?.domain !== domain || reply.requestId !== String(sendId))
+    throw Error('Unpermitted contributor panel');
   return { ...decodePanel(reply, result.sourceVersion), fetchedAt: reply.fetchedAt };
 }
 

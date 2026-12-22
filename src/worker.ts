@@ -105,6 +105,7 @@ const nodeClocks = new CollectorClocks<NodeResult>(
           return { sent: 0, ok: 0, failed: 0, due: 0 };
       }
       const scoped = { ...config, collectorNode: node, budget: Math.min(1, config.budget) };
+      if (config.xvfbProfileCount && config.xvfbContributors && node !== 'local') await recoverContributorRefusals(pool, config);
       if (await collectorGate(pool, scoped)) return { sent: 0, ok: 0, failed: 0, due: 0 };
       const transport = contributorTransport(pool, node === 'local' ? [] : [node], releaseRevision() ?? 'development', fetch, node);
       const r = await runOnce(pool, { config: scoped, request: transport.request, save: transport.save });

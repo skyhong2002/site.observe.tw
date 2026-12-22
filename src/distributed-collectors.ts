@@ -4,7 +4,7 @@ import { collectorSchedule } from './collector-schedule.ts';
 import { communityEnabled, contributorTrust } from './contributor.ts';
 import { configuredNodes } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
-import { coolingDown, fetchPolicy, utcWeek } from './fetch-policy.ts';
+import { coolingDown, fetchPolicy, usesPanel, utcWeek } from './fetch-policy.ts';
 import { backoffState } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
 import type { TrafficFetchError } from './similarweb.ts';
@@ -63,6 +63,19 @@ export async function collectorGate(pool: Pick<Pool, 'query'>, config: RunConfig
   if (control?.mode !== 'distributed') return { reason: 'legacy-recovery-drain', resumeAt: null };
   if (!control.continuous_at && (!control.expires_at || control.expires_at <= now))
     return { reason: 'distributed-canary-expired', resumeAt: null };
+  // A timed-out contributor may already have spent its permit and received
+  // a refusal. Hold dispatch and permits until the original result is applied.
+  if (config.xvfbProfileCount && usesPanel(config) && config.collectorNode !== 'local') {
+    const outstanding = await rows(
+      pool,
+      `SELECT s.id FROM sends s JOIN contributor_jobs j ON j.send_id=s.id
+      WHERE s.node_id=? AND s.outcome IN ('pending','error') AND s.permit_at IS NOT NULL
+      AND JSON_VALUE(s.response_meta,'$.httpClient')='xvfb' AND j.consumed_at IS NULL
+      AND (j.completed_at IS NULL OR JSON_VALUE(j.result,'$.reply.status') IS NOT NULL) LIMIT 1`,
+      [config.collectorNode],
+    );
+    if (outstanding.length) return { reason: 'awaiting-panel-result', resumeAt: null };
+  }
   const groups = await rows<{ group_id: string; hourly_limit: number }>(
     pool,
     'SELECT group_id,hourly_limit FROM collector_groups WHERE node_id=?',
@@ -173,9 +186,9 @@ export async function collectorPermit(pool: Pool, node: string, id: number, conf
     if (lock.got !== 1) return null;
     const rate = await collectorRatePolicy(pool, { ...config, collectorNode: node }, now);
     config = { ...config, hourlyBudget: rate.hourlyBudget, minIntervalSeconds: rate.minIntervalSeconds };
-    const [send] = await rows<{ domain: string; at: Date; permit_at: Date | null }>(
+    const [send] = await rows<{ profile: string | null; at: Date; permit_at: Date | null }>(
       pool,
-      "SELECT domain,at,permit_at FROM sends WHERE id=? AND node_id=? AND outcome='pending'",
+      "SELECT JSON_VALUE(response_meta,'$.panelProfile') AS profile,at,permit_at FROM sends WHERE id=? AND node_id=? AND outcome='pending'",
       [id, node],
     );
     if (!send || send.permit_at || now.getTime() - send.at.getTime() > 45000 || !(await collectorEnabled(pool, node))) return null;
@@ -206,7 +219,7 @@ export async function collectorPermit(pool: Pool, node: string, id: number, conf
     if (Number(usage.n) > config.hourlyBudget) return null;
     const startBy = new Date(now.getTime() + 5000);
     // A previous week's reservation cannot authorize a start in the new week.
-    if (config.xvfbProfileCount && startBy >= utcWeek(send.at).end) return null;
+    if (send.profile && startBy >= utcWeek(send.at).end) return null;
     await pool.query('UPDATE sends SET permit_at=? WHERE id=? AND permit_at IS NULL', [startBy, id]);
     return { startBy: startBy.toISOString() };
   } finally {

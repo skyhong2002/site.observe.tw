@@ -550,7 +550,7 @@ export async function runOnce(
                     async () => (await collectorPermit(pool, 'local', send.insertId, config, now()))?.startBy ?? null,
                     current.panelProfile,
                   )
-                : remotePanel(pool, config.collectorNode!, domain, send.insertId),
+                : remotePanel(pool, config.collectorNode!, domain, send.insertId, undefined, current.panelProfile),
             now,
             config,
           );

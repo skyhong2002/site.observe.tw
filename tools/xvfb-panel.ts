@@ -88,12 +88,16 @@ export async function withPanelProfile(
   if (files.some((f) => !f.isFile()) || new Set(files.map((f) => f.dev + ':' + f.ino)).size !== names.length)
     throw Error('Expected distinct dedicated panel profiles');
   const marker = resolve(primary, '.last-panel-profile');
-  const last = await readFile(marker, 'utf8').catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'ENOENT') return 'profile';
-    throw error;
-  });
-  if (!paths.includes(last)) throw Error('Invalid panel profile marker');
-  const next = assigned ? paths[PROFILE_IDS.indexOf(assigned)] : last === 'profile' ? 'profile-b' : 'profile';
+  let next: string;
+  if (assigned) next = paths[PROFILE_IDS.indexOf(assigned)];
+  else {
+    const last = await readFile(marker, 'utf8').catch((error: NodeJS.ErrnoException) => {
+      if (error.code === 'ENOENT') return 'profile';
+      throw error;
+    });
+    if (!paths.includes(last)) throw Error('Invalid panel profile marker');
+    next = last === 'profile' ? 'profile-b' : 'profile';
+  }
   const reply = await read(resolve(dir, next));
   if (reply.status !== 200 || reply.retryAt) return reply;
   try {

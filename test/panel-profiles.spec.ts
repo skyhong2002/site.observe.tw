@@ -89,6 +89,7 @@ it('obeys the reserved profile even when the marker suggests a different turn', 
   await prepare('profile-b');
   const read = vi.fn(async (_path: string) => ok);
   await expect(withPanelProfile(dir, false, 'a.tw', read, '02', 2)).rejects.toThrow('Paired');
+  await writeFile(join(dir, 'profile', '.last-panel-profile'), 'stale');
   for (const profile of ['01', '01', '02', '02'] as const) await withPanelProfile(dir, true, 'a.tw', read, profile, 2);
   expect(read.mock.calls.map(([p]) => p)).toEqual(['profile', 'profile', 'profile-b', 'profile-b'].map((p) => join(dir, p)));
 });
