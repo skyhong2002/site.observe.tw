@@ -253,6 +253,39 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect((await fetchPolicy(pool, { ...panelConfig(), collectorNode: 'node-a' }, later)).weekly.limit).toBeNull();
     expect((await fetchPolicy(pool, panelConfig(), new Date('2026-11-23T00:00:01Z'))).weekly.remaining).toBe(15);
   });
+  it.each(['domain', 'month', 'invalid', 'limit', 'consent', 'conflict', 'retry', 'refused'])(
+    'rejects unsafe summary fallback: %s',
+    async (reason) => {
+      const panelReader = vi.fn(async (_: string, domain: string, permit: () => Promise<string | null>) => {
+        expect(await permit()).toBeTruthy();
+        return {
+          status: reason === 'refused' ? 403 : 200,
+          retryAt: reason === 'retry' ? '2026-11-21T00:00:00Z' : null,
+          summary:
+            reason === 'limit'
+              ? 'Weekly limit reached'
+              : reason === 'consent'
+                ? 'I agree'
+                : reason === 'conflict'
+                  ? summary('other.tw')
+                  : '',
+          shares: {
+            domain: reason === 'domain' ? 'other.tw' : domain,
+            month: reason === 'month' ? '202609' : '202610',
+            countries: [],
+            channels: {},
+            fallback: { visits: 12345, bounceRate: reason === 'invalid' ? 2 : 0, pagesPerVisit: 2, timeOnSite: 0 },
+          },
+        };
+      });
+      await runOnce(pool, { config: paired(), now: () => at, panelReader });
+      expect(panelReader).toHaveBeenCalledTimes(1);
+      expect(await rows(pool, 'SELECT outcome FROM sends')).toEqual([
+        { outcome: ['retry', 'refused'].includes(reason) ? 'refused' : 'error' },
+      ]);
+      expect(await rows(pool, 'SELECT id FROM contributor_observations')).toEqual([]);
+    },
+  );
   it('keeps malformed or wrong-month panel results out of storage and never falls back to HTTP', async () => {
     const request = vi.fn();
     const options = {

@@ -3,9 +3,9 @@ import { readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { type BrowserContext, chromium } from 'playwright-core';
+import { type BrowserContext, chromium, type Request } from 'playwright-core';
 import { parseDisplayedPanel } from '../src/extension-panel.js';
-import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, PROFILE_IDS, parsePanelJob } from '../src/panel-wire.ts';
+import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, PROFILE_IDS, parsePanelJob, validPanelMetrics } from '../src/panel-wire.ts';
 import { publicDomain, retryAfter, trafficProfile } from '../src/similarweb.ts';
 
 const id = 'hoklmmgfnpapgjgcpechhaamimifchmp';
@@ -25,13 +25,38 @@ export async function preparePanelTab(context: BrowserContext, target: string) {
   return page;
 }
 
+// Missing / blank engagement fields must never coerce to measured zero.
+const decimal = (value: unknown) =>
+  typeof value === 'number' || (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)) ? Number(value) : NaN;
+
+function responseMetrics(data: Record<string, unknown>, month: string) {
+  const e = data.Engagments as Record<string, unknown>;
+  const visits = decimal(e.Visits);
+  const date = month.slice(0, 4) + '-' + month.slice(4) + '-01';
+  const monthly = data.EstimatedMonthlyVisits as Record<string, unknown> | undefined;
+  if (
+    data.exceeded ||
+    decimal(e.Year) !== Number(month.slice(0, 4)) ||
+    decimal(e.Month) !== Number(month.slice(4)) ||
+    monthly?.[date] !== visits
+  )
+    return;
+  return validPanelMetrics({
+    visits,
+    bounceRate: decimal(e.BounceRate),
+    pagesPerVisit: decimal(e.PagePerVisit),
+    timeOnSite: decimal(e.TimeOnSite),
+  });
+}
+
 // The extension owns the request. Only pass the monthly collection fields across IPC.
 export function panelShares(data: Record<string, unknown>, domain: string, now = new Date()): PanelReply['shares'] {
   if (typeof data?.SiteName !== 'string' || data.SiteName.toLowerCase().replace(/^www\./, '') !== domain) return;
   const profile = trafficProfile(data, now.toISOString().slice(0, 7).replace('-', ''));
   if (!profile) return;
   const { month, countries, channels } = profile;
-  return { domain, month, countries, channels };
+  const fallback = responseMetrics(data, month);
+  return { domain, month, countries, channels, ...(fallback ? { fallback } : {}) };
 }
 
 export async function openPanel(context: BrowserContext, domain: string, permit: () => Promise<string>): Promise<PanelReply> {
@@ -45,7 +70,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   const page = await preparePanelTab(context, target);
   const result: PanelReply = { status: null, retryAt: null, summary: '' };
   let shares: Promise<PanelReply['shares']> | undefined;
-  let started = false;
+  const permitted = new WeakSet<Request>();
   context.on('response', (response) => {
     const url = new URL(response.url());
     if (url.origin !== 'https://data.similarweb.com' || url.searchParams.get('domain') !== domain) return;
@@ -53,7 +78,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
     result.status = response.status();
     result.retryAt = retryAfter(response.headers()['retry-after'] ?? null, new Date())?.toISOString() ?? null;
     if (
-      started &&
+      permitted.has(response.request()) &&
       result.status === 200 &&
       !result.retryAt &&
       url.pathname === '/api/v1/data' &&
@@ -67,7 +92,8 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   });
   const deadline = Date.parse(await permit());
   if (!(Date.now() < deadline)) throw Error('Panel permit expired');
-  started = true;
+  // A late response to a request begun before this permit cannot supply a summary.
+  context.on('request', (request) => permitted.add(request));
   await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 5000 });
   await page.waitForLoadState('networkidle', { timeout: 5000 });
   await page.bringToFront();
@@ -76,6 +102,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   if (!tab || Date.now() >= deadline || page.url() !== target) throw Error('Panel permit expired');
   await cdp.send('Extensions.triggerAction', { id, targetId: tab.targetId });
   const panelUrl = (url: URL) => url.href.split(/[?#]/)[0] === origin + '/panel/panel.html';
+  let sawText = false;
   const until = Date.now() + 25000;
   while (Date.now() < until && !result.retryAt && ![401, 403, 429].includes(result.status ?? 0)) {
     await page.waitForTimeout(300);
@@ -85,12 +112,17 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
       .locator('body')
       .innerText({ timeout: 1000 })
       .catch(() => '');
+    if (text.trim()) sawText = true;
     result.summary = text.split(/Go to traffic and engagement|Top Keywords|Geography|Traffic Sources/i)[0].slice(0, 4096);
     if (/Avg\. Visit Duration\s+\d\d:\d\d:\d\d|Oops!|I agree|limit reached|quota exceeded|no data/i.test(result.summary)) break;
   }
   if (result.status === 200 && !result.retryAt && shares) {
     const details = await Promise.race([shares, page.waitForTimeout(2000).then(() => undefined)]);
-    if (details && result.status === 200 && !result.retryAt) result.shares = details;
+    if (details && result.status === 200 && !result.retryAt) {
+      // Never substitute over a consent, limit, error or conflicting visible panel.
+      if (sawText) delete details.fallback;
+      result.shares = details;
+    }
   }
   return result;
 }
@@ -129,7 +161,8 @@ export async function withPanelProfile(
   const reply = await read(resolve(dir, next));
   if (reply.status !== 200 || reply.retryAt) return reply;
   try {
-    parseDisplayedPanel(reply.summary, domain);
+    if (reply.summary.trim() || reply.shares?.domain !== domain || !validPanelMetrics(reply.shares.fallback))
+      parseDisplayedPanel(reply.summary, domain);
   } catch {
     return reply;
   }
