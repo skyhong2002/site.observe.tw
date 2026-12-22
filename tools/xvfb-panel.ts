@@ -120,21 +120,28 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   await cdp.send('Extensions.triggerAction', { id, targetId: tab.targetId });
   const panelUrl = (url: URL) => url.href.split(/[?#]/)[0] === origin + '/panel/panel.html';
   let sawText = false;
-  const until = Date.now() + 25000;
-  while (Date.now() < until && !result.retryAt && ![401, 403, 429].includes(result.status ?? 0)) {
-    await page.waitForTimeout(300);
+  const samplePanel = async () => {
     const frame = page.frame({ url: panelUrl });
-    if (!frame) continue;
+    if (!frame) return true;
     const text = await frame
       .locator('body')
       .innerText({ timeout: 1000 })
-      .catch(() => '');
+      .catch(() => null);
+    if (text === null) return false;
     if (text.trim()) sawText = true;
     result.summary = text.split(/Go to traffic and engagement|Top Keywords|Geography|Traffic Sources/i)[0].slice(0, 4096);
+    return true;
+  };
+  const until = Date.now() + 25000;
+  while (Date.now() < until && !result.retryAt && ![401, 403, 429].includes(result.status ?? 0)) {
+    await page.waitForTimeout(300);
+    if (!(await samplePanel())) continue;
     if (/Avg\. Visit Duration\s+\d\d:\d\d:\d\d|Oops!|I agree|limit reached|quota exceeded|no data/i.test(result.summary)) break;
   }
   if (result.status === 200 && !result.retryAt && shares) {
     const details = await Promise.race([shares, page.waitForTimeout(2000).then(() => undefined)]);
+    // A consent or limit screen can arrive while the response body is resolving.
+    if (details?.fallback && !sawText && !(await samplePanel())) delete details.fallback;
     if (details && result.status === 200 && !result.retryAt) {
       // Never substitute over a consent, limit, error or conflicting visible panel.
       if (sawText || !canRecover || matchingResponses !== 1) delete details.fallback;
