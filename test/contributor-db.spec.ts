@@ -269,6 +269,14 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
       await app.close();
     }
   });
+  it('attributes only fields displayed in the ranking to the contributor', async () => {
+    await saveTraffic(pool, [{ domain: 'example.com', fetchedAt, monthly: [{ month, visits: 345000 }], profiles: {} }]);
+    const summary = { visits: 123000, bounceRate: 0.25 };
+    await saveContributorPayload(pool, createContributorPayload({ ...contribution(), payload: summary }));
+    expect((await monthView(pool, month))[0].provenance).toBeNull();
+    await saveContributorPayload(pool, createContributorPayload({ ...contribution(), payload: { ...summary, channels: { GenAi: 0 } } }));
+    expect((await monthView(pool, month))[0].provenance?.sourceNode).toBe('fixture');
+  });
   it('preserves automatic, manual and community values for the same month', async () => {
     await saveContributorPayload(pool, contribution());
     await setManualMonth(pool, 'editor@example.com', 'example.com', month, {
@@ -281,14 +289,18 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
       channels: {},
       details: null,
     });
-    expect((await monthView(pool, month))[0]).toMatchObject({ visits: 0.234, visitsSource: 'manual' });
+    expect((await monthView(pool, month))[0]).toMatchObject({
+      visits: 0.234,
+      visitsSource: 'manual',
+      channels: { GenAi: 0, SearchOrganic: 0 },
+    });
     await saveTraffic(pool, [{ domain: 'example.com', fetchedAt, monthly: [{ month, visits: 345000 }], profiles: {} }]);
     const app = buildApp(pool, { login: null, logger: false });
     try {
       const data = (await app.inject('/api/v1/sites/example.com')).json();
       const row = data.months.find((r: { month: string }) => r.month === month);
-      expect(row).toMatchObject({ similarweb: 0.34, manual: 0.23, community: 0.12 });
-      expect(row.provenance.adopted).toBe(false);
+      expect(row).toMatchObject({ similarweb: 0.34, manual: 0.23, community: 0.12, aiShare: 0, searchShare: 0, taiwanShare: 1 });
+      expect(row.provenance.adopted).toBe(true);
       expect((await monthView(pool, month))[0]).toMatchObject({ visits: 0.345, visitsSource: 'similarweb' });
     } finally {
       await app.close();

@@ -240,7 +240,8 @@ export function parseDomainTraffic(data: any, domain: string, now = new Date()):
   };
 }
 
-const share = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1 ? value : null);
+// The provider sometimes reports a sole country as 1.0000000000000002.
+const share = (value: unknown) => (typeof value === 'number' && value >= 0 && value <= 1 + Number.EPSILON ? Math.min(1, value) : null);
 const positive = (value: unknown) => {
   const number = typeof value === 'string' ? Number(value) : value;
   return typeof number === 'number' && Number.isFinite(number) && number > 0 ? number : null;

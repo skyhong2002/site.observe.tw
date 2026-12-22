@@ -109,7 +109,7 @@ export async function collectPanel(
   config: RunConfig,
 ) {
   if (publicDomain(domain) !== domain) throw Error('Invalid panel domain');
-  const { status, retryAt, summary, fetchedAt } = await read();
+  const { status, retryAt, summary, fetchedAt, shares } = await read();
   const retry = retryAt ? new Date(retryAt) : null;
   const usage = /Weekly usage:\s*(\d+)\s*\/\s*(\d+)/i.exec(summary);
   const limited = /limit reached|quota exceeded|weekly (?:usage )?limit/i.test(summary) && !/Monthly Visits/i.test(summary);
@@ -127,19 +127,26 @@ export async function collectPanel(
   if (status !== 200) throw Error('No successful Similarweb panel response');
   const panel = parseExtensionPanel(summary, domain, month);
   const observed = now();
-  const checked = validateContributorPayload(
-    createContributorPayload({
-      sourceNode: PANEL_NODE,
-      sourceVersion: 'xvfb-' + PANEL_VERSION,
-      domain,
-      targetMonth: month,
-      fetchedAt: fetchedAt ?? observed.toISOString(),
-      responseStatus: status,
-      payload: panel.payload,
-    }),
-    PANEL_NODE,
-    observed,
-  );
+  const observation = {
+    sourceNode: PANEL_NODE,
+    sourceVersion: 'xvfb-' + PANEL_VERSION,
+    domain,
+    targetMonth: month,
+    fetchedAt: fetchedAt ?? observed.toISOString(),
+    responseStatus: status,
+  };
+  const validate = (payload: typeof panel.payload) =>
+    validateContributorPayload(createContributorPayload({ ...observation, payload }), PANEL_NODE, observed);
+  let checked = validate(panel.payload);
+  if (shares?.domain === domain && shares.month === month) {
+    // Validate the two independent groups separately. One bad share must not
+    // discard the summary or the other group. Never spread the wire envelope.
+    for (const key of ['countries', 'channels'] as const) {
+      if (!checked.ok || !shares[key] || (key === 'countries' && shares.countries.length > 5)) continue;
+      const richer = validate({ ...panel.payload, ...checked.payload.payload, [key]: shares[key] });
+      if (richer.ok && richer.payload.fields.length > checked.payload.fields.length) checked = richer;
+    }
+  }
   if (!checked.ok) throw Error('Invalid Similarweb panel observation');
   await saveContributorPayload(pool, checked.payload, observed);
   // Commit the send and its recovery credit together. An outbox replay must
@@ -163,7 +170,7 @@ export async function collectPanel(
       if (!newer.length && state.length) await finishRecovery(conn as unknown as Pool, config, send.at, true);
     }
     await conn.query("UPDATE sends SET outcome='ok', response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?", [
-      JSON.stringify({ targetMonthSaved: true, latestMonth: month, latestProfileMonth: month }),
+      JSON.stringify({ targetMonthSaved: true, panelFields: checked.payload.fields.length, latestMonth: month, latestProfileMonth: month }),
       sendId,
     ]);
     await conn.query('DELETE FROM collector_claims WHERE send_id=?', [sendId]);

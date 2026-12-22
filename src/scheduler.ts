@@ -379,8 +379,15 @@ export async function runOnce(
         (
           await rows<{ domain: string }>(
             db,
-            `SELECT domain FROM sends WHERE target_month=? AND JSON_VALUE(response_meta,'$.httpClient')='xvfb'
-       AND (outcome='ok' OR (node_id=? AND outcome IN ('error','pending') AND at>?))`,
+            // An old four-field success may need one upgrade. Cache backfills
+            // add richer observations, and new successes record panelFields
+            // even when the provider has no shares. Neither should loop.
+            `SELECT s.domain FROM sends s WHERE s.target_month=? AND JSON_VALUE(s.response_meta,'$.httpClient')='xvfb'
+             AND ((s.outcome='ok' AND (JSON_VALUE(s.response_meta,'$.panelFields') IS NOT NULL OR NOT EXISTS (
+               SELECT 1 FROM contributor_observations o
+               WHERE o.domain=s.domain AND o.target_month=s.target_month AND o.source_node='xvfb-panel'
+               GROUP BY o.domain, o.target_month HAVING MAX(JSON_LENGTH(o.fields))=4
+             ))) OR (s.node_id=? AND s.outcome IN ('error','pending') AND s.at>?))`,
             [activeMonth, config.collectorNode, new Date(started.getTime() - DAY)],
           )
         ).map((r) => r.domain),
@@ -392,7 +399,7 @@ export async function runOnce(
           !recentPanels.has(c.domain) &&
           c.collection?.month === activeMonth &&
           c.collection.sources.length > 0 &&
-          c.collection.missing.some((field) => ['visits', 'bounceRate', 'pagesPerVisit', 'timeOnSite'].includes(field)),
+          c.collection.missing.length > 0,
       );
     };
     let candidates = await eligible(pool, await loadCandidates(pool, config, started));

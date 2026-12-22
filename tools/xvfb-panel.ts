@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url';
 import { type BrowserContext, chromium } from 'playwright-core';
 import { parseDisplayedPanel } from '../src/extension-panel.js';
 import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, PROFILE_IDS, parsePanelJob } from '../src/panel-wire.ts';
-import { publicDomain, retryAfter } from '../src/similarweb.ts';
+import { publicDomain, retryAfter, trafficProfile } from '../src/similarweb.ts';
 
 const id = 'hoklmmgfnpapgjgcpechhaamimifchmp';
 const origin = 'chrome-extension://' + id;
@@ -25,6 +25,15 @@ export async function preparePanelTab(context: BrowserContext, target: string) {
   return page;
 }
 
+// The extension owns the request. Only pass the monthly collection fields across IPC.
+export function panelShares(data: Record<string, unknown>, domain: string, now = new Date()): PanelReply['shares'] {
+  if (typeof data?.SiteName !== 'string' || data.SiteName.toLowerCase().replace(/^www\./, '') !== domain) return;
+  const profile = trafficProfile(data, now.toISOString().slice(0, 7).replace('-', ''));
+  if (!profile) return;
+  const { month, countries, channels } = profile;
+  return { domain, month, countries, channels };
+}
+
 export async function openPanel(context: BrowserContext, domain: string, permit: () => Promise<string>): Promise<PanelReply> {
   const cdp = await context.browser()!.newBrowserCDPSession();
   const workerUrl = origin + '/background/background.js';
@@ -35,15 +44,30 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   const target = 'https://' + domain + '/';
   const page = await preparePanelTab(context, target);
   const result: PanelReply = { status: null, retryAt: null, summary: '' };
+  let shares: Promise<PanelReply['shares']> | undefined;
+  let started = false;
   context.on('response', (response) => {
     const url = new URL(response.url());
     if (url.origin !== 'https://data.similarweb.com' || url.searchParams.get('domain') !== domain) return;
     if ([401, 403, 429].includes(result.status ?? 0) || result.retryAt) return;
     result.status = response.status();
     result.retryAt = retryAfter(response.headers()['retry-after'] ?? null, new Date())?.toISOString() ?? null;
+    if (
+      started &&
+      result.status === 200 &&
+      !result.retryAt &&
+      url.pathname === '/api/v1/data' &&
+      url.searchParams.getAll('domain').length === 1
+    ) {
+      shares = response
+        .json()
+        .then((data) => panelShares(data, domain))
+        .catch(() => undefined);
+    }
   });
   const deadline = Date.parse(await permit());
   if (!(Date.now() < deadline)) throw Error('Panel permit expired');
+  started = true;
   await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 5000 });
   await page.waitForLoadState('networkidle', { timeout: 5000 });
   await page.bringToFront();
@@ -63,6 +87,10 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
       .catch(() => '');
     result.summary = text.split(/Go to traffic and engagement|Top Keywords|Geography|Traffic Sources/i)[0].slice(0, 4096);
     if (/Avg\. Visit Duration\s+\d\d:\d\d:\d\d|Oops!|I agree|limit reached|quota exceeded|no data/i.test(result.summary)) break;
+  }
+  if (result.status === 200 && !result.retryAt && shares) {
+    const details = await Promise.race([shares, page.waitForTimeout(2000).then(() => undefined)]);
+    if (details && result.status === 200 && !result.retryAt) result.shares = details;
   }
   return result;
 }
