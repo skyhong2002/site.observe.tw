@@ -11,7 +11,7 @@ import { createPool } from './db.ts';
 import { advanceCollectorMode, collectorControl, collectorEnabled, collectorGate, collectorIds } from './distributed-collectors.ts';
 import { experimentalRequest } from './egress-experiment.ts';
 import { fetchPolicy } from './fetch-policy.ts';
-import { PANEL_AGENT } from './panel-wire.ts';
+import { PANEL_AGENT, PROFILE_AGENT } from './panel-wire.ts';
 import { runRadar } from './radar.ts';
 import { releaseRevision } from './release.ts';
 import { runConfig, runOnce } from './scheduler.ts';
@@ -97,7 +97,12 @@ const nodeClocks = new CollectorClocks<NodeResult>(
           [node],
         );
         const version = (heartbeat as { source_version: string }[])[0]?.source_version;
-        if (!version || version.startsWith(PANEL_AGENT) !== config.xvfbContributors) return { sent: 0, ok: 0, failed: 0, due: 0 };
+        if (
+          !version ||
+          version.startsWith(PANEL_AGENT) !== config.xvfbContributors ||
+          (config.xvfbContributors && config.xvfbProfileCount && !version.startsWith(PROFILE_AGENT))
+        )
+          return { sent: 0, ok: 0, failed: 0, due: 0 };
       }
       const scoped = { ...config, collectorNode: node, budget: Math.min(1, config.budget) };
       if (await collectorGate(pool, scoped)) return { sent: 0, ok: 0, failed: 0, due: 0 };

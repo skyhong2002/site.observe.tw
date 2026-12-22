@@ -4,7 +4,7 @@ import { collectorSchedule } from './collector-schedule.ts';
 import { communityEnabled, contributorTrust } from './contributor.ts';
 import { configuredNodes } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
-import { coolingDown, fetchPolicy } from './fetch-policy.ts';
+import { coolingDown, fetchPolicy, utcWeek } from './fetch-policy.ts';
 import { backoffState } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
 import type { TrafficFetchError } from './similarweb.ts';
@@ -205,6 +205,8 @@ export async function collectorPermit(pool: Pool, node: string, id: number, conf
     ]);
     if (Number(usage.n) > config.hourlyBudget) return null;
     const startBy = new Date(now.getTime() + 5000);
+    // A previous week's reservation cannot authorize a start in the new week.
+    if (config.xvfbProfileCount && startBy >= utcWeek(send.at).end) return null;
     await pool.query('UPDATE sends SET permit_at=? WHERE id=? AND permit_at IS NULL', [startBy, id]);
     return { startBy: startBy.toISOString() };
   } finally {

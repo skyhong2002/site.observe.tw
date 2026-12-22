@@ -63,6 +63,107 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     `Weekly usage: ${count}/15
     ${domain} Similarweb platform Visits Over Time All Traffic Oct 2026 Aug Sep Oct
     Bounce Rate 54.21% Pages per Visit 3.25 Monthly Visits 3.2B Avg. Visit Duration 00:03:04`;
+  const paired = () => ({ ...panelConfig(), xvfbProfileCount: 2, probeIntervalHours: 1 });
+  it('charges the reserved profile through failures and limits both profiles by unassigned history and the node cap', async () => {
+    const old = new Date(at.getTime() - 7200000);
+    await pool.query(
+      `INSERT INTO sends (node_id,domain,at,outcome,response_meta)
+        VALUES ('local','old.tw',?,'error','{}'),
+               ('local','a1.tw',?,'ok','{"panelProfile":"01","panelRemaining":2}'),
+               ('local','b1.tw',?,'ok','{"panelProfile":"02","panelRemaining":12}'),
+               ('local','a2.tw',?,'pending','{"panelProfile":"01"}'),
+               ('local','a3.tw',?,'error','{"panelProfile":"01"}')`,
+      Array(5).fill(old),
+    );
+    expect((await fetchPolicy(pool, paired(), at)).weekly).toMatchObject({
+      limit: 30,
+      used: 5,
+      remaining: 12,
+      profiles: { '01': { used: 4, remaining: 0 }, '02': { used: 2, remaining: 12 } },
+    });
+    expect((await fetchPolicy(pool, panelConfig(), at)).weekly.remaining).toBe(0);
+    expect((await fetchPolicy(pool, { ...paired(), weeklyBudget: 6 }, at)).weekly.remaining).toBe(1);
+    expect((await fetchPolicy(pool, { ...paired(), weeklyBudget: 0 }, at)).reason).toBe('disabled');
+    const panelReader = vi.fn(async (_dir: string, domain: string, permit: () => Promise<string | null>, profile?: string) => {
+      expect(profile).toBe('02');
+      expect(await rows(pool, "SELECT JSON_VALUE(response_meta,'$.panelProfile') AS p FROM sends WHERE domain=?", [domain])).toEqual([
+        { p: '02' },
+      ]);
+      expect(await permit()).toBeTruthy();
+      return { status: 429, retryAt: '2026-11-21T00:00:00Z', summary: '' };
+    });
+    const options = { config: paired(), now: () => at, panelReader };
+    expect(await runOnce(pool, options)).toMatchObject({ sent: 1, refused: true });
+    expect(await fetchPolicy(pool, paired(), at)).toMatchObject({ reason: 'provider-cooldown', weekly: { remaining: 11 } });
+    expect(await runOnce(pool, options)).toHaveProperty('skipped');
+    expect(panelReader).toHaveBeenCalledTimes(1);
+    expect((await fetchPolicy(pool, paired(), new Date('2026-11-23T00:00:00Z'))).weekly.remaining).toBe(30);
+  });
+  it('alternates after success, keeps spacing shared and stops at both displayed limits', async () => {
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');
+    const panelReader = vi.fn(async (_dir: string, domain: string, permit: () => Promise<string | null>, _profile?: string) => {
+      expect(await permit()).toBeTruthy();
+      return { status: 200, retryAt: null, summary: summary(domain, 15) };
+    });
+    const options = { config: paired(), now: () => at, panelReader };
+    expect(await runOnce(pool, options)).toMatchObject({ ok: 1 });
+    expect(await fetchPolicy(pool, paired(), at)).toMatchObject({ reason: 'request-spacing', weekly: { remaining: 15 } });
+    const later = new Date(at.getTime() + 3600000);
+    expect(await runOnce(pool, { ...options, now: () => later })).toMatchObject({ ok: 1 });
+    expect(panelReader.mock.calls.map((c) => c[3])).toEqual(['02', '01']);
+    expect(await fetchPolicy(pool, paired(), later)).toMatchObject({ reason: 'weekly-limit', weekly: { remaining: 0 } });
+  });
+  const fleet = () => ({ ...paired(), xvfbProfileCount: 56, hourlyBudget: 5, minIntervalSeconds: 720 });
+  it('caps a full fleet node at 840, including a retired profile charge, and resets on Monday', async () => {
+    const old = new Date(at.getTime() - 7200000);
+    const history = Array.from({ length: 838 }, (_, i) => [
+      'local',
+      'old.tw',
+      old,
+      'ok',
+      JSON.stringify({ panelProfile: String(Math.floor(i / 15) + 1).padStart(2, '0') }),
+    ]);
+    history.push(['local', 'other.tw', old, 'ok', '{"panelProfile":"retired"}']);
+    await pool.query('INSERT INTO sends(node_id,domain,at,outcome,response_meta) VALUES ?', [history]);
+    expect(await fetchPolicy(pool, fleet(), at)).toMatchObject({
+      panelProfile: '56',
+      weekly: { limit: 840, remaining: 1, profiles: { '56': { used: 13, remaining: 2 } } },
+    });
+    const panelReader = vi.fn(async () => ({ status: null, summary: '', retryAt: null }));
+    expect(await runOnce(pool, { config: fleet(), now: () => at, panelReader })).toMatchObject({ sent: 1, failed: 1 });
+    expect(await fetchPolicy(pool, fleet(), at)).toMatchObject({ reason: 'weekly-limit', weekly: { used: 840, remaining: 0 } });
+    expect((await fetchPolicy(pool, fleet(), new Date('2026-11-23T00:00:00Z'))).weekly.remaining).toBe(840);
+  });
+  it('applies the same spacing and rolling five-per-hour limit to reservations and permits', async () => {
+    const full = { ...fleet(), hourlyBudget: 99, minIntervalSeconds: 0 };
+    expect(await fetchPolicy(pool, full, at)).toMatchObject({ minIntervalSeconds: 720, hourly: { limit: 5 } });
+    expect(await fetchPolicy(pool, { ...full, xvfbProfileCount: 2 }, at)).toMatchObject({ minIntervalSeconds: 1000, hourly: { limit: 4 } });
+    const insert = async (seconds: number) => {
+      const [r] = await pool.query(
+        `INSERT INTO sends(node_id,domain,at,outcome,response_meta)
+        VALUES ('local','old.tw',?,'pending','{"httpClient":"xvfb","panelProfile":"01"}')`,
+        [new Date(at.getTime() - seconds * 1000)],
+      );
+      return (r as { insertId: number }).insertId;
+    };
+    for (const age of [3590, 2900, 2100, 1450]) await insert(age);
+    const fifth = await insert(0);
+    expect(await collectorPermit(pool, 'local', fifth, full, at)).toBeTruthy();
+    expect(await fetchPolicy(pool, full, at)).toMatchObject({ reason: 'hourly-limit', hourly: { remaining: 0 } });
+    expect(await collectorPermit(pool, 'local', await insert(0), full, at)).toBeNull();
+  });
+  it('does not let a profile start permit straddle the weekly reset', async () => {
+    const before = new Date('2026-11-22T23:59:58Z');
+    await pool.query('UPDATE collector_control SET continuous_at=?', [at]);
+    await pool.query("INSERT INTO sends(id,node_id,domain,at,outcome) VALUES (42,'local','old.tw',?,'pending')", [before]);
+    expect(await collectorPermit(pool, 'local', 42, fleet(), before)).toBeNull();
+  });
+  it('never moves to another profile on an explicit quota screen', async () => {
+    const panelReader = vi.fn(async () => ({ status: null, summary: 'Quota exceeded', retryAt: null }));
+    expect(await runOnce(pool, { config: fleet(), now: () => at, panelReader })).toMatchObject({ sent: 1, failed: 1 });
+    expect((await fetchPolicy(pool, fleet(), at)).weekly.remaining).toBe(0);
+    expect(panelReader).toHaveBeenCalledTimes(1);
+  });
   it('reserves and permits one Xvfb panel, then saves only a provenance-bearing estimate', async () => {
     vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');
     const request = vi.fn();

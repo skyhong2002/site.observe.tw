@@ -93,7 +93,7 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     }
     throw Error('no contributor job');
   }
-  it('collects a remote Xvfb panel through protocol 2, charges its node only and replays a late result', async () => {
+  async function replayPanel(paired: boolean) {
     vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'sky-mini:10,xvfb-panel:1');
     vi.stubEnv('SITE_DISTRIBUTED_COLLECTORS', '1');
     await pool.query("UPDATE collector_control SET mode='distributed',promoted_at=UTC_TIMESTAMP(),continuous_at=UTC_TIMESTAMP()");
@@ -105,6 +105,8 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
         SITE_COLLECTION_ENABLED: '1',
         SITE_ADAPTIVE_BACKOFF: '1',
         SITE_XVFB_DIR: '/local',
+        SITE_XVFB_PAIRED: '1',
+        SITE_XVFB_PROFILE_COUNT: paired ? '2' : '0',
         SITE_XVFB_CONTRIBUTORS: '1',
       }),
       collectorNode: 'sky-mini',
@@ -123,7 +125,7 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     }
     if (!job) throw Error('No remote panel assigned');
     expect(job.requiresPermit).toBe(true);
-    expect(job.domain).toMatch(/^xvfb:/);
+    expect(job.domain.slice(0, 5)).toBe(paired ? 'xv02:' : 'xvfb:');
     const domain = job.domain.slice(5);
     expect((await api(job.requestId + '/permit', {})).statusCode).toBe(200);
     expect((await api(job.requestId + '/permit', {})).statusCode).toBe(409);
@@ -146,9 +148,9 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     expect(await rows(pool, "SELECT node_id,outcome,JSON_VALUE(response_meta,'$.httpClient') AS client FROM sends")).toEqual([
       { node_id: 'sky-mini', outcome: 'ok', client: 'xvfb' },
     ]);
-    expect((await fetchPolicy(pool, config)).weekly).toMatchObject({ limit: 15, used: 1, remaining: 0 });
+    expect((await fetchPolicy(pool, config)).weekly).toMatchObject({ limit: paired ? 30 : 15, used: 1, remaining: paired ? 15 : 0 });
     const local = { ...config, collectorNode: 'local' };
-    expect((await fetchPolicy(pool, local)).weekly.remaining).toBe(15);
+    expect((await fetchPolicy(pool, local)).weekly.remaining).toBe(paired ? 30 : 15);
     await runOnce(pool, { config: local, only: [domain], panelReader: forbidden });
     expect(forbidden).not.toHaveBeenCalled();
     expect(await rows(pool, 'SELECT source_node,target_month FROM contributor_observations')).toEqual([
@@ -177,7 +179,8 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     expect(await rows(pool, 'SELECT outcome FROM sends')).toEqual([{ outcome: 'error' }]);
     expect(await rows(pool, 'SELECT refusals FROM collector_backoff')).toEqual([{ refusals: 0 }]);
     expect(await rows(pool, 'SELECT domain FROM collector_claims')).toEqual([]);
-  }, 10000);
+  }
+  it.each([false, true])('collects a protocol 2 panel and replays a late result (profile budgets %s)', replayPanel, 10000);
   it('saves a node response only as community data, deduplicates retries and preserves shared spacing', async () => {
     await claim();
     const local = vi.fn(async () => new Response('{}')) as unknown as typeof fetch;

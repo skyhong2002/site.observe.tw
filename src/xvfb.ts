@@ -5,18 +5,18 @@ import { createContributorPayload, saveContributorPayload, validateContributorPa
 import { type JobResult, waitForContributor } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
 import { parseExtensionPanel } from './extension-panel.js';
-import { decodePanel, PANEL_JOB, PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply } from './panel-wire.ts';
+import { decodePanel, PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, panelTag } from './panel-wire.ts';
 import { finishRecovery } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
 import { publicDomain, TrafficFetchError } from './similarweb.ts';
 
 export const PANEL_NODE = 'xvfb-panel';
 export { PANEL_VERSION };
-export type PanelReader = (dir: string, domain: string, permit: () => Promise<string | null>) => Promise<PanelReply>;
+export type PanelReader = (dir: string, domain: string, permit: () => Promise<string | null>, profile?: string) => Promise<PanelReply>;
 
 // The user service bounds the lifetime of the entire Chrome / Xvfb process tree.
 // Only send a start deadline after the child has prepared the tab and the allocator grants a permit.
-export const readPanel: PanelReader = async (dir, domain, permit) => {
+export const readPanel: PanelReader = async (dir, domain, permit, profile) => {
   const child = spawn(
     '/usr/bin/systemd-run',
     [
@@ -38,13 +38,14 @@ export const readPanel: PanelReader = async (dir, domain, permit) => {
       'PATH=/usr/bin:/bin',
       'LANG=C.UTF-8',
       ...(process.env.SITE_XVFB_PAIRED === '1' ? ['SITE_XVFB_PAIRED=1'] : []),
+      ...(profile ? ['SITE_XVFB_PROFILE_COUNT=' + process.env.SITE_XVFB_PROFILE_COUNT] : []),
       '/usr/bin/xvfb-run',
       '-a',
       '-s',
       '-screen 0 1600x1350x24 -nolisten tcp',
       process.execPath,
       fileURLToPath(new URL('../tools/xvfb-panel.ts', import.meta.url)),
-      domain,
+      profile ? panelTag(profile) + domain : domain,
     ],
     { stdio: ['pipe', 'pipe', 'pipe'], timeout: 85000 },
   );
@@ -84,11 +85,16 @@ export const readPanel: PanelReader = async (dir, domain, permit) => {
 };
 
 export async function remotePanel(pool: Pool, node: string, domain: string, sendId: number, stored?: JobResult) {
-  const result = stored ?? (await waitForContributor(pool, node, PANEL_JOB + domain, sendId));
+  const [reservation] = await rows<{ profile: string | null }>(
+    pool,
+    "SELECT JSON_VALUE(response_meta,'$.panelProfile') AS profile FROM sends WHERE id=? AND node_id=?",
+    [sendId, node],
+  );
+  const tagged = panelTag(reservation.profile ?? undefined) + domain;
+  const result = stored ?? (await waitForContributor(pool, node, tagged, sendId));
   const reply = result.reply!;
   const [send] = await rows<{ permit_at: Date | null }>(pool, 'SELECT permit_at FROM sends WHERE id=? AND node_id=?', [sendId, node]);
-  if (!send?.permit_at || reply.domain !== PANEL_JOB + domain || reply.requestId !== String(sendId))
-    throw Error('Unpermitted contributor panel');
+  if (!send?.permit_at || reply.domain !== tagged || reply.requestId !== String(sendId)) throw Error('Unpermitted contributor panel');
   return { ...decodePanel(reply, result.sourceVersion), fetchedAt: reply.fetchedAt };
 }
 
@@ -109,7 +115,7 @@ export async function collectPanel(
   const remaining = limited ? 0 : usage ? Math.max(0, Number(usage[2]) - Number(usage[1])) : null;
   await pool.query('UPDATE sends SET http_status=?,response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?', [
     status,
-    JSON.stringify({ panelRemaining: remaining }),
+    JSON.stringify({ panelRemaining: remaining, panelLimit: limited ? 1 : undefined }),
     sendId,
   ]);
   if (status === 401 || status === 403 || status === 429 || retry) {

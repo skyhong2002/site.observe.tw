@@ -8,14 +8,14 @@ import { decodePanel, PANEL_AGENT } from '../src/panel-wire.ts';
 import { fetchContributorJob } from '../tools/contributor-fetch.ts';
 import { requestPanel } from '../tools/panel-client.ts';
 
-it('grants a ready panel one permit, journals the refusal and never falls back to fetch', async () => {
+it.each(['xvfb:', 'xv01:', 'xv56:'])('journals one %s refusal without fallback', async (tag) => {
   const path = await mkdtemp(join(tmpdir(), 'panel-'));
   const socketPath = join(path, 'panel.sock');
   const retryAt = new Date(Date.now() + 60000).toISOString();
   const panel = { status: 403, summary: '', retryAt };
   const server = createServer((socket) => {
     socket.once('data', (domain) => {
-      expect(domain.toString()).toBe('a.tw\n');
+      expect(domain.toString()).toBe((tag === 'xvfb:' ? '' : tag) + 'a.tw\n');
       socket.write('ready\n');
       socket.once('data', (deadline) => {
         expect(Date.parse(deadline.toString().trim())).toBeGreaterThan(Date.now());
@@ -26,7 +26,7 @@ it('grants a ready panel one permit, journals the refusal and never falls back t
   try {
     server.listen(socketPath);
     await once(server, 'listening');
-    const job = { domain: 'xvfb:a.tw', requestId: '42', requiresPermit: true, expiresAt: new Date(Date.now() + 45000).toISOString() };
+    const job = { domain: tag + 'a.tw', requestId: '42', requiresPermit: true, expiresAt: new Date(Date.now() + 45000).toISOString() };
     const permit = vi.fn(async () => new Date(Date.now() + 5000).toISOString());
     const direct = vi.fn(async () => {
       throw Error('unexpected direct request');

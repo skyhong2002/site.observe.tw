@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { type BrowserContext, chromium } from 'playwright-core';
 import { parseDisplayedPanel } from '../src/extension-panel.js';
-import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply } from '../src/panel-wire.ts';
+import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, PROFILE_IDS, parsePanelJob } from '../src/panel-wire.ts';
 import { publicDomain, retryAfter } from '../src/similarweb.ts';
 
 const id = 'hoklmmgfnpapgjgcpechhaamimifchmp';
@@ -69,18 +69,31 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
 
 // The local worker serializes dispatch per node. The Docker panel accepts one socket at a time.
 // A refusal, limit screen or failed launch never triggers a second attempt or advances the turn.
-export async function withPanelProfile(dir: string, paired: boolean, domain: string, read: (profile: string) => Promise<PanelReply>) {
+export async function withPanelProfile(
+  dir: string,
+  paired: boolean,
+  domain: string,
+  read: (profile: string) => Promise<PanelReply>,
+  assigned?: string,
+  count = Number(process.env.SITE_XVFB_PROFILE_COUNT || 0),
+) {
+  if (assigned && !paired) throw Error('Paired panel required');
   const primary = resolve(dir, 'profile');
   if (!paired) return read(primary);
-  const [a, b] = await Promise.all(['profile', 'profile-b'].map((p) => stat(resolve(dir, p, 'Default', 'Preferences'))));
-  if (!a.isFile() || !b.isFile() || (a.dev === b.dev && a.ino === b.ino)) throw Error('Expected two dedicated panel profiles');
+  const paths = ['profile', 'profile-b', ...PROFILE_IDS.slice(2).map((id) => 'profiles/' + id)];
+  if (assigned && (!Number.isInteger(count) || count < 2 || count > paths.length || !PROFILE_IDS.slice(0, count).includes(assigned)))
+    throw Error('Unconfigured panel profile');
+  const names = paths.slice(0, assigned ? count : 2);
+  const files = await Promise.all(names.map((p) => stat(resolve(dir, p, 'Default', 'Preferences'))));
+  if (files.some((f) => !f.isFile()) || new Set(files.map((f) => f.dev + ':' + f.ino)).size !== names.length)
+    throw Error('Expected distinct dedicated panel profiles');
   const marker = resolve(primary, '.last-panel-profile');
   const last = await readFile(marker, 'utf8').catch((error: NodeJS.ErrnoException) => {
     if (error.code === 'ENOENT') return 'profile';
     throw error;
   });
-  if (last !== 'profile' && last !== 'profile-b') throw Error('Invalid panel profile marker');
-  const next = last === 'profile' ? 'profile-b' : 'profile';
+  if (!paths.includes(last)) throw Error('Invalid panel profile marker');
+  const next = assigned ? paths[PROFILE_IDS.indexOf(assigned)] : last === 'profile' ? 'profile-b' : 'profile';
   const reply = await read(resolve(dir, next));
   if (reply.status !== 200 || reply.retryAt) return reply;
   try {
@@ -99,29 +112,37 @@ export async function withPanelProfile(dir: string, paired: boolean, domain: str
   return reply;
 }
 
-export async function runPanel(domain: string, permit: () => Promise<string>, executablePath: string) {
+export async function runPanel(job: string, permit: () => Promise<string>, executablePath: string) {
+  const tagged = parsePanelJob(job);
+  const domain = tagged?.domain ?? job;
   if (publicDomain(domain) !== domain || !/^[a-z0-9.-]+$/.test(domain)) throw Error('Invalid domain');
-  return withPanelProfile(process.cwd(), process.env.SITE_XVFB_PAIRED === '1', domain, async (profile) => {
-    const context = await chromium.launchPersistentContext(profile, {
-      executablePath,
-      chromiumSandbox: true,
-      headless: false,
-      ignoreDefaultArgs: ['--disable-extensions'],
-      acceptDownloads: false,
-      viewport: { width: 1440, height: 1120 },
-      args: [
-        '--window-size=1500,1250',
-        '--enable-unsafe-extension-debugging',
-        '--disable-extensions-except=' + extension,
-        '--load-extension=' + extension,
-      ],
-    });
-    try {
-      return await openPanel(context, domain, permit);
-    } finally {
-      await context.close();
-    }
-  });
+  return withPanelProfile(
+    process.cwd(),
+    process.env.SITE_XVFB_PAIRED === '1',
+    domain,
+    async (profile) => {
+      const context = await chromium.launchPersistentContext(profile, {
+        executablePath,
+        chromiumSandbox: true,
+        headless: false,
+        ignoreDefaultArgs: ['--disable-extensions'],
+        acceptDownloads: false,
+        viewport: { width: 1440, height: 1120 },
+        args: [
+          '--window-size=1500,1250',
+          '--enable-unsafe-extension-debugging',
+          '--disable-extensions-except=' + extension,
+          '--load-extension=' + extension,
+        ],
+      });
+      try {
+        return await openPanel(context, domain, permit);
+      } finally {
+        await context.close();
+      }
+    },
+    tagged?.profile,
+  );
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const result = await runPanel(

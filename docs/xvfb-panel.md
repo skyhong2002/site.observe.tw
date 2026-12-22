@@ -11,7 +11,7 @@
 
 ## 計帳與驗收
 
-沿用原本的排序、鎖、送出預留、間隔和退避。限當期仍追蹤且缺少造訪量、跳出率、頁數或時間的網域。每週本機上限取設定與 15 的較小值，auto 仍限制 15。按 UTC 週一重算，本週切換前的本機預留、失敗和逾時都計入。面板顯示的剩餘量會進一步限制本機後續預留。面板觀察不消耗完整資料的月份嘗試次數。已取得的網域當月不重查，瀏覽器失敗後該網域至少等一天。上游拒絕或 Retry-After 會進入既有退避。
+沿用原本的排序、鎖、送出預留、間隔和退避。限當期仍追蹤且缺少造訪量、跳出率、頁數或時間的網域。預設每週本機上限取設定與 15 的較小值，auto 仍限制 15。按 UTC 週一重算，本週切換前的本機預留、失敗和逾時都計入。面板顯示的剩餘量會進一步限制本機後續預留。面板觀察不消耗完整資料的月份嘗試次數。已取得的網域當月不重查，瀏覽器失敗後該網域至少等一天。上游拒絕或 Retry-After 會進入既有退避。
 
 只有對應網域的成功回應和通過網域、月份、欄位驗證的可見面板才能入庫。讀取 `sends` 的 `response_meta.httpClient`（xvfb）、`panelRemaining` 和 `outcome` 查核。概數寫入 `contributor_observations`，來源 `xvfb-panel`，版本 `xvfb-6.12.27`，相同觀察去重。保留原有完整流量、人工輸入和查詢摘要。未取得的國別、渠道等欄位繼續顯示缺漏。
 
@@ -40,7 +40,7 @@ docker compose -f compose.yaml -f compose.xvfb.yaml up -d --build --wait
 
 即使工作逾時，排程仍保留該網域，讓延遲的拒絕回應能套用退避。先停止該節點的 agent，按 sends.id 核對原 volume 的工作檔、outbox、responses（含暫存檔）及備份。若仍有工作檔或 outbox，應保留紀錄並讓原 agent 回傳。
 
-若只剩 `/state/responses/<id>.json`，重啟不會自動回傳。先核對原節點、工作編號、許可、原始 agent 版本及 MariaDB 尚未收件。確認回應的 requestId、含 xvfb: 的 domain 與工作相符，fetchedAt 在建立至到期之間。用原 agent 映像、原 /state volume 及 UID 1000，在 /app 以 `node --input-type=module - "$id" "$domain" "$version"` 從標準輸入執行下列程式。依序傳入編號、工作網域及原完整版本（含 xvfb-6.12.27+ 前綴）。保留快取，不覆寫既有工作或 outbox。
+若只剩 `/state/responses/<id>.json`，重啟不會自動回傳。先核對原節點、工作編號、許可、原始 agent 版本及 MariaDB 尚未收件。確認回應的 requestId、含面板標記的 domain 與工作相符，fetchedAt 在建立至到期之間。用原 agent 映像、原 /state volume 及 UID 1000，在 /app 以 `node --input-type=module - "$id" "$domain" "$version"` 從標準輸入執行下列程式。依序傳入編號、工作網域及原完整版本（含 xvfb-6.12.27+ 前綴）。保留快取，不覆寫既有工作或 outbox。
 
 ```js
 import { existsSync, linkSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -48,7 +48,7 @@ import { decodePanel } from './src/panel-wire.ts';
 const [id, domain, sourceVersion] = process.argv.slice(2);
 if (!/^[1-9]\d{0,15}$/.test(id) || existsSync('/state/' + id + '.job.json')) throw Error('Check job');
 const reply = JSON.parse(readFileSync('/state/responses/' + id + '.json', 'utf8'));
-if (reply.requestId !== id || reply.domain !== domain || !domain.startsWith('xvfb:')) throw Error('Check reply');
+if (reply.requestId !== id || reply.domain !== domain || !/^xv(?:fb|0[1-9]|[1-4][0-9]|5[0-6]):/.test(domain)) throw Error('Check reply');
 if (!/^[a-zA-Z0-9._+-]{1,64}$/.test(sourceVersion) || !Number.isFinite(Date.parse(reply.fetchedAt)) ||
     typeof reply.fetchedAt !== 'string' || typeof reply.body !== 'string' ||
     !Number.isInteger(reply.status) || reply.status < 200 || reply.status > 599 ||
@@ -74,3 +74,14 @@ unlinkSync(file + '.restore');
 - Docker 節點在自己的環境檔設定 `PANEL_SECOND_PROFILE` 為第二份設定檔的絕對路徑。保留原專案名稱與參數，在 compose.xvfb.yaml 後加上 `-f compose.paired.yaml`，確認沒有在途任務後再用 `up -d --build --no-deps --wait panel` 更新面板服務。
 
 首次使用第二份設定檔。收到 HTTP 200、無 Retry-After 且面板網域、顯示月份格式與四項數值通過解析後，瀏覽器將本次使用的名稱寫入 `profile/.last-panel-profile`。這份紀錄會跨重啟保留，供下一次排程選擇另一份設定檔。目標月份比對與入庫仍由 Worker 驗證。失敗或拒絕時不切換重試。兩份設定檔共用原節點的啟動許可、每週上限、間隔及退避，面板顯示的剩餘量只能收緊限制。停用時移除本機開關或 Docker 的額外 Compose 檔並重啟對應服務，保留設定檔與計帳紀錄。
+
+
+## 已授權按設定檔分開計帳的節點
+
+僅適用於供應商明確授權多份設定檔自動收集且各有獨立用量的部署。面板數字本身不能證明授權或上游限制範圍。預設關閉，不建立、複製、重置設定檔或自動接受條款。
+
+- 先準備所有已同意條款的專用目錄。01 使用原 profile，02 使用 profile-b，03 至 56 依序使用 profiles/03 等目錄。Docker 在上述兩份覆寫檔之後加上 `-f compose.profiles.yaml`，以 `PANEL_PROFILES` 指向額外設定檔的父目錄。先更新 panel 和 contributor，再更新發許可的網站與 Worker。確認沒有在途任務並核對版本、心跳與目錄掛載。
+- 在 Worker 和網站啟用相同的 Xvfb 設定及 `SITE_XVFB_PAIRED=1`，兩者與面板使用相同的 `SITE_XVFB_PROFILE_COUNT`（2 至 56）。每份每週至多 15 次，`SITE_WEEKLY_BUDGET` 仍可限制整台總量。auto 的節點上限為份數乘以 15。每週一台北時間 08:00 重算，跨週的啟動許可會被拒絕。
+- 每小時 5 次的週容量需要 56 份。僅此規模且未啟用舊速率試驗時，可在網站與 Worker 設定 `SITE_HOURLY_BUDGET=5`、`SITE_MIN_INTERVAL_SECONDS=720`。滑動小時、間隔、群組限制、退避及一次性許可仍由整台共用。這是上限，排程延遲、候選不足或退避可能使實際量降低。
+- 預留時就記錄 `response_meta.panelProfile`，派工標記為 xv01: 至 xv56:。成功後依序輪替，失敗仍扣額。面板餘額只收緊對應設定檔的預算。明確的額度限制畫面會暫停整台至週界，HTTP 拒絕及 Retry-After 仍按原退避處理，沒有切換重試。
+- 用 `weekly.profiles` 核對各份使用量，`weekly.remaining` 為節點可預留量。無法歸屬的歷史預留對每份都扣額，經核實的 retired 紀錄只扣節點總量。不要依序號猜測歷史歸屬。回復共用上限時先停派、等在途任務完成，再把份數改為 0、還原限速並重啟。保留原設定檔、用量及退避。
