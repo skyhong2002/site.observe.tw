@@ -68,6 +68,8 @@ it('requires all four valid metrics and matching monthly visits for a blank pane
   const fallback = (patch: Record<string, unknown>) =>
     panelShares({ ...response, ...patch }, 'example.org', new Date('2026-10-01'))?.fallback;
   expect(fallback({})).toEqual({ visits: 12345, bounceRate: 0, pagesPerVisit: 1.21, timeOnSite: 0 });
+  expect(fallback({ EstimatedMonthlyVisits: { '2026-09-01T00:00:00.000Z': 12345 } })).toEqual(fallback({}));
+  expect(fallback({ EstimatedMonthlyVisits: { '2026-09-01': 12345, '2026-09-01T00:00:00Z': 12345 } })).toBeUndefined();
   expect(fallback({ exceeded: true })).toBeUndefined();
   expect(fallback({ EstimatedMonthlyVisits: { '2026-08-01': 12345 } })).toBeUndefined();
   for (const change of [

@@ -103,29 +103,3 @@ it('accepts only configured slots and checks every dedicated profile before laun
   await withPanelProfile(dir, true, 'a.tw', read, '01', 56);
   expect(read.mock.calls).toEqual([[join(dir, 'profiles/56')], [join(dir, 'profile')]]);
 });
-
-it('advances the marker only after an eligible blank-panel fallback', async () => {
-  await prepare('profile');
-  await prepare('profile-b');
-  const shares = {
-    domain: 'a.tw',
-    month: '202611',
-    countries: [],
-    channels: {},
-    fallback: { visits: 12345, bounceRate: 0, pagesPerVisit: 1, timeOnSite: 0 },
-  };
-  const reply = { status: 200, summary: '', retryAt: null, shares };
-  const marker = join(dir, 'profile', '.last-panel-profile');
-  for (const patch of [
-    { summary: 'I agree' },
-    { summary: 'Limit reached' },
-    { status: 403 },
-    { shares: { ...shares, domain: 'b.tw' } },
-    { shares: { ...shares, fallback: { ...shares.fallback, visits: 0 } } },
-  ]) {
-    await withPanelProfile(dir, true, 'a.tw', async () => ({ ...reply, ...patch }));
-    await expect(readFile(marker)).rejects.toMatchObject({ code: 'ENOENT' });
-  }
-  await withPanelProfile(dir, true, 'a.tw', async () => reply);
-  expect(await readFile(marker, 'utf8')).toBe('profile-b');
-});

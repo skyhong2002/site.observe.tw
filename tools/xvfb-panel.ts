@@ -33,12 +33,15 @@ function responseMetrics(data: Record<string, unknown>, month: string) {
   const e = data.Engagments as Record<string, unknown>;
   const visits = decimal(e.Visits);
   const date = month.slice(0, 4) + '-' + month.slice(4) + '-01';
-  const monthly = data.EstimatedMonthlyVisits as Record<string, unknown> | undefined;
+  const monthly = Object.entries(data.EstimatedMonthlyVisits ?? {}).filter(
+    ([key]) => key === date || key === date + 'T00:00:00Z' || key === date + 'T00:00:00.000Z',
+  );
   if (
     data.exceeded ||
     decimal(e.Year) !== Number(month.slice(0, 4)) ||
     decimal(e.Month) !== Number(month.slice(4)) ||
-    monthly?.[date] !== visits
+    monthly.length !== 1 ||
+    monthly[0][1] !== visits
   )
     return;
   return validPanelMetrics({
@@ -70,20 +73,25 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   const page = await preparePanelTab(context, target);
   const result: PanelReply = { status: null, retryAt: null, summary: '' };
   let shares: Promise<PanelReply['shares']> | undefined;
-  const permitted = new WeakSet<Request>();
+  let started = false;
+  const actionRequests = new WeakSet<Request>();
+  let matchingResponses = 0;
+  let canRecover = false;
   context.on('response', (response) => {
     const url = new URL(response.url());
     if (url.origin !== 'https://data.similarweb.com' || url.searchParams.get('domain') !== domain) return;
     if ([401, 403, 429].includes(result.status ?? 0) || result.retryAt) return;
+    matchingResponses++;
     result.status = response.status();
     result.retryAt = retryAfter(response.headers()['retry-after'] ?? null, new Date())?.toISOString() ?? null;
     if (
-      permitted.has(response.request()) &&
+      started &&
       result.status === 200 &&
       !result.retryAt &&
       url.pathname === '/api/v1/data' &&
       url.searchParams.getAll('domain').length === 1
     ) {
+      canRecover = actionRequests.has(response.request()) && !('retry-after' in response.headers());
       shares = response
         .json()
         .then((data) => panelShares(data, domain))
@@ -92,14 +100,23 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   });
   const deadline = Date.parse(await permit());
   if (!(Date.now() < deadline)) throw Error('Panel permit expired');
-  // A late response to a request begun before this permit cannot supply a summary.
-  context.on('request', (request) => permitted.add(request));
+  started = true;
   await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 5000 });
   await page.waitForLoadState('networkidle', { timeout: 5000 });
   await page.bringToFront();
   const tabs = (await cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] })).targetInfos;
   const tab = tabs.find((t) => t.url === target);
   if (!tab || Date.now() >= deadline || page.url() !== target) throw Error('Panel permit expired');
+  // Only the extension's own request started by this action can replace a blank panel.
+  context.on('request', (request) => {
+    if (request.method() !== 'GET' || !request.url().startsWith('https://data.similarweb.com/api/v1/data?')) return;
+    try {
+      const initiator = request.serviceWorker()?.url() ?? request.frame().url();
+      if (initiator.startsWith(origin + '/')) actionRequests.add(request);
+    } catch {
+      // A detached or unidentifiable frame is not evidence for fallback.
+    }
+  });
   await cdp.send('Extensions.triggerAction', { id, targetId: tab.targetId });
   const panelUrl = (url: URL) => url.href.split(/[?#]/)[0] === origin + '/panel/panel.html';
   let sawText = false;
@@ -120,7 +137,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
     const details = await Promise.race([shares, page.waitForTimeout(2000).then(() => undefined)]);
     if (details && result.status === 200 && !result.retryAt) {
       // Never substitute over a consent, limit, error or conflicting visible panel.
-      if (sawText) delete details.fallback;
+      if (sawText || !canRecover || matchingResponses !== 1) delete details.fallback;
       result.shares = details;
     }
   }
@@ -161,8 +178,7 @@ export async function withPanelProfile(
   const reply = await read(resolve(dir, next));
   if (reply.status !== 200 || reply.retryAt) return reply;
   try {
-    if (reply.summary.trim() || reply.shares?.domain !== domain || !validPanelMetrics(reply.shares.fallback))
-      parseDisplayedPanel(reply.summary, domain);
+    parseDisplayedPanel(reply.summary, domain);
   } catch {
     return reply;
   }
