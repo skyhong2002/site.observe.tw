@@ -312,7 +312,14 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
       JSON.stringify({ sourceVersion: PANEL_AGENT + 'test', reply }),
       at,
     ]);
-    expect(await collectorGate(pool, remote, at)).toMatchObject({ reason: 'awaiting-panel-result' });
+    const gate = await collectorGate(pool, remote, at);
+    expect(gate).toMatchObject({ reason: 'awaiting-panel-result' });
+    expect(collectorSchedule(await fetchPolicy(pool, remote, at), gate, true, null, at, true)).toMatchObject({
+      restartAt: null,
+      automaticRestart: false,
+      reviewRequired: false,
+      recheckAt: new Date(at.getTime() + 60000).toISOString(),
+    });
     expect(await collectorPermit(pool, 'node-a', 102, remote, at)).toBeNull();
     await recoverContributorRefusals(pool, base(), at);
     expect(await rows(pool, 'SELECT outcome FROM sends WHERE id=101')).toEqual([{ outcome: 'refused' }]);
