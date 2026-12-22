@@ -3,9 +3,9 @@ import { readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
-import { type BrowserContext, chromium } from 'playwright-core';
+import { type BrowserContext, chromium, type Request } from 'playwright-core';
 import { parseDisplayedPanel } from '../src/extension-panel.js';
-import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, PROFILE_IDS, parsePanelJob } from '../src/panel-wire.ts';
+import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, PROFILE_IDS, parsePanelJob, validPanelMetrics } from '../src/panel-wire.ts';
 import { publicDomain, retryAfter, trafficProfile } from '../src/similarweb.ts';
 
 const id = 'hoklmmgfnpapgjgcpechhaamimifchmp';
@@ -25,13 +25,41 @@ export async function preparePanelTab(context: BrowserContext, target: string) {
   return page;
 }
 
+// Missing / blank engagement fields must never coerce to measured zero.
+const decimal = (value: unknown) =>
+  typeof value === 'number' || (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)) ? Number(value) : NaN;
+
+function responseMetrics(data: Record<string, unknown>, month: string) {
+  const e = data.Engagments as Record<string, unknown>;
+  const visits = decimal(e.Visits);
+  const date = month.slice(0, 4) + '-' + month.slice(4) + '-01';
+  const monthly = Object.entries(data.EstimatedMonthlyVisits ?? {}).filter(
+    ([key]) => key === date || key === date + 'T00:00:00Z' || key === date + 'T00:00:00.000Z',
+  );
+  if (
+    data.exceeded ||
+    decimal(e.Year) !== Number(month.slice(0, 4)) ||
+    decimal(e.Month) !== Number(month.slice(4)) ||
+    monthly.length !== 1 ||
+    monthly[0][1] !== visits
+  )
+    return;
+  return validPanelMetrics({
+    visits,
+    bounceRate: decimal(e.BounceRate),
+    pagesPerVisit: decimal(e.PagePerVisit),
+    timeOnSite: decimal(e.TimeOnSite),
+  });
+}
+
 // The extension owns the request. Only pass the monthly collection fields across IPC.
 export function panelShares(data: Record<string, unknown>, domain: string, now = new Date()): PanelReply['shares'] {
   if (typeof data?.SiteName !== 'string' || data.SiteName.toLowerCase().replace(/^www\./, '') !== domain) return;
   const profile = trafficProfile(data, now.toISOString().slice(0, 7).replace('-', ''));
   if (!profile) return;
   const { month, countries, channels } = profile;
-  return { domain, month, countries, channels };
+  const fallback = responseMetrics(data, month);
+  return { domain, month, countries, channels, ...(fallback ? { fallback } : {}) };
 }
 
 export async function openPanel(context: BrowserContext, domain: string, permit: () => Promise<string>): Promise<PanelReply> {
@@ -46,10 +74,14 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   const result: PanelReply = { status: null, retryAt: null, summary: '' };
   let shares: Promise<PanelReply['shares']> | undefined;
   let started = false;
+  const actionRequests = new WeakSet<Request>();
+  let matchingResponses = 0;
+  let canRecover = false;
   context.on('response', (response) => {
     const url = new URL(response.url());
     if (url.origin !== 'https://data.similarweb.com' || url.searchParams.get('domain') !== domain) return;
     if ([401, 403, 429].includes(result.status ?? 0) || result.retryAt) return;
+    matchingResponses++;
     result.status = response.status();
     result.retryAt = retryAfter(response.headers()['retry-after'] ?? null, new Date())?.toISOString() ?? null;
     if (
@@ -59,6 +91,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
       url.pathname === '/api/v1/data' &&
       url.searchParams.getAll('domain').length === 1
     ) {
+      canRecover = actionRequests.has(response.request()) && !('retry-after' in response.headers());
       shares = response
         .json()
         .then((data) => panelShares(data, domain))
@@ -74,23 +107,46 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   const tabs = (await cdp.send('Target.getTargets', { filter: [{ type: 'tab' }] })).targetInfos;
   const tab = tabs.find((t) => t.url === target);
   if (!tab || Date.now() >= deadline || page.url() !== target) throw Error('Panel permit expired');
+  // Only the extension's own request started by this action can replace a blank panel.
+  context.on('request', (request) => {
+    if (request.method() !== 'GET' || !request.url().startsWith('https://data.similarweb.com/api/v1/data?')) return;
+    try {
+      const initiator = request.serviceWorker()?.url() ?? request.frame().url();
+      if (initiator.startsWith(origin + '/')) actionRequests.add(request);
+    } catch {
+      // A detached or unidentifiable frame is not evidence for fallback.
+    }
+  });
   await cdp.send('Extensions.triggerAction', { id, targetId: tab.targetId });
   const panelUrl = (url: URL) => url.href.split(/[?#]/)[0] === origin + '/panel/panel.html';
-  const until = Date.now() + 25000;
-  while (Date.now() < until && !result.retryAt && ![401, 403, 429].includes(result.status ?? 0)) {
-    await page.waitForTimeout(300);
+  let sawText = false;
+  const samplePanel = async () => {
     const frame = page.frame({ url: panelUrl });
-    if (!frame) continue;
+    if (!frame) return true;
     const text = await frame
       .locator('body')
       .innerText({ timeout: 1000 })
-      .catch(() => '');
+      .catch(() => null);
+    if (text === null) return false;
+    if (text.trim()) sawText = true;
     result.summary = text.split(/Go to traffic and engagement|Top Keywords|Geography|Traffic Sources/i)[0].slice(0, 4096);
+    return true;
+  };
+  const until = Date.now() + 25000;
+  while (Date.now() < until && !result.retryAt && ![401, 403, 429].includes(result.status ?? 0)) {
+    await page.waitForTimeout(300);
+    if (!(await samplePanel())) continue;
     if (/Avg\. Visit Duration\s+\d\d:\d\d:\d\d|Oops!|I agree|limit reached|quota exceeded|no data/i.test(result.summary)) break;
   }
   if (result.status === 200 && !result.retryAt && shares) {
     const details = await Promise.race([shares, page.waitForTimeout(2000).then(() => undefined)]);
-    if (details && result.status === 200 && !result.retryAt) result.shares = details;
+    // A consent or limit screen can arrive while the response body is resolving.
+    if (details?.fallback && !sawText && !(await samplePanel())) delete details.fallback;
+    if (details && result.status === 200 && !result.retryAt) {
+      // Never substitute over a consent, limit, error or conflicting visible panel.
+      if (sawText || !canRecover || matchingResponses !== 1) delete details.fallback;
+      result.shares = details;
+    }
   }
   return result;
 }

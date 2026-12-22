@@ -5,7 +5,15 @@ import { createContributorPayload, saveContributorPayload, validateContributorPa
 import { type JobResult, waitForContributor } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
 import { parseExtensionPanel } from './extension-panel.js';
-import { decodePanel, PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, panelTag, parsePanelJob } from './panel-wire.ts';
+import {
+  decodePanel,
+  PANEL_MARKER_ERROR,
+  PANEL_VERSION,
+  type PanelReply,
+  panelTag,
+  parsePanelJob,
+  validPanelMetrics,
+} from './panel-wire.ts';
 import { finishRecovery } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
 import { publicDomain, TrafficFetchError } from './similarweb.ts';
@@ -125,7 +133,9 @@ export async function collectPanel(
   // A local view limit isn't an upstream 429 and must not freeze other collectors.
   if (remaining === 0 && !/Monthly Visits/i.test(summary)) throw Error('Panel weekly limit');
   if (status !== 200) throw Error('No successful Similarweb panel response');
-  const panel = parseExtensionPanel(summary, domain, month);
+  const matched = shares?.domain === domain && shares.month === month;
+  const fallback = !summary.trim() && matched ? validPanelMetrics(shares.fallback) : undefined;
+  const payload = fallback ?? parseExtensionPanel(summary, domain, month).payload;
   const observed = now();
   const observation = {
     sourceNode: PANEL_NODE,
@@ -135,15 +145,15 @@ export async function collectPanel(
     fetchedAt: fetchedAt ?? observed.toISOString(),
     responseStatus: status,
   };
-  const validate = (payload: typeof panel.payload) =>
-    validateContributorPayload(createContributorPayload({ ...observation, payload }), PANEL_NODE, observed);
-  let checked = validate(panel.payload);
-  if (shares?.domain === domain && shares.month === month) {
+  const validate = (data: typeof payload) =>
+    validateContributorPayload(createContributorPayload({ ...observation, payload: data }), PANEL_NODE, observed);
+  let checked = validate(payload);
+  if (matched) {
     // Validate the two independent groups separately. One bad share must not
     // discard the summary or the other group. Never spread the wire envelope.
     for (const key of ['countries', 'channels'] as const) {
       if (!checked.ok || !shares[key] || (key === 'countries' && shares.countries.length > 5)) continue;
-      const richer = validate({ ...panel.payload, ...checked.payload.payload, [key]: shares[key] });
+      const richer = validate({ ...payload, ...checked.payload.payload, [key]: shares[key] });
       if (richer.ok && richer.payload.fields.length > checked.payload.fields.length) checked = richer;
     }
   }
@@ -170,7 +180,13 @@ export async function collectPanel(
       if (!newer.length && state.length) await finishRecovery(conn as unknown as Pool, config, send.at, true);
     }
     await conn.query("UPDATE sends SET outcome='ok', response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?", [
-      JSON.stringify({ targetMonthSaved: true, panelFields: checked.payload.fields.length, latestMonth: month, latestProfileMonth: month }),
+      JSON.stringify({
+        targetMonthSaved: true,
+        panelSummarySource: fallback ? 'response' : 'display',
+        panelFields: checked.payload.fields.length,
+        latestMonth: month,
+        latestProfileMonth: month,
+      }),
       sendId,
     ]);
     await conn.query('DELETE FROM collector_claims WHERE send_id=?', [sendId]);

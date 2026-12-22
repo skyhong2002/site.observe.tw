@@ -61,3 +61,26 @@ it('extracts only the requested site and all reported collection shares, includi
     GenAi: 0,
   });
 });
+
+it('requires all four valid metrics and matching monthly visits for a blank panel', () => {
+  const engagement = { Year: '2026', Month: '9', Visits: '12345', BounceRate: '0', PagePerVisit: '1.21', TimeOnSite: '0' };
+  const response = { SiteName: 'example.org', Engagments: engagement, EstimatedMonthlyVisits: { '2026-09-01': 12345 } };
+  const fallback = (patch: Record<string, unknown>) =>
+    panelShares({ ...response, ...patch }, 'example.org', new Date('2026-10-01'))?.fallback;
+  expect(fallback({})).toEqual({ visits: 12345, bounceRate: 0, pagesPerVisit: 1.21, timeOnSite: 0 });
+  expect(fallback({ EstimatedMonthlyVisits: { '2026-09-01T00:00:00.000Z': 12345 } })).toEqual(fallback({}));
+  expect(fallback({ EstimatedMonthlyVisits: { '2026-09-01': 12345, '2026-09-01T00:00:00Z': 12345 } })).toBeUndefined();
+  expect(fallback({ exceeded: true })).toBeUndefined();
+  expect(fallback({ EstimatedMonthlyVisits: { '2026-08-01': 12345 } })).toBeUndefined();
+  for (const change of [
+    { Visits: '12346' },
+    { BounceRate: null },
+    { BounceRate: '' },
+    { BounceRate: '1.2' },
+    { PagePerVisit: 0 },
+    { TimeOnSite: false },
+    { TimeOnSite: -1 },
+    { Month: [9] },
+  ])
+    expect(fallback({ Engagments: { ...engagement, ...change } })).toBeUndefined();
+});
