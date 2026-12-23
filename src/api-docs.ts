@@ -805,18 +805,18 @@ export function apiDocsPage(origin: string) {
           .map((f) => `<tr><td>${code(f.name)}</td><td>${html(f.type)}</td><td>${description(f.desc ?? '')}</td></tr>`)
           .join('')}</tbody></table></details>`
       : '';
-    return `<section class="doc-endpoint" id="${anchor(e)}"><h3><span class="method">${e.method ?? 'GET'}</span><a class="path" href="#${anchor(e)}">${html(e.path)}</a></h3>
-<p class="doc-summary">${html(e.summary)}</p>${e.detail ? `<p class="note">${description(e.detail)}</p>` : ''}${params}
-${e.method === 'POST' ? '<p class="note">節點範例、標準化輸入與重試操作見專案 README。請以 Authorization: Bearer 傳送節點 token。</p>' : `<div class="doc-example"><pre><code>curl -s '${html(url)}'</code></pre><a href="${html(e.example)}" rel="noopener">在瀏覽器開啟這個範例 ↗</a></div>`}${fields}<a class="doc-up" href="#list">回端點一覽 ↑</a></section>`;
+    return `<details class="doc-endpoint" id="${anchor(e)}" data-wide-open open><summary><span class="method">${e.method ?? 'GET'}</span><span class="path">${html(e.path)}</span><span class="doc-summary">${html(e.summary)}</span></summary>
+${e.detail ? `<p class="note">${description(e.detail)}</p>` : ''}${params}
+${e.method === 'POST' ? '<p class="note">節點範例、標準化輸入與重試操作見專案 README。請以 Authorization: Bearer 傳送節點 token。</p>' : `<div class="doc-example"><pre><code>curl -s '${html(url)}'</code></pre><a href="${html(e.example)}" rel="noopener">在瀏覽器開啟這個範例 ↗</a></div>`}${fields}<div class="doc-actions"><a href="#${anchor(e)}">此端點連結</a><a class="doc-up" href="#list">回端點一覽 ↑</a></div></details>`;
   };
   const quick = `# 2026 年 9 月的排行，排除「非台灣」，取前 10 名
 curl -s '${origin}/api/v1/rankings?month=202609&exclude=%E9%9D%9E%E5%8F%B0%E7%81%A3' | jq '.sites[:10][] | {rank, name, visits}'
 
 # 單一網站每個月的造訪量（百萬次）
-curl -s '${origin}/api/v1/sites/udn.com' | jq -r '.months[] | [.month, .similarweb // .manual // .sheet] | @tsv'`;
+curl -s '${origin}/api/v1/sites/udn.com' | jq -r '.months[] | [.month, .similarweb // .manual // .community // .sheet] | @tsv'`;
   const js = `const res = await fetch('${origin}/api/v1/rankings?month=202609&topic=' + encodeURIComponent('新聞'));
 const { sites } = await res.json();
-for (const s of sites.slice(0, 10)) console.log(s.rank, s.name, s.visits.toFixed(2) + 'm');`;
+for (const s of sites.slice(0, 10)) console.log(s.rank, s.name, s.visits == null ? '—' : s.visits + 'm');`;
   const py = `import requests
 
 r = requests.get("${origin}/api/v1/topics/all", params={"topic": "新聞"})
@@ -825,18 +825,16 @@ for s in r.json()["sites"][:10]:
   const rules = [
     '網頁上的「搜尋造訪」是試算表和 CSV 的「搜尋S」，以造訪量乘上自然搜尋占比估算。',
     '未登入或已登入的非管理員，流量數值只提供兩位有效數字、國家只提供台灣，導流來源只提供自然搜尋、直接、連入、社群與 AI。',
-    '非管理員的網站清單在任何篩選條件下最多回傳 30 筆，不提供載入更多；CSV 也適用。只有登入的管理員可查看完整資料與全部筆數。',
     `基底網址 ${code(origin)}，查詢使用 ${code('GET')}，回傳 UTF-8 JSON（CSV 與圖示除外），不需要 API 金鑰。社群上傳使用 POST，必須提供節點 Bearer token。`,
     `允許跨網域（CORS ${code('Access-Control-Allow-Origin: *')}），瀏覽器前端可直接呼叫。`,
-    `造訪量單位是<b>百萬次</b>（${code('757.3')} ＝ 757.3m）；占比與成長率是 0–1 的小數（${code('0.36')} ＝ 36%）；月份寫成 ${code('YYYYMM')}；時間一律是 UTC 的 ISO 8601。`,
-    `數字是 Similarweb 的造訪估算，不是 page views。Similarweb 沒有估算的月份改用從 Similarweb 平台補登的數字或 GeneHong 試算表，以 ${code('visitsSource')} 標明；Similarweb 回傳 0 視為沒有估算。`,
-    `狀態／流量／技術 GET API 只讀已儲存資料，不會觸發 Similarweb 或首頁掃描；自動查詢建議每小時一次。網站技術每天一批，Cloudflare Radar 每天一次，Chrome UX Report 每天檢查一次新月份；Similarweb 依限速與冷卻決定是否送出。`,
+    `成長率也用小數，可以為負或大於 1。月份寫成 ${code('YYYYMM')}；時間一律是 UTC 的 ISO 8601。`,
+    `數字是 Similarweb 的造訪估算，不是 page views。Similarweb 沒有估算的月份依序採用平台補登、可信社群或 GeneHong 試算表，以 ${code('visitsSource')} 標明；Similarweb 回傳 0 視為沒有估算。`,
+    `狀態／流量／技術 GET API 只讀已儲存資料，不會觸發 Similarweb 或首頁掃描；自動查詢建議每小時一次。網站技術依設定分批掃描，Cloudflare Radar 每天一次，Chrome UX Report 每天檢查一次新月份；Similarweb 依限速與冷卻決定是否送出。`,
     `錯誤回 ${code('{"error": "..."}')} 加上 HTTP 狀態碼，例如 ${code('404')} 找不到網域或標籤。`,
     `路徑與參數中的網域、標籤請 URL 編碼。網頁上的排行預設排除「非台灣」，API 不會，需要時請自行傳 ${code('exclude')}。`,
     `${code('v1')} 只做向後相容的變更（新增欄位、新增端點）；移除或改名會先在這份文件公告。`,
-    `使用資料請註明「資料來源：網站雷達 site.observe.tw（Similarweb 估算）」。`,
   ];
-  const toc = `<nav class="doc-toc" aria-label="本頁大綱"><p>本頁大綱</p><a href="#rules">使用規則</a><a href="#quick">快速開始</a><a href="#list">端點一覽</a>${groups
+  const toc = `<nav class="doc-toc" aria-label="本頁大綱"><p>本頁大綱</p><a href="#quick">快速開始</a><a href="#rules">使用規則</a><a href="#list">端點一覽</a>${groups
     .map(
       (g) =>
         `<a href="#group-${html(g)}">${html(g)}</a>${ENDPOINTS.filter((e) => e.group === g)
@@ -853,9 +851,13 @@ for s in r.json()["sites"][:10]:
     },
     `<nav class="doc-links" aria-label="快速導覽"><a href="#quick">快速開始</a><a href="#list">端點一覽（${ENDPOINTS.length}）</a><a href="/api/v1/openapi.json">OpenAPI 3.1 規格</a></nav>
 <div class="doc-layout"><div class="doc-main">
-<section class="block" id="rules"><h2>使用規則</h2><ul class="doc-rules">${rules.map((r) => `<li>${r}</li>`).join('')}</ul></section>
-<section class="block" id="quick"><h2>快速開始</h2><p class="note">命令列（curl + jq）</p><pre><code>${html(quick)}</code></pre><p class="note">JavaScript（瀏覽器或 Node 18+）</p><pre><code>${html(js)}</code></pre><p class="note">Python</p><pre><code>${html(py)}</code></pre></section>
-<section class="block" id="list"><h2>端點一覽</h2><table class="doc-table"><thead><tr><th>端點</th><th>用途</th></tr></thead><tbody>${ENDPOINTS.map(
+<section class="block" id="quick"><h2>快速開始</h2><p class="note">命令列（curl + jq）</p><pre><code>${html(quick)}</code></pre><details data-wide-open open><summary>JavaScript（瀏覽器或 Node 18+）</summary><pre><code>${html(js)}</code></pre></details><details data-wide-open open><summary>Python</summary><pre><code>${html(py)}</code></pre></details></section>
+<section class="block" id="rules"><h2>使用規則</h2><ul class="doc-rules">
+<li><b>單位</b>　排行造訪量以百萬次計，占比 0.36 表示 36%。缺值不等於零。</li>
+<li><b>限制</b>　非管理員的流量數值僅有兩位有效數字，排行與 CSV 每次篩選最多 30 站。</li>
+<li><b>引用</b>　請註明「資料來源：網站雷達 site.observe.tw（Similarweb 估算）」。</li></ul>
+<details><summary>資料來源、存取與錯誤處理</summary><ul class="doc-rules">${rules.map((r) => `<li>${r}</li>`).join('')}</ul></details></section>
+<section class="block" id="list"><h2>端點一覽</h2><p class="note doc-list-note">點開端點查看參數、範例與回應欄位。</p><table class="doc-table"><thead><tr><th>端點</th><th>用途</th></tr></thead><tbody>${ENDPOINTS.map(
       (e) => `<tr><td><a href="#${anchor(e)}">${code(`${e.method ?? 'GET'} ${e.path}`)}</a></td><td>${html(e.summary)}</td></tr>`,
     ).join('')}</tbody></table></section>
 ${groups
@@ -866,7 +868,22 @@ ${groups
         .join('')}</section>`,
   )
   .join('')}
-</div>${toc}</div>`,
+</div>${toc}</div>
+<script>
+(() => {
+  const reveal = () => {
+    const endpoint = document.getElementById(location.hash.slice(1));
+    if (!endpoint?.classList.contains('doc-endpoint')) return;
+    endpoint.open = true;
+    endpoint.scrollIntoView({block:'start'});
+  };
+  document.addEventListener('DOMContentLoaded', reveal);
+  window.addEventListener('hashchange', reveal);
+  document.addEventListener('click', e => {
+    if (location.hash && e.target.closest('a')?.getAttribute('href') === location.hash) reveal();
+  });
+})();
+</script>`,
     { method: '<p>詳見<a href="#rules">使用規則</a>。流量為 Similarweb 估算，未提供的數字不當作零。頁尾 JSON 提供各端點的索引。</p>' },
   );
 }

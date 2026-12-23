@@ -307,7 +307,7 @@ function niceStep(raw) {
 // ---------- header controls ----------
 function fillSelects() {
   const months = state.data.months;
-  const opts = (sel) => [...months].reverse().map((m) => `<option value="${m}"${m === sel ? ' selected' : ''}>${monthLabel(m)}</option>`).join('');
+  const opts = (sel) => [...months].reverse().map((m) => `<option value="${m}"${m === sel ? ' selected' : ''}>${m.slice(0, 4)}/${m.slice(4)}</option>`).join('');
   document.getElementById('to').innerHTML = opts(state.to);
   // The common comparisons are named in the list itself instead of separate buttons.
   const prevYear = `${Number(state.to.slice(0, 4)) - 1}${state.to.slice(4)}`;

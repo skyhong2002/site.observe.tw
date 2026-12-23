@@ -631,7 +631,7 @@ export function rankingPage(
   const filters = `<form class="toolbar-form" id="table-form" method="get" action="/table/">${tableSearch('ranking', '搜尋網站名稱或網域')}${select(
     'month',
     '月份',
-    months.map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${monthLong(m)}</option>`).join(''),
+    months.map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${monthLabel(m)}</option>`).join(''),
   )}${
     from
       ? `${select(
@@ -639,7 +639,7 @@ export function rankingPage(
           '比較',
           months
             .filter((m) => m < month)
-            .map((m) => `<option value="${m}"${m === from ? ' selected' : ''}>${monthLong(m)}</option>`)
+            .map((m) => `<option value="${m}"${m === from ? ' selected' : ''}>${monthLabel(m)}</option>`)
             .join(''),
         )}`
       : ''

@@ -1888,16 +1888,16 @@ section.block h2 small {
   color: var(--ink);
   text-decoration: none;
 }
-.chip-filter:is([aria-current="true"], [aria-pressed="true"], .excluded):hover {
+.chip-filter:is([aria-current], [aria-pressed="true"], .excluded):hover {
   color: #fff;
 }
-.chip-filter[aria-current="true"],
+.chip-filter[aria-current],
 .chip-filter[aria-pressed="true"],
 .tag-vote-chip.selected {
   background: var(--chip-on);
   color: #fff;
 }
-.chip-filter[aria-current="true"] span,
+.chip-filter[aria-current] span,
 .chip-filter[aria-pressed="true"] span {
   color: #ffffffcc;
 }
@@ -3182,6 +3182,7 @@ svg .cross {
   }
   .page-head h1 {
     font-size: 24px;
+    text-wrap: balance;
   }
   .toolbar .search-field {
     flex-basis: 100%;
@@ -3406,8 +3407,16 @@ div.empty .button {
     margin: 0;
   }
   .js .list-line .stack-sort {
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
     margin: 0;
+  }
+  .list-line > :first-child {
+    flex: none;
+    max-width: 50%;
+  }
+  .stack-sort .select-field select {
+    text-overflow: ellipsis;
   }
   .js .stack-sort .select-field {
     flex: 0 1 auto;
@@ -5182,4 +5191,27 @@ td .site-name {
 .page-head + .coverage-disclosure,
 .refine + .coverage-disclosure {
   margin: 0 0 4px;
+}
+
+/* The narrowest phones give the site's name the trend line's room. */
+@media (max-width: 359px) {
+  .report-page:not(.show-all-columns) .ranking-table .spark-cell {
+    display: none;
+  }
+  .report-page:not(.show-all-columns) .ranking-table .change-cell:has(.change-compare) {
+    width: 104px;
+  }
+  .report-page:not(.show-all-columns) .ranking-table th:nth-child(3) {
+    width: 60px;
+  }
+  .change-compare {
+    margin-inline-start: 3px;
+  }
+  .toolbar .select-field {
+    padding-left: 8px;
+  }
+  .toolbar .select-field select {
+    padding-inline: 6px 2px;
+    font-size: 13px;
+  }
 }

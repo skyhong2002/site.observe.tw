@@ -87,7 +87,7 @@ it('lists only sites without automatic or manual data in the selected month', ()
     entries: [entries[0], { ...entries[1], hasAutomatic: true }, { ...entries[2], hasManual: true }, { ...entries[3], hasCommunity: true }],
   };
   const page = load(collectionPage(fixture, ['202610'], false, 'all', 0, 1, '', 'none'));
-  expect(page('h1').text()).toBe('2026/10 逐站進度（完整 11 欄）');
+  expect(page('h1').text()).toBe('2026/10 逐站進度（完整\u00a011\u00a0欄）');
   expect(page('#collection-entries tbody tr')).toHaveLength(1);
   expect(page('#collection-entries th')).toHaveLength(7);
   expect(page('.collection-action, .priority-form, select[name=priority], .collection-overview')).toHaveLength(0);
@@ -305,12 +305,18 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.goto(origin + '/status/collection/?state=complete');
       expect(await page.locator('.empty').innerText()).toContain('沒有符合條件的網域');
       expect(await page.locator('.empty a.button').getAttribute('href')).toContain('state=all');
-      expect(await page.locator('.manage-filter, .collection-line, #collection-entries').count()).toBe(0);
+      expect(await page.locator('.collection-line, #collection-entries').count()).toBe(0);
+      // The search stays, so a filter that finds nothing can be corrected in place.
+      expect(await page.locator('.manage-filter input[name=q]').isVisible()).toBe(true);
       expect(await page.locator('.pagination').count()).toBe(0);
       expect(await page.locator('.pagination a').count()).toBe(0);
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 844 });
         await page.goto(origin + '/api/');
+        const phone = width <= 640;
+        expect((await page.locator('.doc-endpoint[open]').count()) === 0).toBe(phone);
+        expect(await page.locator('#rules > ul li').count()).toBe(3);
+        if (phone) await page.locator('.doc-endpoint > summary').first().click();
         await page.locator('.doc-fields summary').first().click();
         expect(await page.locator('.doc-properties').first().isVisible()).toBe(true);
         expect(
@@ -319,6 +325,10 @@ it.skipIf(!existsSync(chromium.executablePath()))(
             .evaluateAll((els) => els.every((e) => e.scrollWidth <= e.clientWidth)),
         ).toBe(true);
         expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
+        await page.goto(origin + '/api/#api-status');
+        expect(await page.locator('#api-status[open]').count()).toBe(1);
+        await page.goto(origin + '/api/?direct=1#api-rankings');
+        expect(await page.locator('#api-rankings[open]').count()).toBe(1);
         await page.goto(origin + '/descriptions/');
         await page.locator('.data-table').waitFor();
         expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);

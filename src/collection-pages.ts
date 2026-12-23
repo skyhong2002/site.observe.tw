@@ -240,7 +240,8 @@ export function collectionPage(
         <td class="l more wide">${requestCell(e)}</td><td class="l more wide">${next}</td>${action}</tr>`;
     })
     .join('');
-  const orderControl = !filtered.length
+  // A search or filter that finds nothing keeps its controls, so it can be corrected on the spot.
+  const orderControl = !collection.entries.length
     ? ''
     : `<label class="select-field"><span>排序</span><select name="sort">${SORTS.filter(([key]) => editor || key !== 'priority')
         .map(([value, label]) => `<option value="${value}"${sort === value ? ' selected' : ''}>${label}</option>`)
@@ -254,7 +255,7 @@ export function collectionPage(
   ]
     .filter(Boolean)
     .join(' · ');
-  const controls = !filtered.length
+  const controls = !collection.entries.length
     ? ''
     : `<form id="collection-filter" class="manage-filter" method="get"><input type="hidden" name="view" value="collection">${domainSearch(search)}${unupdatedFilter(unupdated, true)}<details><summary>篩選與排序${selected ? ' · ' + html(selected) : ''}</summary><div class="toolbar">${otherFilters}<button type="submit">套用</button></div></details>${selected || search || unupdated ? `<a href="/status/collection/?month=${month}">清除條件</a>` : ''}</form>`;
   const empty = collection.entries.length
@@ -275,7 +276,7 @@ export function collectionPage(
   return layout(
     '逐站進度',
     {
-      title: `${month.slice(0, 4)}/${month.slice(4)} 逐站進度（完整 ${Object.keys(coverageFields(null, []).fields).length} 欄）`,
+      title: `${month.slice(0, 4)}/${month.slice(4)} 逐站進度（完整\u00a0${Object.keys(coverageFields(null, []).fields).length}\u00a0欄）`,
       dek: collection.entries.length
         ? `<a href="/status/collection/?month=${month}&amp;view=report&amp;source=all&amp;needs=report${search ? '&amp;q=' + encodeURIComponent(search) : ''}">待補資料</a>只看報表所需的 4 項。`
         : 'Similarweb 當月資料與缺漏。',

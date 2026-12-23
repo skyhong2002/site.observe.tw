@@ -137,7 +137,7 @@ it('includes partially filled report rows, treats zero AI as known and preserves
 it('counts missing report values, keeps explicit zero, and omits actions for readers', () => {
   const page = (needs: string) => load(collectionReportPage(collection, ['202610', '202609'], '202609', data, { source: 'all', needs }));
   const $ = page('report');
-  expect($('h1').text()).toBe('2026/10 待補資料（報表 4 欄）');
+  expect($('h1').text()).toBe('2026/10 待補資料（報表\u00a04\u00a0欄）');
   expect($('#report-collection th')).toHaveLength(6);
   expect($('#report-collection tbody tr')).toHaveLength(3);
   expect($('#report-collection a[href*="/manual/"]')).toHaveLength(0);

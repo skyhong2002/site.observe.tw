@@ -2248,9 +2248,11 @@
 .collection-actions .manage-action:not(.is-complete),
 .report-collection-table .manage-action,
 #candidates .candidate-watch button {
-  background: var(--accent);
-  color: var(--on-accent);
+  /* One accent outline per row leads the eye; a column of filled buttons would drown the figures. */
+  background: var(--page);
+  color: var(--accent);
   border-color: var(--accent);
+  font-weight: 600;
 }
 .collection-actions button {
   background: var(--page);
@@ -2259,7 +2261,8 @@
 .collection-actions .manage-action:hover,
 .report-collection-table .manage-action:hover,
 #candidates .candidate-watch button:hover {
-  filter: brightness(0.92);
+  background: var(--accent);
+  color: var(--on-accent);
 }
 @media (min-width: 641px) {
   #collection-entries :is(.collection-actions a, button, summary, .priority-form select),
@@ -2333,4 +2336,88 @@ main:has(#manage-empty:not([hidden])) :is(.list-line:has(#manage-count), .table-
 }
 .tech-explorer:has([data-tech-empty]:not([hidden])) .tech-sort {
   display: none;
+}
+.doc-main summary {
+  cursor: pointer;
+  min-height: 40px;
+  line-height: 1.6;
+  padding-block: 8px;
+  font-size: 14px;
+}
+.doc-main .doc-endpoint {
+  padding-block: 4px;
+  scroll-margin-top: 80px;
+}
+.doc-endpoint > summary {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: 4px 12px;
+  list-style: none;
+}
+.doc-endpoint > summary::-webkit-details-marker {
+  display: none;
+}
+.doc-endpoint > summary::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+  justify-self: center;
+}
+.doc-endpoint[open] > summary::after {
+  transform: rotate(225deg);
+}
+.doc-endpoint > summary .path {
+  font-weight: 600;
+}
+.doc-endpoint .doc-summary {
+  margin: 0;
+  color: var(--ink-2);
+}
+.doc-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.doc-actions a:not(.doc-up),
+.doc-main .doc-example a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+}
+.doc-toc a {
+  min-height: 24px;
+}
+@media (max-width: 640px) {
+  .doc-main #list table {
+    display: none;
+  }
+  .doc-main .doc-endpoint > summary {
+    grid-template-columns: max-content minmax(0, 1fr) 20px;
+    gap: 4px 8px;
+  }
+  .doc-main .doc-endpoint > summary::after {
+    grid-column: 3;
+    grid-row: 1 / 3;
+  }
+  .doc-main .doc-endpoint .doc-summary {
+    font-size: 13px;
+    grid-column: 1 / 3;
+  }
+  .doc-main .doc-endpoint .path {
+    display: block;
+    min-height: 0;
+    font-size: 13px;
+  }
+  .doc-actions a:not(.doc-up),
+  .doc-main .doc-example a {
+    min-height: 40px;
+  }
+  .doc-main .doc-rules {
+    line-height: 1.65;
+  }
 }

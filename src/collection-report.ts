@@ -270,7 +270,7 @@ export function collectionReportPage(
   ]
     .filter(Boolean)
     .join(' · ');
-  const form = !matches.length
+  const form = !collection.entries.length
     ? ''
     : `<form id="report-filter" class="manage-filter" method="get">${keep}${domainSearch(query.q)}<details><summary>篩選與排序${scope ? ' · ' + html(scope) : ''}</summary><div class="toolbar">${select(
         'month',
@@ -369,7 +369,7 @@ export function collectionReportPage(
   return layout(
     '待補資料',
     {
-      title: `${label(month)} 待補資料（報表 ${reportKeys.length} 欄）`,
+      title: `${label(month)} 待補資料（報表\u00a0${reportKeys.length}\u00a0欄）`,
       dek: `<a href="/status/collection/?month=${month}${query.q ? '&amp;q=' + encodeURIComponent(query.q) : ''}">逐站進度</a>另查互動與其他渠道。${sort === 'prevVisits-desc' ? `按 ${label(from)} 估計造訪量由高到低排列。` : `比較月為 ${label(from)}，造訪量為估算值。`}`,
       actions: `<a href="/api/v1/rankings.csv?${html(csvParams.toString())}">下載<span class="report-action-detail">報表</span> CSV</a><a href="/#${html(reportHash.toString())}"><span class="report-action-detail">查看</span>流量報表</a>`,
     },
