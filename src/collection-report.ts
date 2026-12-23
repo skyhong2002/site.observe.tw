@@ -2,7 +2,7 @@ import type { Collection } from './collection.ts';
 import type { Pool } from './db.ts';
 import { type ManagedSite, managedSites } from './metadata.ts';
 import { monthView, type SiteMonth } from './metrics.ts';
-import { chipRow, domainSearch, favicon, html, layout, SOURCE_LABEL, section, sourceOf, table, vol } from './pages.ts';
+import { chipRow, domainSearch, favicon, html, layout, notice, SOURCE_LABEL, sourceOf, table, vol } from './pages.ts';
 import { limitRows } from './traffic-access.ts';
 
 export interface CollectionReportQuery {
@@ -100,6 +100,7 @@ export function collectionReportPage(
   from: string,
   data: CollectionReport,
   query: CollectionReportQuery,
+  editor = false,
 ) {
   const month = collection.month;
   const wanted = split(query.topic);
@@ -107,7 +108,7 @@ export function collectionReportPage(
   const watchSource = query.watchSource ?? '';
   const q = (query.q ?? '').trim().toLocaleLowerCase();
   const source = ['none', 'all', 'automatic', 'manual', 'community'].includes(query.source ?? '') ? query.source! : 'none';
-  const needs = ['report', 'all', 'visits'].includes(query.needs ?? '') ? query.needs! : 'all';
+  const needs = ['report', 'all', 'visits', 'empty', 'partial'].includes(query.needs ?? '') ? query.needs! : 'all';
   const sort = SORTS.flatMap(([key]) => [`${key}-desc`, `${key}-asc`]).includes(query.sort ?? '') ? query.sort! : 'prevVisits-desc';
   const params = new URLSearchParams({
     month,
@@ -137,8 +138,15 @@ export function collectionReportPage(
     (entry) =>
       wanted.every((tag) => entry.topics.includes(tag)) &&
       !excluded.some((tag) => entry.topics.includes(tag)) &&
-      (!q || `${entry.name} ${entry.domain}`.toLocaleLowerCase().includes(q)),
+      (!q || `${entry.name} ${entry.domain}`.toLocaleLowerCase().includes(q)) &&
+      (!query.state || query.state === 'all' || (query.state === 'missing' ? !entry.complete : entry.status === query.state)) &&
+      (!Number(query.priority) || entry.priority === Number(query.priority)),
   );
+  // Compare the same four report fields in the counts and the links. A site can have a collection record with no report values.
+  const gaps = (entry: CollectionReport['entries'][number]) =>
+    entry.missing.length === 4 ? 'empty' : entry.missing.length ? 'partial' : 'complete';
+  const empty = scoped.filter((entry) => gaps(entry) === 'empty');
+  const partial = scoped.filter((entry) => gaps(entry) === 'partial');
   const matches = scoped.filter(
     (entry) =>
       (source === 'all' ||
@@ -149,10 +157,18 @@ export function collectionReportPage(
             : source === 'community'
               ? entry.hasCommunity
               : entry.hasAutomatic)) &&
-      (needs === 'all' || (needs === 'visits' ? entry.visits === null : entry.missing.length > 0)) &&
-      (!query.state || query.state === 'all' || (query.state === 'missing' ? !entry.complete : entry.status === query.state)) &&
-      (!Number(query.priority) || entry.priority === Number(query.priority)),
+      (needs === 'all' ||
+        (needs === 'visits' ? entry.visits === null : needs === 'report' ? entry.missing.length > 0 : gaps(entry) === needs)),
   );
+  const selectedGap =
+    source === 'all'
+      ? needs
+      : source === 'none' && needs === 'all' && matches.length === empty.length && matches.every((e) => gaps(e) === 'empty')
+        ? 'empty'
+        : '';
+  const gapLink = (key: string, label: string, count: number) =>
+    `<a href="${html(href({ source: 'all', needs: key }))}"${selectedGap === key ? ' aria-current="true"' : ''}>${label} <b>${count}</b></a>`;
+  const gapLinks = `<nav class="report-gaps" aria-label="待補範圍">${gapLink('report', '全部待補', empty.length + partial.length)}${gapLink('empty', '完全沒有資料', empty.length)}${gapLink('partial', '缺部分欄位', partial.length)}</nav>`;
   const [key, direction] = sort.split('-') as [(typeof SORTS)[number][0], string];
   matches.sort((a, b) => {
     const left = a[key];
@@ -212,7 +228,7 @@ export function collectionReportPage(
       : source === 'all'
         ? ''
         : { automatic: '含自動資料', manual: '含人工補登', community: '含可信社群' }[source],
-    needs === 'report' ? '報表仍缺資料' : needs === 'visits' ? '缺造訪量' : '',
+    ({ report: '全部待補', empty: '完全沒有資料', partial: '缺部分欄位', visits: '缺造訪量' } as Record<string, string>)[needs],
     SOURCE_LABEL[watchSource] ?? watchSource,
     ...wanted,
     ...excluded.map((t) => '排除' + t),
@@ -245,7 +261,9 @@ export function collectionReportPage(
     '報表欄位',
     [
       ['all', '全部狀況'],
-      ['report', '報表仍缺資料'],
+      ['report', '全部待補'],
+      ['empty', '完全沒有資料'],
+      ['partial', '缺部分欄位'],
       ['visits', '缺造訪量'],
     ],
     needs,
@@ -263,10 +281,22 @@ export function collectionReportPage(
     `<th class="num"${key === value ? ` aria-sort="${direction === 'asc' ? 'ascending' : 'descending'}"` : ''}><a href="${html(href({ sort: `${value}-${key === value && direction === 'desc' ? 'asc' : 'desc'}` }))}">${text} ↕</a></th>`;
   const rows = visible
     .slice((page - 1) * 100, page * 100)
-    .map(
-      (entry) =>
-        `<tr><td class="l"><div class="report-site">${favicon(entry.domain, entry.name)}<a href="/site/${html(entry.domain)}/" title="${html(`${entry.name} · ${entry.domain}`)}">${html(entry.name)}</a></div></td><td class="l wide bare"><span class="tags">${entry.topics.map((tag) => `<a class="tag" href="${html(href({ topic: tag, exclude: excluded.filter((t) => t !== tag).join(',') }))}">${html(tag)}</a>`).join('')}</span></td>${['prevVisits', 'prevSearchVisits', 'prevAiVisits'].map((metric) => `<td class="num">${numeric(entry[metric as 'prevVisits'])}</td>`).join('')}<td class="l bare report-gap">${entry.missing.length ? `<details class="report-missing"><summary>缺 ${entry.missing.length} 項</summary><ul>${entry.missing.map((field) => `<li>${html(field)}</li>`).join('')}</ul></details>` : '<span class="muted">已齊</span>'}</td><td class="l bare"><a class="manage-action" href="/site/${html(entry.domain)}/manual/?month=${month}">${entry.hasManual ? '編輯' : '補登'}</a></td></tr>`,
-    )
+    .map((entry) => {
+      const tags = entry.topics
+        .map(
+          (tag, i) =>
+            `<a class="tag${i >= 3 ? ' over' : ''}" href="${html(href({ topic: tag, exclude: excluded.filter((t) => t !== tag).join(',') }))}">${html(tag)}</a>`,
+        )
+        .join('');
+      const complete = entry.missing.length === 0;
+      const action = editor
+        ? `<td class="l bare compact-extra"><a class="manage-action${complete ? ' is-complete' : ''}" href="/site/${html(entry.domain)}/manual/?month=${month}">${complete || entry.hasManual ? '修改' : '補登'}</a></td>`
+        : '';
+      return `<tr><td class="l"><div class="report-site">${favicon(entry.domain, entry.name)}<a href="/site/${html(entry.domain)}/" title="${html(`${entry.name} · ${entry.domain}`)}">${html(entry.name)}</a></div></td>
+      <td class="l wide bare more"><span class="tags" title="${html(entry.topicText)}">${tags}${entry.topics.length > 3 ? `<span class="tag-rest">+${entry.topics.length - 3}</span>` : ''}</span></td>
+      <td class="num compact-metric">${numeric(entry.prevVisits)}</td><td class="num more">${numeric(entry.prevSearchVisits)}</td><td class="num more">${numeric(entry.prevAiVisits)}</td>
+      <td class="l bare report-gap compact-state">${!complete ? `<details class="report-missing"><summary>缺 ${entry.missing.length} 項</summary><ul>${entry.missing.map((field) => `<li>${html(field)}</li>`).join('')}</ul></details>` : '<span class="muted">已齊</span>'}</td>${action}</tr>`;
+    })
     .join('');
   const csvParams = new URLSearchParams({
     month,
@@ -284,21 +314,25 @@ export function collectionReportPage(
     source: watchSource,
     q: query.q ?? '',
   });
-  const pager = `<nav class="pagination" aria-label="報表待補清單分頁"><span>符合條件 ${matches.length} 個 · 第 ${page} / ${pages} 頁</span><span>${page > 1 ? `<a href="${html(href({ page: page - 1 }))}">上一頁</a>` : ''} ${page < pages ? `<a href="${html(href({ page: page + 1 }))}">下一頁</a>` : ''}</span></nav>`;
+  const pager = `<nav class="pagination" aria-label="待補資料分頁"><span>符合條件 ${matches.length} 個 · 第 ${page} / ${pages} 頁</span><span>${page > 1 ? `<a href="${html(href({ page: page - 1 }))}">上一頁</a>` : ''} ${page < pages ? `<a href="${html(href({ page: page + 1 }))}">下一頁</a>` : ''}</span></nav>`;
   return layout(
-    '報表待補資料',
+    '待補資料',
     {
-      title: `${label(month)} 報表待補資料`,
-      breadcrumbs: [['資料更新狀態', '/status/'], ['報表待補資料']],
-      dek: `參考 ${label(from)} 造訪估算決定補登順序。未知以「—」表示。`,
+      title: `${label(month)} 待補資料`,
+      breadcrumbs: [['資料更新狀態', '/status/'], ['待補資料']],
+      dek: `比較月為 ${label(from)}。造訪量為估算值，未知以「—」表示。`,
       actions: `<a href="/api/v1/rankings.csv?${html(csvParams.toString())}">下載報表 CSV</a><a href="/#${html(reportHash.toString())}">查看流量報表</a>`,
     },
-    ` ${query.saved ? `<p class="flash" role="status">已儲存 ${html(query.saved)} 的優先級。</p>` : ''}${form}<p class="results-line">此範圍追蹤 ${scoped.length} 個網站，${scoped.filter((entry) => entry.missing.length).length} 個仍缺報表欄位。<a href="${html(href({ source: 'all', needs: 'report', state: 'all' }))}">查看所有報表缺資料的網站（含部分資料）</a></p>${section(`報表待補清單<small>${matches.length} 個${visible.length < matches.length ? ' · 顯示前 30 個' : ''}</small>`, (pages > 1 ? pager : '') + table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 造訪`)}${numberHeader('prevSearchVisits', '搜尋S')}${numberHeader('prevAiVisits', 'AI')}<th class="l">缺漏</th><th class="l">操作</th>`, rows, '沒有符合條件的網站。', 7, 'report-collection', { sortable: false, className: 'report-collection-table' }) + (pages > 1 ? pager : ''))}<p class="note"><a href="${html(href({ view: 'collection', sort: 'updated-desc' }))}">查看收集排程、完整欄位缺漏與優先級</a></p>`,
+    `${editor && query.saved ? notice('ok', `已儲存 ${html(query.saved)} 的優先級。`) : ''}${form}
+    ${data.entries.length ? gapLinks : ''}
+    <p class="results-line" role="status">符合條件 ${matches.length} 個網站${visible.length < matches.length ? `，公開頁顯示前 ${visible.length} 個` : ''}</p>
+    ${pages > 1 ? pager : ''}${table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 造訪`)}${numberHeader('prevSearchVisits', '搜尋S')}${numberHeader('prevAiVisits', 'AI')}<th class="l">缺漏</th>${editor ? '<th class="l">操作</th>' : ''}`, rows, !data.entries.length ? '這個月還沒有追蹤網站。<a href="/watch/">查看追蹤名單</a>' : `目前沒有符合條件的網站。<a href="/status/collection/?month=${month}&view=report&source=all&needs=report&exclude=">查看本月全部待補資料</a>`, editor ? 7 : 6, 'report-collection', { sortable: false, className: 'report-collection-table compact-list' })}${pages > 1 ? pager : ''}
+    <p class="note report-back"><a href="${html(href({ view: 'collection', sort: 'updated-desc' }))}">查看收集進度與完整欄位缺漏</a></p>`,
     {
       nav: 'missing',
       search: query.q,
       method:
-        '<p>造訪量為 Similarweb 估算。k、m、b 分別代表千、百萬、十億次。公開數值以兩位有效數字顯示，每次篩選最多列出 30 站。管理員可查看完整資料。</p><p>標籤與追蹤來源套用於整份待製作報表。報表缺資料指造訪量、自然搜尋S、AI 或台灣占比仍未知，與需要六個必要渠道及互動資料的完整收集標準不同。明確的零值不算缺漏。</p><p>下載的 CSV 包含所選標籤、來源與搜尋範圍的整份報表，不限目前顯示的缺漏清單；同一列附當月與比較月數值，只有比較月資料的網站也保留。名次與比較月名次依台灣造訪量排列，造訪量排名、搜尋排行與 AI 排行則分別依各自的全站數值排列。各月排名先在所選標籤與來源範圍內計算，再套用名稱搜尋；缺值留白，所有造訪次數以百萬為單位。</p>',
+        '<p>造訪量為 Similarweb 估算。k、m、b 分別代表千、百萬、十億次。公開數值以兩位有效數字顯示，每次篩選最多列出 30 站。管理員可查看完整資料。</p><p>標籤與追蹤來源套用於整份待製作報表。報表缺資料指造訪量、自然搜尋S、AI 或台灣占比仍未知，與需要六個必要渠道及互動資料的完整收集標準不同。四個欄位都未知才算完全沒有資料，明確的零值不算缺漏。上方三種待補範圍以相同的追蹤來源、標籤與搜尋條件計算，不限當月資料來源。</p><p>下載的 CSV 包含所選標籤、來源與搜尋範圍的整份報表，不限目前顯示的缺漏清單；同一列附當月與比較月數值，只有比較月資料的網站也保留。名次與比較月名次依台灣造訪量排列，造訪量排名、搜尋排行與 AI 排行則分別依各自的全站數值排列。各月排名先在所選標籤與來源範圍內計算，再套用名稱搜尋；缺值留白，所有造訪次數以百萬為單位。</p>',
     },
   );
 }

@@ -70,8 +70,10 @@ it('lists only sites without automatic or manual data in the selected month', ()
     entries: [entries[0], { ...entries[1], hasAutomatic: true }, { ...entries[2], hasManual: true }, { ...entries[3], hasCommunity: true }],
   };
   const page = load(collectionPage(fixture, ['202610'], false, 'all', 0, 1, '', 'none'));
-  expect(page('h1').text()).toBe('2026/10 尚未有資料的網站');
+  expect(page('h1').text()).toBe('2026/10 待補資料');
   expect(page('#collection-entries tbody tr')).toHaveLength(1);
+  expect(page('#collection-entries th')).toHaveLength(7);
+  expect(page('.collection-action, .priority-form, select[name=priority], .collection-overview')).toHaveLength(0);
   expect(page('#collection-entries .collection-site a').attr('href')).toBe('/site/site-0.example.tw/');
 });
 
@@ -89,6 +91,7 @@ it('sorts the whole collection by saved update time before pagination, keeps unk
   expect(first('#collection-entries tbody tr').eq(1).find('.collection-site a').attr('href')).toBe('/site/site-120.example.tw/');
   expect(first('th[aria-sort=descending]').text()).toContain('最新更新');
   expect(first('#collection-entries .favicon img')).toHaveLength(100);
+  expect(first('#collection-entries tbody tr').eq(1).find('.manage-action.is-complete').text()).toBe('修改');
   const next = new URL(first('a[rel=next]').attr('href')!, 'https://example.tw');
   expect(next.searchParams.get('sort')).toBe('updated-desc');
   expect(next.searchParams.get('state')).toBe('all');
@@ -146,7 +149,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
               '紀錄',
               table(
                 '<th class="l">工作</th><th class="num">次數</th><th class="l">備註</th>',
-                [2, 100, 10]
+                [2, 100, 10, 9, 19, 4]
                   .map(
                     (n) =>
                       `<tr><td class="l">工作 ${n}</td><td class="num">${n}</td><td class="l prose-cell">${tableDescription('長篇說明及網址 https://example.tw/'.repeat(20))}</td></tr>`,
@@ -232,7 +235,12 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         if (phone) {
           expect(await scroller.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
           const row = page.locator('#collection-entries tbody tr').first();
-          expect(await row.locator('td[data-label="最早可重試"]').isVisible()).toBe(true);
+          const retry = row.locator('td[data-label="最早可重試"]');
+          expect(await retry.isVisible()).toBe(false);
+          expect(await row.evaluate((e) => e.getBoundingClientRect().height)).toBeLessThanOrEqual(96);
+          await row.locator('.row-more').click();
+          expect(await retry.isVisible()).toBe(true);
+          await row.locator('.row-more').click();
           await row.locator('.collection-missing summary').click();
           expect(await row.locator('.collection-missing li').first().isVisible()).toBe(true);
           await row.locator('.collection-missing summary').click();
@@ -302,7 +310,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       }
       await page.setViewportSize({ width: 320, height: 844 });
       await page.goto(origin + '/status/collection/?source=none');
-      expect(await page.locator('.subnav [aria-current=page]').innerText()).toBe('尚未有資料');
+      expect(await page.locator('.subnav [aria-current=page]').innerText()).toBe('待補資料');
       expect(await page.locator('.subnav a:visible').count()).toBe(2);
       expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
       const noScript = await browser.newContext({ javaScriptEnabled: false });

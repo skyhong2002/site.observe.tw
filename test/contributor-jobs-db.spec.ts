@@ -264,7 +264,14 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     expect($('#status-contributors').attr('data-sortable')).toBeUndefined();
     expect(page).toContain('資料收集節點');
     expect(page).toContain('等待派工');
-    expect(page).toContain('class="l status-executor">sky-mini');
+    expect(
+      $('#status-requests .status-executor')
+        .map((_, e) => $(e).text())
+        .get(),
+    ).toContain('sky-mini');
+    expect($('.status-technical:not([open]) #status-requests')).toHaveLength(1);
+    expect($('.status-technical > summary').text()).toContain('近 24 小時成功');
+    expect($('.status-overview').text()).not.toContain('HTTP');
     expect(page).toContain(`/api/v1/contributors/a.tw?month=${month}`);
     expect(page).not.toContain(token);
     expect(local).not.toHaveBeenCalled();

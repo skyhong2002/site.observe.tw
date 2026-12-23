@@ -125,8 +125,9 @@ describe.skipIf(!url)('monthly collection database', () => {
       const missing = await app.inject('/status/collection/?month=202610&from=202608&source=none&topic=電商&exclude=');
       expect(missing.statusCode).toBe(200);
       expect(missing.body).toContain('id="report-collection"');
-      expect(missing.body).toContain('/site/missing.tw/manual/?month=202610');
-      expect(missing.body).not.toContain('/site/other.tw/manual/');
+      expect(missing.body).toContain('/site/missing.tw/');
+      expect(missing.body).not.toContain('/site/other.tw/');
+      expect(missing.body).not.toContain('/manual/?month=202610');
       expect(missing.body).toContain('部落格');
       const response = await app.inject('/api/v1/rankings.csv?month=202610&from=202608&topic=電商&exclude=');
       expect(response.statusCode).toBe(200);
@@ -458,8 +459,7 @@ describe.skipIf(!url)('monthly collection database', () => {
       await watch('z.tw');
       await save('z.tw', month, 100, null);
       const watchPage = await app.inject({ url: '/watch/', headers: { cookie } });
-      const globalSearch =
-        '<form id="header-search" class="site-search search-field" action="/status/collection/" method="get" role="search"';
+      const globalSearch = '<form id="header-search" class="site-search search-field" action="/search/" method="get" role="search"';
       expect(watchPage.body).toContain(globalSearch);
       expect(watchPage.body).toContain('name="unupdated" value="1"');
       expect((await app.inject('/')).body).toContain(globalSearch);
@@ -643,6 +643,8 @@ describe.skipIf(!url)('monthly collection database', () => {
       expect(page.statusCode).toBe(200);
       expect(page.body).toContain('逐站缺漏');
       expect(page.body).not.toContain('儲存優先級');
+      expect(page.body).not.toContain('/site/a.tw/manual/');
+      expect(page.body).not.toContain('<th class="l">操作</th>');
       expect((await app.inject('/api/v1/collection?month=202613')).statusCode).toBe(400);
       const write = await app.inject({
         method: 'POST',
