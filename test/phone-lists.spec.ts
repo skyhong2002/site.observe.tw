@@ -15,6 +15,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       ['a.tw', 30, 5],
       ['b.tw', 10, 9],
       ['c.tw', 20, null],
+      ['d.tw', 40, 1],
+      ['e.tw', 50, 1],
+      ['f.tw', 60, 1],
     ] as const;
     server.get('/', async (_, reply) =>
       reply
@@ -54,6 +57,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         'b.tw',
         'c.tw',
         'a.tw',
+        'd.tw',
+        'e.tw',
+        'f.tw',
       ]);
       // Secondary values open per row; a row with nothing more to show has no button.
       const more = list.first().locator('.row-more');
@@ -62,7 +68,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await more.click();
       expect(await more.getAttribute('aria-expanded')).toBe('true');
       expect(await share.isVisible()).toBe(true);
-      expect(await page.locator('.row-more').count()).toBe(2);
+      expect(await page.locator('.row-more').count()).toBe(5);
       await page.setViewportSize({ width: 1280, height: 800 });
       expect(await page.locator('#sites thead').isVisible()).toBe(true);
       expect(await page.locator('.stack-sort').isVisible()).toBe(false);

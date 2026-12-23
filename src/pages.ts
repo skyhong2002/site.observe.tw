@@ -1583,12 +1583,12 @@ export function sitePage(
         ? `<p class="note">Similarweb 的免費資料沒有這個網站的造訪量估算（回傳 0），登入 Similarweb 平台後可能查得到：<a href="${html(proUrl(site.domain))}" rel="noopener">在 Similarweb 平台查看 ↗</a>${canEdit ? `・<a href="/site/${html(site.domain)}/manual/">補登數字</a>` : ''}。</p>`
         : ''
     }${table(
-      `<th class="l" aria-sort="descending">月份</th><th class="num">Similarweb</th>${hasManual ? '<th class="num" title="從 Similarweb 平台手動補登">人工補登</th>' : ''}${known('community') ? '<th class="num">社群</th>' : ''}${known('sheet') ? '<th class="num">試算表</th>' : ''}<th class="num">搜尋占比</th><th class="num">AI 占比</th><th class="num">台灣占比</th>`,
+      `<th class="l" aria-sort="descending" data-time>月份</th><th class="num">Similarweb</th>${hasManual ? '<th class="num" title="從 Similarweb 平台手動補登">人工補登</th>' : ''}${known('community') ? '<th class="num">社群</th>' : ''}${known('sheet') ? '<th class="num">試算表</th>' : ''}<th class="num">搜尋占比</th><th class="num">AI 占比</th><th class="num">台灣占比</th>`,
       monthRows,
       '沒有月份資料。',
       5 + Number(hasManual) + Number(known('community')) + Number(known('sheet')),
       '',
-      { phoneRows: 4 },
+      { phoneRows: 6, className: 'month-table' },
     )}`,
     ' id="months"',
   );
@@ -1598,11 +1598,11 @@ export function sitePage(
           '其他熱門度',
           `<div class="charts">${
             cruxRows
-              ? `<div><h3>Chrome 台灣熱門度</h3><p class="note">依台灣 Chrome 使用者的造訪次數，只有「前 N 名」級距，不能換算成造訪量。</p>${table('<th class="l" aria-sort="descending">月份</th><th class="l">級距</th><th class="l" title="同一網域取各子網域中最好的名次">取得名次的網址</th>', cruxRows, '', 3, '', { stack: false })}</div>`
+              ? `<div><h3>Chrome 台灣熱門度</h3><p class="note">依台灣 Chrome 使用者的造訪次數，只有「前 N 名」級距，不能換算成造訪量。</p>${table('<th class="l" aria-sort="descending" data-time>月份</th><th class="l">級距</th><th class="l" title="同一網域取各子網域中最好的名次">取得名次的網址</th>', cruxRows, '', 3, '', { className: 'line-table' })}</div>`
               : ''
           }${
             radarRows
-              ? `<div><h3>Cloudflare Radar 全球排名</h3><p class="note">依 DNS 查詢；前 100 名才有名次，其餘只有級距。</p>${table('<th class="l" aria-sort="descending">資料日期</th><th class="l">排名</th><th class="l">抓取時間</th>', radarRows, '', 3, '', { stack: false })}</div>`
+              ? `<div><h3>Cloudflare Radar 全球排名</h3><p class="note">依 DNS 查詢；前 100 名才有名次，其餘只有級距。</p>${table('<th class="l" aria-sort="descending" data-time>資料日期</th><th class="l">排名</th><th class="l">抓取時間</th>', radarRows, '', 3, '', { className: 'line-table' })}</div>`
               : ''
           }</div>`,
           ' id="popularity"',
@@ -2405,11 +2405,11 @@ export function similarPage({
         ? `<a class="site-name" href="/site/${html(e.similar)}/">${label}</a>`
         : `<span class="site-name">${label}</span>`
     }${name && name !== e.similar ? `<span class="site-domain">${displayHtml(e.similar)}</span>` : ''}</span></span></td><td class="l wide bare">${blurb ? `<p class="site-blurb">${displayHtml(blurb)}</p>` : ''}</td>
-<td class="l">${e.category ? html(categoryLabel(e.category)) : ''}${suggestions.get(e.similar)?.length ? tagLinks(suggestions.get(e.similar) ?? [], (tag) => `/tag/?topic=${encodeURIComponent(tag)}`) : ''}</td>${sortCell('l', clue ? 1 : 0, clueBadge(clue))}${sortCell(
+<td class="l more">${e.category ? html(categoryLabel(e.category)) : ''}${suggestions.get(e.similar)?.length ? tagLinks(suggestions.get(e.similar) ?? [], (tag) => `/tag/?topic=${encodeURIComponent(tag)}`) : ''}</td>${sortCell('l more', clue ? 1 : 0, clueBadge(clue))}${sortCell(
       'num',
       e.grade,
       `<span class="grade" title="相似度 ${(e.grade * 100).toFixed(0)}%"><i style="width:${Math.round(e.grade * 100)}%"></i></span> ${(e.grade * 100).toFixed(0)}%`,
-    )}${volCell(e.totalVisits === null ? null : e.totalVisits / 1e6)}${sortCell('num', e.topCountryRank, e.topCountryRank ? `#${e.topCountryRank.toLocaleString('en-US')}` : '')}<td class="wide bare row-action">${action(e.similar)}</td></tr>`;
+    )}${volCell(e.totalVisits === null ? null : e.totalVisits / 1e6)}${sortCell('num more', e.topCountryRank, e.topCountryRank ? `#${e.topCountryRank.toLocaleString('en-US')}` : '')}<td class="bare row-action">${action(e.similar)}</td></tr>`;
   };
   const fetched = listing.similar.map((e) => e.fetchedAt.getTime()).sort((a, b) => b - a)[0];
   const untracked = listing.similar.filter((e) => !tracked.has(e.similar)).length;

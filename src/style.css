@@ -3150,6 +3150,37 @@ svg .cross {
   .site-suggest a {
     min-height: 44px;
   }
+  .js .stack.month-table tbody tr {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    padding-block: 10px;
+  }
+  /* Date and value on one line, the detail under them. */
+  .js .stack.line-table tbody tr {
+    grid-template-columns: 1fr auto;
+    gap: 0 12px;
+    padding-block: 10px;
+  }
+  .js .stack.line-table tbody td.table-lead {
+    grid-column: 1;
+  }
+  .js .stack.line-table tbody td::before {
+    content: none;
+  }
+  .js .stack.line-table tbody td:nth-child(2) {
+    font-weight: 600;
+  }
+  .js .stack.line-table tbody td:nth-child(3) {
+    grid-column: 1 / -1;
+    color: var(--muted);
+    font-size: 12px;
+  }
+  .js .similar-table .row-action {
+    align-self: end;
+  }
+  .js .similar-table .row-action a {
+    min-height: 40px;
+    line-height: 40px;
+  }
   /* Each source is one line until opened. */
   .channel-tiles {
     gap: 8px;
@@ -3691,7 +3722,7 @@ svg .cross {
 .tag-feedback {
   font-size: 13px;
   margin: 0;
-  color: var(--accent);
+  color: var(--up);
 }
 .tag-feedback:empty {
   display: none;

@@ -97,7 +97,9 @@
       for (const direction of [first, second]) {
         const words = th.classList.contains('num')
           ? { descending: '高到低', ascending: '低到高' }
-          : { ascending: '順序', descending: '反序' };
+          : 'time' in th.dataset
+            ? { descending: '新到舊', ascending: '舊到新' }
+            : { ascending: '順序', descending: '反序' };
         select.add(new Option(`${text}：${words[direction]}`, `${i}:${direction}`));
       }
     }
@@ -160,7 +162,8 @@
       for (const cell of headers) cell.scope = 'col';
       if (table.hasAttribute('data-sortable')) {
         sortable(table, headers);
-        if (labels) stackSort(shell, headers);
+        // A handful of rows needs no sorting.
+        if (labels && table.tBodies[0].rows.length > 5) stackSort(shell, headers);
         paged(table, shell);
       } else if (labels && phone.matches) paged(table, shell);
       scroller.addEventListener('scroll', schedule, { passive: true });
