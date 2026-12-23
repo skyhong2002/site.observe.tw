@@ -249,15 +249,19 @@ export function collectionPage(
       dek: 'Similarweb 當月資料與缺漏，時間均為台北時間。',
       json: `/api/v1/collection?month=${month}`,
     },
-    `${editor && saved ? notice('ok', feedback) : ''}<div class="collection-totals">
+    `${editor && saved ? notice('ok', feedback) : ''}${
+      collection.entries.length
+        ? `<div class="collection-totals">
       <a href="/status/collection/?month=${month}&state=complete">資料完整<strong>${summary.complete} <small>/ ${summary.total} 站</small></strong></a>
       <span>有造訪量<strong>${summary.withVisits}</strong></span>
       <span>造訪量已知，仍缺項<strong>${summary.partial}</strong></span>
       <a href="/status/collection/?month=${month}&state=manual-needed">需人工補登 ↗<strong>${summary.manualNeeded}</strong></a>
     </div>
-    <div class="collection-info">${editor ? priorities : ''}${schedulingNote(policy)}</div>
-    ${section('逐站收集狀況', `${controls}${source === 'none' ? '<p class="note">只列出當月尚無自動、人工或可信社群資料的網站。</p>' : ''}${pagination('逐站缺漏上方分頁')}${table(`<th class="l">網站</th><th class="l">狀態／缺漏</th><th class="l"${sort === 'crux' ? ' aria-sort="ascending"' : ''}><a class="collection-sort${sort === 'crux' ? ' active' : ''}" href="${html(query(1, 'crux'))}" title="Chrome UX Report 最新一期的台灣級距">Chrome 台灣<span aria-hidden="true">${sort === 'crux' ? '↑' : '↕'}</span></a></th><th class="l">資料來源</th>${timeHeader('updated', '最新更新')}${timeHeader('request', '最近抓取')}<th class="l">最早可重試</th>${editor ? '<th class="l">優先級</th><th class="l">操作</th>' : ''}`, rows, collection.entries.length ? '沒有符合條件的網域。' : '這個月還沒有追蹤網站。<a href="/watch/">查看追蹤名單</a>', editor ? 9 : 7, 'collection-entries', { sortable: false, className: 'collection-table compact-list' })}${filtered.length > count ? pagination('逐站缺漏下方分頁') : ''}`)}
-    ${sources}${editor ? `<details class="collection-tools"><summary>管理月份清單</summary><form class="month-form" method="post" action="/status/collection/month"><label>月份 <input name="month" pattern="20[0-9]{2}(0[1-9]|1[0-2])" inputmode="numeric" minlength="6" maxlength="6" size="8" placeholder="YYYYMM" required></label><button type="submit">建立</button></form><p class="note">輸入過去的月份，例如 202610。</p></details>` : ''}`,
+    <div class="collection-info">${editor ? priorities : ''}${schedulingNote(policy)}</div>`
+        : ''
+    }
+    ${section('逐站收集狀況', `${controls}${source === 'none' ? '<p class="note">只列出當月尚無自動、人工或可信社群資料的網站。</p>' : ''}${collection.entries.length ? pagination('逐站缺漏上方分頁') : ''}${table(`<th class="l">網站</th><th class="l">狀態／缺漏</th><th class="l"${sort === 'crux' ? ' aria-sort="ascending"' : ''}><a class="collection-sort${sort === 'crux' ? ' active' : ''}" href="${html(query(1, 'crux'))}" title="Chrome UX Report 最新一期的台灣級距">Chrome 台灣<span aria-hidden="true">${sort === 'crux' ? '↑' : '↕'}</span></a></th><th class="l">資料來源</th>${timeHeader('updated', '最新更新')}${timeHeader('request', '最近抓取')}<th class="l">最早可重試</th>${editor ? '<th class="l">優先級</th><th class="l">操作</th>' : ''}`, rows, collection.entries.length ? '沒有符合條件的網域。' : '這個月還沒有追蹤網站。<a href="/watch/">查看追蹤名單</a>', editor ? 9 : 7, 'collection-entries', { sortable: false, className: 'collection-table compact-list' })}${filtered.length > count ? pagination('逐站缺漏下方分頁') : ''}`)}
+    ${collection.entries.length ? sources : ''}${editor ? `<details class="collection-tools"><summary>管理月份清單</summary><form class="month-form" method="post" action="/status/collection/month"><label>月份 <input name="month" pattern="20[0-9]{2}(0[1-9]|1[0-2])" inputmode="numeric" minlength="6" maxlength="6" size="8" placeholder="YYYYMM" required></label><button type="submit">建立</button></form><p class="note">輸入過去的月份，例如 202610。</p></details>` : ''}`,
     { nav: source === 'none' ? 'missing' : 'status', method, search },
   );
 }

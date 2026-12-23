@@ -1830,7 +1830,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
   const hero = `<section class="status-current" aria-labelledby="sw-heading">
     <h2 id="sw-heading">${latest}</h2>
     <p>流量組成${policy.latestProfileMonth ? '更新至 ' + monthLabel(policy.latestProfileMonth) : '尚無資料'}</p>
-    ${pauseReason ? `<p class="attention">${pauseReason}</p>` : ''}
+    ${pauseReason && (!noSites || paused || refused) ? `<p class="attention">${pauseReason}</p>` : ''}
     ${noSites ? '<p>尚未追蹤網站。<a href="/watch/">查看追蹤名單</a></p>' : ''}
   </section>`;
   const remaining = collection ? collection.total - collection.complete : 0;
@@ -2225,7 +2225,7 @@ ${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` 
   const listHeader = (title: string, id: string, shown: number, total = shown, extra = '') =>
     `<div class="manage-list-head"><h2>${title} <small>${total.toLocaleString('zh-TW')} 個</small></h2>
       ${shown ? tableSearch(id, '搜尋名稱或網域') : ''}${extra}</div>
-      <p class="watch-scope" role="status"><span>${total > shown ? `公開頁顯示前 ${shown} 個。搜尋範圍限於這 ${shown} 個網站。` : ''}</span><span data-table-count="${id}" data-total="${shown}"></span></p>`;
+      <p class="watch-scope" role="status"><span>${total > shown ? `公開頁顯示前 ${shown} 個。僅搜尋這些網站。` : ''}</span><span data-table-count="${id}" data-total="${shown}"></span></p>`;
   const feedback = flash
     ? notice(flash.startsWith('已') ? (skipped.length || flash.includes('略過') ? 'warn' : 'ok') : 'error', displayHtml(flash))
     : '';

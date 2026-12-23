@@ -324,8 +324,12 @@ export function collectionReportPage(
       actions: `<a href="/api/v1/rankings.csv?${html(csvParams.toString())}">下載報表 CSV</a><a href="/#${html(reportHash.toString())}">查看流量報表</a>`,
     },
     `${editor && query.saved ? notice('ok', `已儲存 ${html(query.saved)} 的優先級。`) : ''}${form}
-    ${data.entries.length ? gapLinks : ''}
-    <p class="results-line" role="status">符合條件 ${matches.length} 個網站${visible.length < matches.length ? `，公開頁顯示前 ${visible.length} 個` : ''}</p>
+    ${
+      data.entries.length
+        ? `${gapLinks}
+    <p class="results-line" role="status">符合條件 ${matches.length} 個網站${visible.length < matches.length ? `，公開頁顯示前 ${visible.length} 個` : ''}</p>`
+        : ''
+    }
     ${pages > 1 ? pager : ''}${table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 造訪`)}${numberHeader('prevSearchVisits', '搜尋S')}${numberHeader('prevAiVisits', 'AI')}<th class="l">缺漏</th>${editor ? '<th class="l">操作</th>' : ''}`, rows, !data.entries.length ? '這個月還沒有追蹤網站。<a href="/watch/">查看追蹤名單</a>' : `目前沒有符合條件的網站。<a href="/status/collection/?month=${month}&view=report&source=all&needs=report&exclude=">查看本月全部待補資料</a>`, editor ? 7 : 6, 'report-collection', { sortable: false, className: 'report-collection-table compact-list' })}${pages > 1 ? pager : ''}
     <p class="note report-back"><a href="${html(href({ view: 'collection', sort: 'updated-desc' }))}">查看收集進度與完整欄位缺漏</a></p>`,
     {

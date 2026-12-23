@@ -1913,3 +1913,14 @@
     padding-block: 0;
   }
 }
+
+:is(#collection-entries, #report-collection) .empty a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+@media (max-width: 640px) {
+  .js :is(#collection-entries, #report-collection) .empty a {
+    min-height: 40px;
+  }
+}

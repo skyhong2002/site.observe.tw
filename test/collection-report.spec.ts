@@ -185,6 +185,17 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 844 });
         expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
+        const minimum = await page
+          .locator('#report-collection :is(a,summary):visible')
+          .evaluateAll((links) => Math.min(...links.map((e) => e.getBoundingClientRect().height)));
+        expect(minimum).toBeGreaterThanOrEqual(width === 1280 ? 24 : 40);
+        if (width !== 1280)
+          expect(
+            await page
+              .locator('#report-collection tbody tr')
+              .first()
+              .evaluate((e) => e.getBoundingClientRect().height),
+          ).toBeLessThanOrEqual(96);
         if (width === 1280) {
           expect(await page.locator('#report-collection').evaluate((table) => table.scrollWidth <= table.parentElement!.clientWidth)).toBe(
             true,
