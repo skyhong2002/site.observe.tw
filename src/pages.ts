@@ -121,6 +121,15 @@ const SECTIONS: Array<[string, Array<[Exclude<Nav, null>, string, string]>]> = [
     ],
   ],
 ];
+const NOTICE_ICON = {
+  ok: '<path d="m5 12 4 4L19 6"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>',
+  warn: '<path d="M12 4 3 19h18L12 4ZM12 10v4M12 16.5v.01"/>',
+  error: '<circle cx="12" cy="12" r="9"/><path d="m9 9 6 6M15 9l-6 6"/>',
+};
+/** A message about what just happened or what a reader needs to know. `body` is HTML; errors are announced at once. */
+export const notice = (kind: keyof typeof NOTICE_ICON, body: string, attributes = '') =>
+  `<p class="flash is-${kind}" role="${kind === 'error' ? 'alert' : 'status'}"${attributes}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${NOTICE_ICON[kind]}</svg><span>${body}</span></p>`;
 export const pills = (label: string, links: Array<[string, string, boolean]>) =>
   `<nav class="subnav" aria-label="${label}">${links
     .map(([href, text, on]) => `<a href="${href}"${on ? ' aria-current="page"' : ''}>${text}</a>`)
@@ -162,7 +171,7 @@ export interface Masthead {
   breadcrumbs?: ReadonlyArray<readonly [label: string, href?: string]>;
 }
 
-export type SiteTab = 'overview' | 'similar' | 'edit' | 'manual';
+export type SiteTab = 'overview' | 'similar' | 'tech' | 'edit' | 'manual';
 /** The pages of one site an editor moves between: its data, its name and tags, and months entered by hand. */
 export const siteTabs = (domain: string, current: SiteTab, editor = true) =>
   pills(
@@ -171,12 +180,13 @@ export const siteTabs = (domain: string, current: SiteTab, editor = true) =>
       [
         ['overview', '', '流量資料', false],
         ['similar', 'similar/', '相似網站', false],
+        ['tech', '', '網站技術', false],
         ['edit', 'edit/', '名稱與標籤', true],
         ['manual', 'manual/', '人工補登', true],
       ] as const
     )
       .filter(([, , , editorOnly]) => editor || !editorOnly)
-      .map(([key, path, label]) => [`/site/${html(domain)}/${path}`, label, key === current]),
+      .map(([key, path, label]) => [key === 'tech' ? `/tech/${html(domain)}/` : `/site/${html(domain)}/${path}`, label, key === current]),
   );
 
 export function siteCrumbs(site: { domain: string; name: string }, leaf?: string): NonNullable<Masthead['breadcrumbs']> {
@@ -477,8 +487,11 @@ export const domainSearch = (value = '', button = '搜尋') =>
   `<div class="domain-search"><label class="search-field">${searchIcon}<input type="search" name="q" value="${html(value)}" aria-label="搜尋網站名稱或網域" placeholder="搜尋網站名稱或網域" autocomplete="off" maxlength="500"></label><button type="submit">${html(button)}</button></div>`;
 export const unupdatedFilter = (checked = false, submitOnChange = false) =>
   `<label class="unupdated-filter" title="所選月份的「最新更新」欄為空白"><input type="checkbox" name="unupdated" value="1"${checked ? ' checked' : ''}${submitOnChange ? ' onchange="this.form.requestSubmit()"' : ''}> 尚未更新</label>`;
-const tagLinks = (topics: string[], href: (t: string) => string) =>
-  `<span class="tags" title="${html(topics.join('、'))}">${topics.map((t) => `<a class="tag" href="${href(t)}">${html(t)}</a>`).join('')}</span>`;
+/** Table cells pass `most`: a desktop row then shows that many and counts the rest; phones, with room to wrap, show all. */
+const tagLinks = (topics: string[], href: (t: string) => string, most = topics.length) =>
+  `<span class="tags" title="${html(topics.join('、'))}">${topics
+    .map((t, i) => `<a class="tag${i >= most ? ' over' : ''}" href="${href(t)}">${html(t)}</a>`)
+    .join('')}${topics.length > most ? `<span class="tag-rest">+${topics.length - most}</span>` : ''}</span>`;
 /** Name and domain on one line; the domain is left out when it is the name. */
 /** A hue from the domain, so sites without an icon get their own colour on the letter tile rather than all looking alike. */
 const tileHue = (domain: string) => [...domain].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
@@ -698,7 +711,7 @@ export function rankingPage(
         `<tr><td class="rank">${s.rank ?? '—'}</td>${siteCell(s.domain, s.name, '', true)}${sortCell(
           'l wide bare more',
           s.topics.join('、'),
-          tagLinks(s.topics, (t) => `/#topic=${encodeURIComponent(t)}`),
+          tagLinks(s.topics, (t) => `/#topic=${encodeURIComponent(t)}`, 3),
         )}
 ${taiwanVisitsCell(s)}${volCell(s.visits)}${sourced ? visitsSourceCell(s.visitsSource) : ''}${sortCell('num', s.growth, signed(s.growth))}<td class="num more">${s.prevRank ?? ''}</td>
 ${shareCols.map((c) => shareCell(s, c).replace('<td class="num"', '<td class="num more"')).join('')}</tr>`,
@@ -780,7 +793,7 @@ export function topicsPage(data: TopicOverview, topic?: string) {
     const memberRows = limitRows(members)
       .map(
         (s) =>
-          `<tr>${siteCell(s.domain, s.name)}${sortCell('l', s.topics.join('、'), tagLinks(s.topics, topicHref)).replace(
+          `<tr>${siteCell(s.domain, s.name)}${sortCell('l', s.topics.join('、'), tagLinks(s.topics, topicHref, 3)).replace(
             'class="l"',
             'class="l wide bare"',
           )}<td class="num">${s.months}</td>${volCell(s.visits, '—')}${volCell(s.visits !== null && s.months ? s.visits / s.months : null, '—')}<td class="num">${total > 0 && s.visits !== null ? pct(s.visits / total) : '—'}</td><td class="num">${pct(s.searchShare, 2) || '—'}</td><td class="num">${pct(s.aiShare, 2) || '—'}</td></tr>`,
@@ -1590,7 +1603,7 @@ export function sitePage(
       tabs: siteTabs(site.domain, 'overview', canEdit),
       breadcrumbs: siteCrumbs(site),
     },
-    `${expediteNotice ? `<p class="flash" role="status">${expediteNotice}</p>` : ''}${hero}${stats}${jump}
+    `${expediteNotice ? notice(expedite?.notice === 'unavailable' ? 'warn' : 'ok', expediteNotice) : ''}${hero}${stats}${jump}
 ${composition}
 ${breakdowns}
 ${desktop}
@@ -2097,7 +2110,7 @@ export function watchPage({
   const rowHtml = (w: WatchRow, removable: boolean) => {
     const { topics = [], name } = topicsByDomain.get(w.domain) ?? {};
     return `<tr>${siteCell(w.domain, name || w.domain, '', true)}
-${sortCell('l wide bare', topics.join('、'), topics.length ? tagLinks(topics, (tag) => `/#topic=${encodeURIComponent(tag)}`) : '')}
+${sortCell('l wide bare', topics.join('、'), topics.length ? tagLinks(topics, (tag) => `/#topic=${encodeURIComponent(tag)}`, 3) : '')}
 ${sortCell('num', w.latestVisits, w.latestMonth ? `${vol(w.latestVisits === null ? null : w.latestVisits / 1e6)} <span class="muted">${monthLabel(w.latestMonth)}</span>` : '')}
 ${sortCell('l', w.lastSuccessAt?.toISOString() ?? null, state(w))}${sortCell('l more', w.requestedAt.toISOString(), `<span class="site-domain">${tw(w.requestedAt.toISOString())}</span>`)}${editor ? `<td class="l wide more"><span class="radar">${html(w.addedBy)}</span></td>` : ''}
 <td class="wide bare more">${removable ? `<form class="inline" method="post" action="/watch/remove" onsubmit="return confirm('停止追蹤 ${displayHtml(w.domain)}？')"><input type="hidden" name="domain" value="${html(w.domain)}"><button type="submit" class="quiet" aria-label="停止追蹤 ${html(w.domain)}">移除</button></form>` : ''}</td></tr>`;

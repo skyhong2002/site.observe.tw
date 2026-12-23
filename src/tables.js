@@ -5,6 +5,7 @@
    (data-table-filter) leave out the rows that do not match. */
 (() => {
   const tables = new Map();
+  const phone = matchMedia('(max-width: 640px)');
   let frame = 0;
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(update);
@@ -117,12 +118,6 @@
     shell.before(box);
   }
   function refresh() {
-    for (const tags of document.querySelectorAll('td .tags:not([tabindex])')) {
-      if (tags.closest('.tech-list')) continue;
-      tags.tabIndex = 0;
-      tags.setAttribute('role', 'group');
-      tags.setAttribute('aria-label', '標籤，可左右捲動');
-    }
     for (const table of document.querySelectorAll('.scroll > table')) {
       if (!table.tHead) continue;
       if (tables.has(table)) {
@@ -167,7 +162,7 @@
         sortable(table, headers);
         if (labels) stackSort(shell, headers);
         paged(table, shell);
-      }
+      } else if (labels && phone.matches) paged(table, shell);
       scroller.addEventListener('scroll', schedule, { passive: true });
       resize.observe(table);
       tables.set(table, { scroller, shell, head, pin, hint });
@@ -229,10 +224,10 @@
     });
     paint();
   }
-  // Tables start with PAGE rows. 「瀏覽更多」 adds the next PAGE and from then on
+  // Tables start with their first rows: 50 on a desktop, 20 on a phone, or data-phone-rows there. 「瀏覽更多」 adds as many again and from then on
   // rows keep coming while scrolling down. Rows a filter leaves out carry
-  // data-out; sorting or filtering starts again from the first PAGE rows.
-  const PAGE = 50;
+  // data-out; sorting or filtering starts again from the first rows.
+  const firstRows = (table) => (phone.matches ? Number(table.dataset.phoneRows) || 20 : 50);
   const pages = new Map();
   const nearEnd = new IntersectionObserver(
     (entries) => {
@@ -248,7 +243,7 @@
     bar.className = 'table-more';
     bar.innerHTML = '<span role="status"></span><button type="button">瀏覽更多</button>';
     shell.after(bar);
-    const p = { limit: PAGE, endless: false, bar };
+    const p = { size: firstRows(table), limit: firstRows(table), endless: false, bar };
     pages.set(table, p);
     bar.querySelector('button').addEventListener('click', () => {
       p.endless = true;
@@ -269,7 +264,7 @@
       if (!out) matched++;
     }
     const shown = Math.min(p.limit, matched);
-    p.bar.hidden = matched <= PAGE;
+    p.bar.hidden = matched <= p.size;
     p.bar.firstChild.textContent = `已顯示 ${shown.toLocaleString('zh-TW')}／${matched.toLocaleString('zh-TW')} 列`;
     p.bar.lastChild.hidden = p.endless || shown >= matched;
     // Observing again reports at once whether the end is still in view.
@@ -279,13 +274,13 @@
     return matched;
   }
   function grow(table) {
-    pages.get(table).limit += PAGE;
+    pages.get(table).limit += pages.get(table).size;
     showRows(table);
   }
   function restart(table) {
     const p = pages.get(table);
     if (!p) return null;
-    p.limit = PAGE;
+    p.limit = p.size;
     p.endless = false;
     return showRows(table);
   }

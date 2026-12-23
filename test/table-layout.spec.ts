@@ -256,6 +256,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.getByRole('navigation', { name: '逐站缺漏上方分頁' }).getByRole('link', { name: '下一頁' }).click();
       expect(new URL(page.url()).searchParams.get('priority')).toBe('2');
       expect(new URL(page.url()).searchParams.get('sort')).toBe('updated-desc');
+      // A phone starts with 20 rows; the rest of the page is one tap away.
+      expect(await page.locator('#collection-entries tbody tr:visible').count()).toBe(20);
+      await page.locator('.table-more:visible button').click();
       expect(await page.locator('#collection-entries tbody tr:visible').count()).toBe(21);
       expect(await page.locator('.priority-form [name=page]').first().inputValue()).toBe('2');
       await page.locator('.manage-filter summary').click();
