@@ -1924,3 +1924,23 @@
     min-height: 40px;
   }
 }
+/* How fresh each source is, under the month the traffic reaches. */
+.status-fresh {
+  display: grid;
+  gap: 8px;
+  max-width: 320px;
+  margin: 16px 0 0;
+  font-size: 14px;
+}
+.status-fresh > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.status-fresh dt {
+  color: var(--muted);
+}
+.status-fresh dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}

@@ -307,7 +307,7 @@ const detectionRows = (r: TechRecord) =>
     .sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category) || a.name.localeCompare(b.name))
     .map(
       (d) =>
-        `<tr><td class="l" data-v="${html(d.name)}">${techChip({ id: d.id, name: d.name })}</td><td class="l" data-v="${CATEGORIES.indexOf(d.category)}">${CATEGORY_LABEL[d.category] ?? html(d.category)}</td><td class="l">${d.version === 'unknown' ? '<span class="muted">不明</span>' : html(d.version)}</td>${sortCell('num', d.confidence, `${Math.round(d.confidence * 100)}%`)}<td class="l wide prose-cell">${tableDescription(
+        `<tr><td class="l" data-v="${html(d.name)}">${techChip({ id: d.id, name: d.name })}</td><td class="l" data-v="${CATEGORIES.indexOf(d.category)}">${CATEGORY_LABEL[d.category] ?? html(d.category)}</td><td class="l">${d.version === 'unknown' ? '<span class="muted">不明</span>' : html(d.version)}</td>${sortCell('num', d.confidence, `${Math.round(d.confidence * 100)}%`)}<td class="l wide more prose-cell">${tableDescription(
           d.evidence.map((e) => (e.kind === 'generator' ? `meta generator：${e.value}` : (EVIDENCE_LABEL[e.value] ?? e.value))).join('、'),
         )}</td></tr>`,
     )
@@ -412,7 +412,7 @@ export function techSection(domain: string, record: TechRecord | null, manual: M
   if (!record)
     return section(
       '網站技術',
-      `${manualList}<p class="note">來源：此站首頁掃描，使用 Similarweb 額度：否。首頁還沒檢查過，排程輪到時會檢查。<a href="/tech/${html(domain)}/">技術頁</a></p>`,
+      `${manualList}<p class="note">還沒檢查過這個網站的首頁，排程輪到時會檢查。<a href="/tech/${html(domain)}/">技術頁</a></p>`,
       ' id="tech"',
     );
   const byCategory = CATEGORIES.map((k) => [k, record.detections.filter((d) => d.category === k)] as const).filter(
@@ -423,7 +423,7 @@ export function techSection(domain: string, record: TechRecord | null, manual: M
     : `<p class="body">${record.observedAt ? '首頁沒有清單內任何技術的痕跡（未辨識）。' : `還沒有成功讀到首頁（${ERROR_LABEL[record.errorCode as TechErrorCode] ?? STATUS_LABEL[record.status]}）。`}</p>`;
   return section(
     '網站技術',
-    `${list}${manualList}<p class="note">來源：此站首頁掃描，使用 Similarweb 額度：否。${record.observedAt ? `${twDate(record.observedAt)} 從首頁偵測${record.origin === 'blog' ? '（blog.observe.tw 的結果）' : ''}。` : ''}<a href="/tech/${html(domain)}/">版本、依據與檢查紀錄</a></p>`,
+    `${list}${manualList}<p class="note">${record.observedAt ? `${twDate(record.observedAt)} 從首頁偵測${record.origin === 'blog' ? '（blog.observe.tw 的結果）' : ''}。` : ''}<a href="/tech/${html(domain)}/">版本、依據與檢查紀錄</a></p>`,
     ' id="tech"',
   );
 }

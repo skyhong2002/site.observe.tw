@@ -1223,6 +1223,7 @@ export function buildApp(
         from,
         await loadCollectionReport(pool, collection, from),
         { ...request.query, q: search },
+        !!editor,
       );
     }
     return collectionPage(

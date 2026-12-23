@@ -176,7 +176,7 @@ export const ENDPOINTS: Endpoint[] = [
     path: '/api/v1/history',
     summary: '網站的歷史造訪量',
     detail:
-      '首頁就是讀這一份資料。每個網站、每個月是一個九格陣列，欄位意義見 fields。非管理員依 month、topic、exclude、source、q 選取最多 30 個網站，回傳這些網站的歷史資料。已登入管理員則回傳所有網站；回應不可共用快取。',
+      '首頁就是讀這一份資料。每個網站、每個月是一個九格陣列，欄位意義見 fields。非管理員依 month、from、topic、exclude、source、q 選取最多 30 個網站，回傳這些網站的歷史資料。已登入管理員則回傳所有網站；回應不可共用快取。',
     params: RANKING_PARAMS,
     example: '/api/v1/history',
     type: 'application/json',
@@ -195,6 +195,12 @@ export const ENDPOINTS: Endpoint[] = [
         desc: '每月陣列的欄位：造訪量、搜尋S、AI（百萬次）、台灣占比、來源（0 Similarweb、1 試算表、2 平台補登、3 可信社群）、排名採用的台灣占比、其依據（0 實測、1 編輯者 1/N、2 較早月份、3 上限）、上限、是否因超過上限而改用上限（1 是）',
       },
       { name: 'topics', type: 'string[]', desc: '所有用到的標籤' },
+      { name: 'total', type: 'integer', desc: '僅非管理員：符合條件的網站總數，sites 最多列出其中 30 個' },
+      {
+        name: 'listed.<domain>',
+        type: 'object',
+        desc: '僅非管理員：month 相對 from 的 rank、taiwanVisits、taiwanSearchVisits、taiwanAiVisits（百萬次）與 growth（台灣造訪變化），以原始值計算後才取兩位有效數字',
+      },
       { name: 'sources', type: 'object[]', desc: '各追蹤來源的網域數（tag、blog、manual）' },
       { name: 'sites', type: 'object', desc: '以網域為鍵' },
       { name: 'sites.<domain>.name', type: 'string' },

@@ -1829,9 +1829,18 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
   const latest = policy.latestMonth ? `流量更新至 ${monthLabel(policy.latestMonth)}` : '還沒有流量資料';
   const hero = `<section class="status-current" aria-labelledby="sw-heading">
     <h2 id="sw-heading">${latest}</h2>
-    <p>流量組成${policy.latestProfileMonth ? '更新至 ' + monthLabel(policy.latestProfileMonth) : '尚無資料'}</p>
     ${pauseReason && (!noSites || paused || refused) ? `<p class="attention">${pauseReason}</p>` : ''}
     ${noSites ? '<p>尚未追蹤網站。<a href="/watch/">查看追蹤名單</a></p>' : ''}
+    <dl class="status-fresh">${(
+      [
+        ['流量組成', policy.latestProfileMonth ? monthLabel(policy.latestProfileMonth) : null],
+        ['Chrome 台灣熱門度', activity.chromeUxReport.latestMonth ? monthLabel(activity.chromeUxReport.latestMonth) : null],
+        ['Cloudflare Radar', activity.cloudflareRadar.lastRunAt ? twDate(activity.cloudflareRadar.lastRunAt) : null],
+        ['網站技術', activity.websiteTechnology.lastRunAt ? twDate(activity.websiteTechnology.lastRunAt) : null],
+      ] as const
+    )
+      .map(([label, at]) => `<div><dt>${label}</dt><dd>${at ?? '尚無資料'}</dd></div>`)
+      .join('')}</dl>
   </section>`;
   const remaining = collection ? collection.total - collection.complete : 0;
   const progress = collection?.total
@@ -1840,7 +1849,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       <div class="status-progress-number"><strong>${collection.complete.toLocaleString('en-US')}</strong><span> / ${collection.total.toLocaleString('en-US')} 站完整</span><b>${Math.floor((collection.complete / collection.total) * 100)}%</b></div>
       <progress max="${collection.total}" value="${collection.complete}" aria-label="${monthLabel(collection.month)} 完整網域">${collection.complete} / ${collection.total}</progress>
       <div class="status-next"><span>依近 24 小時進度估算</span><strong>${!remaining ? '已全部完成' : status.throughput?.conditionalCompletionAt && !paused && !offline && !needsReview && !refused ? tw(status.throughput.conditionalCompletionAt) + ' 完成' : '暫時無法估算完成時間'}</strong></div>
-      ${remaining ? `<div class="status-links"><a class="manage-action" href="${collectionHref}&state=missing">查看還缺資料的 ${remaining} 站 ${icon('arrow')}</a><a href="${collectionHref}&state=all&source=none">查看待補資料</a></div>` : ''}
+      ${remaining ? `<div class="status-links"><a class="manage-action" href="${collectionHref}&state=missing">查看還不完整的 ${remaining} 站 ${icon('arrow')}</a></div>` : ''}
     </section>`
     : `<section><h2>${collection ? monthLabel(collection.month) + ' 尚無收集對象' : '未啟用按月收集'}</h2><p class="status-caption">目前沒有可估算的完成時間。</p><a href="${collectionHref}">查看月份收集 ${icon('arrow')}</a></section>`;
   const counts = `<dl class="status-counts"><div><dt>近 24 小時已存</dt><dd>${saved24}</dd></div><div><dt>拒絕</dt><dd${refused24 ? ' class="down"' : ''}>${refused24}</dd></div><div><dt title="錯誤或未取得有效資料，不含拒絕">其他失敗</dt><dd>${errors24}</dd></div><div><dt title="已預留，但尚未確認有效回應">待確認</dt><dd>${pending24}</dd></div></dl>`;
@@ -2327,9 +2336,9 @@ ${sortCell('num', c.votes, `${c.votes} 站`)}${sortCell(
   c.avgGrade,
   `<span class="grade" title="平均 ${(c.avgGrade * 100).toFixed(0)}%，最高 ${(c.bestGrade * 100).toFixed(0)}%"><i style="width:${Math.round(c.avgGrade * 100)}%"></i></span> ${(c.avgGrade * 100).toFixed(0)}%`,
 )}${volCell(c.totalVisits === null ? null : c.totalVisits / 1e6, '—')}
-${sortCell('l', c.clue ? 1 : 0, clueBadge(c.clue))}<td class="l">${c.category ? html(categoryLabel(c.category)) : ''}</td>
+${sortCell('l more', c.clue ? 1 : 0, clueBadge(c.clue))}<td class="l more">${c.category ? html(categoryLabel(c.category)) : ''}</td>
 ${sortCell('l wide bare', tags.join('、'), tags.length ? tagLinks(tags, (tag) => `/tag/?topic=${encodeURIComponent(tag)}`, 3) : '')}
-<td class="l wide"><span class="logos sm">${c.listedBy
+<td class="l wide more"><span class="logos sm">${c.listedBy
       .filter((d) => tracked.has(d))
       .map((d) => logoChip(d))
       .join('')}</span></td>${editor ? `<td class="wide bare">${add}</td>` : ''}</tr>`;
