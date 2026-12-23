@@ -1463,11 +1463,13 @@ describe.skipIf(!url)('with a database', () => {
     expect(updated('.watch-form [name="note"], .watch-form textarea, .watch-form select')).toHaveLength(0);
     const labelsFor = (domain: string) =>
       updated('tr')
-        .filter((_, tr) => updated(tr).find('.site-name').text() === domain)
+        .filter((_, tr) => updated(tr).find('.site-name').attr('href') === `/site/${domain}/`)
         .find('.tag')
         .map((_, a) => updated(a).text())
         .get();
     expect(labelsFor('x.com.tw')).toEqual(['其他', '新聞媒體', '科技']);
+    expect(updated('a.site-name[href="/site/y.com.tw/"]').text()).toBe('Existing name');
+    expect(updated('#manual-watches .site-domain').text()).toContain('y.com.tw');
     expect(labelsFor('y.com.tw')).toEqual(['科技', '新聞媒體']);
     expect(updated('tbody').text()).not.toContain('吉進要的');
     expect(await rows(pool, "SELECT name FROM site_metadata WHERE domain = 'y.com.tw'")).toEqual([{ name: 'Existing name' }]);
