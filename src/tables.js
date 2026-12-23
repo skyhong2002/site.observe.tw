@@ -56,6 +56,56 @@
       }
     }
   }
+  /** On phones a .stack table shows each row as a list entry; every value then carries its column's heading. */
+  function labelRows(table, { labels, lead, hasRank, width }) {
+    if (!labels) return;
+    for (const row of table.tBodies[0]?.rows ?? []) {
+      if (row.cells.length !== width || row.dataset.labelled) continue;
+      row.dataset.labelled = 'true';
+      labels.forEach((text, i) => {
+        const cell = row.cells[i];
+        if (text) cell.dataset.label = text;
+        if (!cell.textContent.trim() && !cell.querySelector('img, svg, input, button, .favicon')) cell.classList.add('no-value');
+      });
+      if (hasRank) row.cells[lead].querySelector('.table-lead-box').dataset.rank = row.cells[0].textContent.trim();
+      if (hasRank) row.cells[lead].dataset.rank = 'true';
+    }
+  }
+  /** The hidden headings' sorting, as one select above the list. */
+  function stackSort(shell, headers) {
+    const choices = headers.map((th, i) => ({ th, i, button: th.querySelector('button') })).filter((c) => c.button);
+    if (!choices.length) return;
+    const label = (th) => (th.querySelector('button').firstChild?.textContent ?? '').trim();
+    const box = document.createElement('div');
+    box.className = 'stack-sort';
+    box.innerHTML = '<label class="select-field"><span>排序</span><select></select></label>';
+    const select = box.querySelector('select');
+    for (const { th, i } of choices) {
+      const text = label(th) === '#' ? '名次' : label(th);
+      const [first, second] = th.classList.contains('num') ? ['descending', 'ascending'] : ['ascending', 'descending'];
+      for (const direction of [first, second]) {
+        const words = th.classList.contains('num')
+          ? { descending: '高到低', ascending: '低到高' }
+          : { ascending: '順序', descending: '反序' };
+        select.add(new Option(`${text}：${words[direction]}`, `${i}:${direction}`));
+      }
+    }
+    // Lists in the page's own order (by relevance, by time) say so until a reader sorts them.
+    if (!choices.some((c) => c.th.getAttribute('aria-sort') !== 'none')) select.add(new Option('預設順序', ''), 0);
+    const sync = () => {
+      const on = choices.find((c) => ['ascending', 'descending'].includes(c.th.getAttribute('aria-sort')));
+      select.value = on ? `${on.i}:${on.th.getAttribute('aria-sort')}` : '';
+    };
+    select.addEventListener('change', () => {
+      if (!select.value) return sync();
+      const [index, direction] = select.value.split(':');
+      const th = headers[Number(index)];
+      for (let n = 0; n < 2 && th.getAttribute('aria-sort') !== direction; n++) th.querySelector('button').click();
+    });
+    shell.closest('section, main')?.addEventListener('click', (e) => e.target.closest?.('th button') && sync());
+    sync();
+    shell.before(box);
+  }
   function refresh() {
     for (const tags of document.querySelectorAll('td .tags:not([tabindex])')) {
       if (tags.closest('.tech-list')) continue;
@@ -67,6 +117,7 @@
       if (!table.tHead) continue;
       if (tables.has(table)) {
         pinRows(table, tables.get(table).pin);
+        labelRows(table, tables.get(table).pin);
         continue;
       }
       const scroller = table.parentElement;
@@ -95,11 +146,16 @@
       const lead = table.dataset.pin === 'none' ? -1 : headers.findIndex((cell) => cell.classList.contains('l'));
       const hasRank = lead === 1 && !!table.tBodies[0]?.rows[0]?.cells[0]?.classList.contains('rank');
       if (hasRank) table.classList.add('with-rank');
-      const pin = { lead, hasRank, width: headers.length };
+      const labels = table.classList.contains('stack')
+        ? headers.map((cell) => (cell.dataset.short ?? cell.textContent).replace(/[↕↑↓▲▼]/g, '').trim())
+        : null;
+      const pin = { lead, hasRank, width: headers.length, labels };
       pinRows(table, pin);
+      labelRows(table, pin);
       for (const cell of headers) cell.scope = 'col';
       if (table.hasAttribute('data-sortable')) {
         sortable(table, headers);
+        if (labels) stackSort(shell, headers);
         paged(table, shell);
       }
       scroller.addEventListener('scroll', schedule, { passive: true });

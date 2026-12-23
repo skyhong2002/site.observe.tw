@@ -151,8 +151,10 @@ export interface Masthead {
   title: string;
   /** One line on what the page is for (HTML). */
   dek?: string;
-  /** Links beside the title, such as edit or download. */
+  /** What a reader does with this page, beside the title: edit, download. */
   actions?: string;
+  /** This page's data as JSON (an escaped href), linked beside the method note for developers. */
+  json?: string;
   /** Filters under the title, in one row. */
   toolbar?: string;
   /** Tabs under the title; defaults to the page's section. */
@@ -198,7 +200,7 @@ function breadcrumbs(nav: Nav, crumbs?: Masthead['breadcrumbs']) {
 const navLink = (nav: Nav, [key, href, label]: [Nav, string, string]) =>
   `<a href="${href}"${key && key === nav ? ' class="on" aria-current="page"' : ''}>${label}</a>`;
 /** The note under every page title, pointing at the method note above the footer. */
-export const METHOD_LINK = '<a class="method-link" href="#method">本頁的資料來源與計算方式 <span aria-hidden="true">ⓘ</span></a>';
+export const METHOD_LINK = '<a class="method-link" href="#method">資料來源與算法</a>';
 
 const HEADER_SCRIPT = `<script>
 (() => {
@@ -261,10 +263,10 @@ export const TRAFFIC_METHOD = `<p>流量是 Similarweb 對整個網域的每月�
 /** One part of a page's method note, titled after the section of the page it explains. */
 export const methodPart = (title: string, inner: string) => `<h3>${title}</h3>${inner}`;
 
-export function siteFooter(nav: Nav = null, method = '') {
-  return `<div class="wrap"><details class="method" id="method"><summary>資料來源與計算方式</summary>
+export function siteFooter(nav: Nav = null, method = '', json = '') {
+  return `<div class="wrap"><div class="page-foot"><details class="method" id="method"><summary>資料來源與計算方式</summary>
 ${method || TRAFFIC_METHOD}
-</details></div>
+</details>${json ? `<a class="data-link" href="${json}">JSON 格式</a>` : ''}</div></div>
 <footer class="site-footer"><div class="wrap"><div class="footer-main"><div class="footer-about"><a class="brand" href="/">${BRAND}</a><p>台灣網站每月的 Similarweb 造訪估算、搜尋與 AI 導流，以及 Cloudflare Radar 與 Chrome UX Report 熱門度。</p></div><nav class="footer-nav" aria-label="其他頁面">${FOOTER_NAV.filter(
     ([title]) => title !== '管理' || !limitedTraffic(),
   )
@@ -387,7 +389,7 @@ ${siteHeader(nav, search)}
     head.actions ? `<div class="page-actions">${head.actions}</div>` : ''
   }</div>${head.tabs ?? sectionTabs(nav)}${head.toolbar ? `<div class="toolbar">${head.toolbar}</div>` : ''}
 ${body}</main>
-${siteFooter(nav, method)}
+${siteFooter(nav, method, head.json)}
 ${tips ? TIP_SCRIPT : ''}${SITE_CARD_SCRIPT}</body></html>`;
 }
 
@@ -403,9 +405,19 @@ export const table = (
   empty: string,
   cols: number,
   id = '',
-  { sortable = true, pin = true, className = '' }: { sortable?: boolean; pin?: boolean; className?: string } = {},
+  {
+    sortable = true,
+    pin = true,
+    className = '',
+    stack = cols > 2,
+  }: {
+    sortable?: boolean;
+    pin?: boolean;
+    className?: string;
+    /** On phones, show each row as a list entry instead of scrolling sideways. */ stack?: boolean;
+  } = {},
 ) =>
-  `<div class="scroll"><table${sortable ? ' data-sortable' : ''}${pin ? '' : ' data-pin="none"'}${className ? ` class="${html(className)}"` : ''}${id ? ` id="${id}"` : ''}><thead><tr>${head}</tr></thead><tbody>${
+  `<div class="scroll"><table${sortable ? ' data-sortable' : ''}${pin ? '' : ' data-pin="none"'}${stack || className ? ` class="${html([stack ? 'stack' : '', className].filter(Boolean).join(' '))}"` : ''}${id ? ` id="${id}"` : ''}><thead><tr>${head}</tr></thead><tbody>${
     rows || `<tr><td colspan="${cols}" class="l empty">${empty}</td></tr>`
   }</tbody></table></div>`;
 export interface Chip {
@@ -1450,7 +1462,8 @@ export function sitePage(
     {
       title: site.name,
       dek: `${favicon(site.domain, site.name)}<a href="https://${html(site.domain)}/" rel="noopener">${displayHtml(site.domain)} ↗</a>${topics.length ? tagLinks(topics, (topic) => `/#topic=${encodeURIComponent(topic)}&hl=${encodeURIComponent(site.domain)}`) : ''}`,
-      actions: `${expediteButton}${canEdit ? '' : `<a href="/auth/google?next=${encodeURIComponent(`/site/${site.domain}/`)}">登入編輯</a>`}<a href="/api/v1/sites/${html(site.domain)}">JSON</a>`,
+      actions: `${expediteButton}${canEdit ? '' : `<a href="/auth/google?next=${encodeURIComponent(`/site/${site.domain}/`)}">登入編輯</a>`}`,
+      json: `/api/v1/sites/${html(site.domain)}`,
       tabs: siteTabs(site.domain, 'overview', canEdit),
       breadcrumbs: siteCrumbs(site),
     },
