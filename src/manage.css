@@ -1953,3 +1953,60 @@
     max-width: none;
   }
 }
+
+.status-find {
+  margin-block: 12px;
+}
+.status-find .domain-search {
+  width: 100%;
+  max-width: 420px;
+}
+.status-find .search-field {
+  min-width: 0;
+  flex: 1;
+}
+.watch-add summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--accent);
+  padding-block: 8px;
+}
+@media (min-width: 641px) {
+  .watch-add[open] > summary {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .status-find :is(input, button),
+  .watch-add summary {
+    min-height: 40px;
+    font-size: 16px;
+  }
+  .candidate-list .manage-list-head,
+  .block:has(#manual-watches, #source-watches) .manage-list-head {
+    margin-bottom: 6px;
+  }
+  .candidate-list .manage-list-head h2,
+  .block:has(#manual-watches, #source-watches) .manage-list-head h2 {
+    width: auto;
+    font-size: 17px;
+  }
+  .candidate-list .manage-list-head .search-field,
+  .block:has(#manual-watches, #source-watches) .manage-list-head .search-field {
+    flex: 1 1 155px;
+    min-width: 0;
+  }
+  .candidate-list .note {
+    margin-block: 6px;
+  }
+  .js #candidates tbody tr:not(.expanded) {
+    padding-block: 6px;
+    gap: 6px;
+  }
+  .js #candidates tbody tr:not(.expanded) .table-lead {
+    margin: 0;
+  }
+  .js #candidates .candidate-watch {
+    gap: 8px;
+  }
+}
