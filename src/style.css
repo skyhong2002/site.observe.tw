@@ -2901,6 +2901,14 @@ svg .cross {
   main.wrap {
     padding-top: 16px;
   }
+  .page-head .dek .sep:has(+ .method-link) {
+    display: none;
+  }
+  .page-head .dek .method-link {
+    display: block;
+    width: fit-content;
+    padding: 4px 0;
+  }
   .mobile-filter-drawer > summary {
     display: flex;
     align-items: center;
@@ -3750,7 +3758,7 @@ a.tag,
 a.tag:hover,
 .chips a:hover,
 .cloud a:hover {
-  color: #fff;
+  color: var(--ink);
   text-decoration: none;
 }
 

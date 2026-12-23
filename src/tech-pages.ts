@@ -242,7 +242,7 @@ export function techPage(o: TechOverview, view?: unknown) {
   ]
     .filter(Boolean)
     .join(' · ');
-  const filters = `<details class="tech-refine"><summary>篩選網站與技術${filterSummary ? ' · ' + html(filterSummary) : ''}</summary><div class="tech-filters"><div><span class="tech-filter-label">網站來源</span>${sourceChips}</div>${!chosen ? `<div><span class="tech-filter-label">技術類別</span>${categoryChips}</div>` : ''}${showingSites ? `<div><span class="tech-filter-label">檢查結果</span>${statusChips}</div>` : ''}</div></details>`;
+  const filters = `<details class="tech-refine" data-wide-open open><summary>篩選網站與技術${filterSummary ? ' · ' + html(filterSummary) : ''}</summary><div class="tech-filters"><div><span class="tech-filter-label">網站來源</span>${sourceChips}</div>${!chosen ? `<div><span class="tech-filter-label">技術類別</span>${categoryChips}</div>` : ''}${showingSites ? `<div><span class="tech-filter-label">檢查結果</span>${statusChips}</div>` : ''}</div></details>`;
   const heading = chosen ? `用 ${chosen.name} 的網站` : showingSites ? '所有網站的技術' : '網站技術';
   const navigation = pills('技術導覽', [
     [browseLink, '技術總覽', !showingSites],

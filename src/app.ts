@@ -927,7 +927,7 @@ export function buildApp(
       return reply
         .code(400)
         .type('text/html')
-        .send(manualTechPage(domain, (await loadManualTech(pool, [domain])).get(domain) ?? [], error.message));
+        .send(manualTechPage(domain, (await loadManualTech(pool, [domain])).get(domain) ?? [], error.message, request.body));
     }
   });
   app.post<{ Params: { domain: string } }>('/tech/:domain/check', async (request, reply) => {

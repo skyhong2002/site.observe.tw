@@ -93,8 +93,10 @@ export async function saveManualTech(pool: Pool, domain: string, by: string, bod
     conn.release();
   }
 }
-export function manualTechPage(domain: string, records: ManualTech[], error = '') {
+/** `draft` is a refused form, shown again as it was sent. */
+export function manualTechPage(domain: string, records: ManualTech[], error = '', draft: Record<string, unknown> = {}) {
   const first = records[0];
+  const typed = (key: string, saved: string) => (typeof draft[key] === 'string' ? (draft[key] as string).slice(0, 8000) : saved);
   return layout(
     `${domain} 技術補登`,
     {
@@ -103,7 +105,7 @@ export function manualTechPage(domain: string, records: ManualTech[], error = ''
       dek: `為 ${html(domain)} 記錄有公開佐證的技術，與首頁自動掃描分開保存。`,
       actions: `<a href="/tech/${html(domain)}/">返回技術資料</a>`,
     },
-    `${error ? `<p class="flash" role="alert">${html(error)} 請核對已儲存的內容後重新填寫。</p>` : ''}
+    `${error ? `<p class="flash" role="alert">${html(error)} 填寫的內容還在，修正後再儲存。</p>` : ''}
 <form method="post" class="tech-manual">
 <section class="tech-products">
   <h2>選擇技術</h2>
@@ -115,10 +117,10 @@ export function manualTechPage(domain: string, records: ManualTech[], error = ''
 <section>
   <h2>人工確認紀錄</h2>
   <div class="field"><label for="products">技術代碼 <span role="status" data-product-count></span></label>
-  <textarea name="products" id="products" rows="4" required placeholder="例如 wordpress">${records.map((r) => html(r.id)).join('\n')}</textarea>
+  <textarea name="products" id="products" rows="4" required placeholder="例如 wordpress">${html(typed('products', records.map((r) => r.id).join('\n')))}</textarea>
   <small><span data-choose-help hidden>點選清單可加入或移除，</span>可直接貼上代碼。每行一個，最多 100 項。</small></div>
-  <div class="field"><label for="tech-source">公開佐證網址</label><input id="tech-source" name="sourceUrl" type="url" required value="${html(first?.sourceUrl ?? '')}" placeholder="https://example.com/about/"><small>限公開 HTTPS 網址，請移除帳密、查詢參數與片段。</small></div>
-  <div class="field"><label for="observed">觀察日期</label><input id="observed" type="date" name="observedAt" required min="2000-01-01" max="${new Date().toISOString().slice(0, 10)}" value="${html(first?.observedAt.slice(0, 10) ?? new Date().toISOString().slice(0, 10))}"></div>
+  <div class="field"><label for="tech-source">公開佐證網址</label><input id="tech-source" name="sourceUrl" type="url" required value="${html(typed('sourceUrl', first?.sourceUrl ?? ''))}" placeholder="https://example.com/about/"><small>限公開 HTTPS 網址，請移除帳密、查詢參數與片段。</small></div>
+  <div class="field"><label for="observed">觀察日期</label><input id="observed" type="date" name="observedAt" required min="2000-01-01" max="${new Date().toISOString().slice(0, 10)}" value="${html(typed('observedAt', first?.observedAt.slice(0, 10) ?? new Date().toISOString().slice(0, 10)))}"></div>
   <p class="note">只補登已確認的技術。版本保持未知。自動掃描結果與阻擋狀態都會保留。</p>
   <div class="form-actions"><button type="submit" class="primary">儲存人工確認</button>
   <button name="action" value="delete" class="quiet" formnovalidate onclick="return confirm('刪除此站全部人工確認紀錄？')">刪除人工確認</button></div>

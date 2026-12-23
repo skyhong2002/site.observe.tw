@@ -337,6 +337,13 @@
     if (location.hash === '#method') openMethod();
   });
   if (location.hash === '#method') openMethod();
+  // Filters that lie open on a desktop start folded on a phone.
+  const wide = matchMedia('(min-width: 641px)');
+  const fold = () => {
+    for (const box of document.querySelectorAll('details[data-wide-open]')) box.open = wide.matches;
+  };
+  fold();
+  wide.addEventListener('change', fold);
   // The part of a long page now under the header, marked in its jump row.
   const jump = document.querySelector('.jump');
   if (jump) {
