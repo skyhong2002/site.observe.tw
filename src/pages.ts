@@ -432,6 +432,9 @@ export const section = (title: string, inner: string, extra = '') => `<section c
 /** Descriptive cells show their full text and wrap inside a `.prose-cell`. */
 export const tableDescription = (text: string) => html(text);
 
+/** Nothing to list: why, and the one or two things that help. `actions` holds links, the main one as `a.button`. */
+export const emptyState = (title: string, why = '', actions = '', id = '') =>
+  `<div class="empty"${id ? ` id="${id}"` : ''}><strong>${title}</strong>${why ? `<p>${why}</p>` : ''}${actions ? `<p class="empty-actions">${actions}</p>` : ''}</div>`;
 /** Server-paginated tables keep their server order and must not be paged again in the browser. */
 export const table = (
   head: string,
@@ -445,17 +448,22 @@ export const table = (
     className = '',
     stack = cols > 2,
     phoneRows,
+    order,
   }: {
     sortable?: boolean;
     pin?: boolean;
     className?: string;
     /** On phones, show each row as a list entry instead of scrolling sideways. */ stack?: boolean;
     /** Rows a phone lists before 「瀏覽更多」. */ phoneRows?: number;
+    /** The page's own order in words, for the phone's sort menu: 「加入時間新到舊」. */ order?: string;
   } = {},
 ) =>
-  `<div class="scroll"><table${sortable ? ' data-sortable' : ''}${pin ? '' : ' data-pin="none"'}${phoneRows ? ` data-phone-rows="${phoneRows}"` : ''}${stack || className ? ` class="${html([stack ? 'stack' : '', className].filter(Boolean).join(' '))}"` : ''}${id ? ` id="${id}"` : ''}><thead><tr>${head}</tr></thead><tbody>${
-    rows || `<tr><td colspan="${cols}" class="l empty">${empty}</td></tr>`
-  }</tbody></table></div>`;
+  // No rows: the reason stands alone, without headings over nothing. `empty` is an emptyState() or one line.
+  !rows && empty
+    ? empty.startsWith('<div class="empty"')
+      ? empty
+      : emptyState(empty)
+    : `<div class="scroll"><table${order ? ` data-order="${html(order)}"` : ''}${sortable ? ' data-sortable' : ''}${pin ? '' : ' data-pin="none"'}${phoneRows ? ` data-phone-rows="${phoneRows}"` : ''}${stack || className ? ` class="${html([stack ? 'stack' : '', className].filter(Boolean).join(' '))}"` : ''}${id ? ` id="${id}"` : ''}><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div>`;
 export interface Chip {
   /** Where a click leads: the next state of this chip. */
   href: string;
@@ -774,8 +782,8 @@ ${table(
     .join('')}`,
   rowsHtml,
   month
-    ? '<strong>沒有符合條件的網站</strong><p>換一個月份、來源或標籤再看看。</p>'
-    : '<strong>還沒有流量資料</strong><p>收集到第一個月份後，這裡會列出所有網站的數字。</p><p class="empty-actions"><a href="/status/">查看更新狀態</a></p>',
+    ? emptyState('沒有符合條件的網站', '換一個月份、來源或標籤再看看。', '<a class="button" href="/table/">清除條件</a>')
+    : emptyState('還沒有流量資料', '收集到第一個月份後，這裡會列出所有網站的數字。', '<a class="button" href="/status/">查看更新狀態</a>'),
   (sourced ? 8 : 7) + shareCols.length,
   'ranking',
 )}
@@ -909,7 +917,7 @@ ${
     ? `<section class="block"><header><h2>標籤雲</h2><span class="seg" role="group" aria-label="字的大小依據"><button type="button" data-cloud="visits" aria-pressed="true">累計造訪</button><button type="button" data-cloud="sites" aria-pressed="false">網站數</button></span></header>
 <div class="cloud" data-by="visits">${cloud}</div></section>
 `
-    : `<section class="block"><div class="empty"><strong>還沒有標籤</strong><p>網站加入追蹤並掛上標籤後，這裡會依標籤彙整流量。</p><p class="empty-actions"><a href="/status/">查看更新狀態</a><a href="/watch/">看追蹤名單</a></p></div></section>`
+    : `<section class="block">${emptyState('還沒有標籤', '網站加入追蹤並掛上標籤後，這裡會依標籤彙整流量。', '<a class="button" href="/watch/">看追蹤名單</a><a href="/status/">查看更新狀態</a>')}</section>`
 }${
   data.topics.length
     ? `<section class="block"><h2>全部標籤</h2><div class="toolbar">${tableSearch('topics', '搜尋標籤')}</div><p class="results-line" data-table-count="topics" data-total="${data.topics.length}">${data.topics.length} 個標籤</p>${table(
@@ -2503,7 +2511,18 @@ export function similarPage({
         editor || !loginEnabled || !untracked
           ? ''
           : `<p class="note"><a href="/auth/google?next=/site/${html(site.domain)}/similar/">登入</a>後可以把尚未追蹤的加入追蹤。</p>`
-      }${table(head, listing.similar.map(row).join(''), '<strong>還沒有相似網站名單</strong><p>similarsites.com 可能沒有收錄這個網站。有了名單，這裡會列出相似度與流量。</p>', 8, '', { className: 'similar-table' })}`,
+      }${table(
+        head,
+        listing.similar.map(row).join(''),
+        emptyState(
+          '還沒有相似網站名單',
+          'similarsites.com 可能沒有收錄這個網站。有了名單，這裡會列出相似度與流量。',
+          `<a class="button" href="/site/${html(site.domain)}/">回到流量資料</a>`,
+        ),
+        8,
+        '',
+        { className: 'similar-table' },
+      )}`,
     )}${reverse}${ADD_WATCH_SCRIPT}`,
     {
       nav: 'table',

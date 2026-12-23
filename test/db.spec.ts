@@ -565,7 +565,7 @@ describe.skipIf(!url)('with a database', () => {
     expect($('.status-dashboard').text()).not.toContain('Similarweb 待抓佇列');
     expect(requests.map((r) => r.sendId)).toEqual(originalOrder);
     const empty = load(statusPage(base));
-    expect(empty('#status-requests .empty').text()).toContain('尚無請求或預留紀錄');
+    expect(empty('.status-recent .empty').text()).toContain('尚無請求或預留紀錄');
     expect(empty('.status-current').text()).not.toContain('恢復正常');
   });
 

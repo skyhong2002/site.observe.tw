@@ -60,7 +60,7 @@ describe('technology navigation', () => {
     expect(o.filters.technology).toBe('gtm');
     const $ = load(techPage(o));
     expect($('h1').text()).toContain('Google Tag Manager');
-    expect($('#tech-sites').text()).toContain('沒有符合條件');
+    expect($('.empty').text()).toContain('沒有符合條件');
     expect($('.subnav a').first().attr('href')).toBe('/tech/?source=empty');
   });
   it('offers all sites and keeps that view when clearing result filters', () => {

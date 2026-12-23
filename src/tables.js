@@ -104,7 +104,8 @@
       }
     }
     // Lists in the page's own order (by relevance, by time) say so until a reader sorts them.
-    if (!choices.some((c) => c.th.getAttribute('aria-sort') !== 'none')) select.add(new Option('預設順序', ''), 0);
+    if (!choices.some((c) => c.th.getAttribute('aria-sort') !== 'none'))
+      select.add(new Option(shell.querySelector('table').dataset.order ?? '頁面順序', ''), 0);
     const sync = () => {
       const on = choices.find((c) => ['ascending', 'descending'].includes(c.th.getAttribute('aria-sort')));
       select.value = on ? `${on.i}:${on.th.getAttribute('aria-sort')}` : '';
@@ -117,7 +118,15 @@
     });
     shell.closest('section, main')?.addEventListener('click', (e) => e.target.closest?.('th button') && sync());
     sync();
-    shell.before(box);
+    // The list's count and its order share one line.
+    const table = shell.querySelector('table');
+    const count = document.querySelector(`[data-table-count="${table.id}"]`);
+    if (table.id && count?.parentElement === shell.parentElement) {
+      const line = document.createElement('div');
+      line.className = 'list-line';
+      count.before(line);
+      line.append(count, box);
+    } else shell.before(box);
   }
   function refresh() {
     for (const table of document.querySelectorAll('.scroll > table')) {

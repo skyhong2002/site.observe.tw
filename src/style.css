@@ -3368,6 +3368,14 @@ svg .cross {
 .row-more {
   display: none;
 }
+div.empty {
+  padding: 40px 18px;
+  border: 1px solid var(--grid);
+  border-radius: 12px;
+}
+div.empty .button {
+  min-height: 40px;
+}
 @media (max-width: 640px) {
   .js .table-frame:has(> .scroll > .stack) {
     border-radius: 12px;
@@ -3376,6 +3384,20 @@ svg .cross {
     display: flex;
     justify-content: flex-end;
     margin: 0 0 10px;
+  }
+  .list-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin: 0 0 10px;
+  }
+  .list-line > * {
+    margin: 0;
+  }
+  .js .list-line .stack-sort {
+    flex: none;
+    margin: 0;
   }
   .js .stack-sort .select-field {
     flex: 0 1 auto;
