@@ -390,6 +390,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.locator('#manage-search').fill('site-110.');
       await page.locator('.site-select:visible').check();
       await page.locator('#open-bulk').click();
+      expect(await page.locator('#tag-search-0').evaluate((e) => e.matches(':focus'))).toBe(true);
       expect(await page.locator('#domains').inputValue()).toBe([sites[0].domain, sites[110].domain].join('\n'));
       await page.locator('#domains').fill(sites[1].domain);
       await page.keyboard.press('Escape');
@@ -397,6 +398,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await page.locator('.site-select').nth(1).isChecked()).toBe(true);
       await page.locator('#clear-selection').click();
       expect(await page.locator('#selection-bar').isVisible()).toBe(false);
+      await page.locator('#paste-domains').click();
+      expect(await page.locator('#domains').evaluate((e) => e.matches(':focus'))).toBe(true);
+      await page.keyboard.press('Escape');
       await page.goto('https://example.tw/edit/');
       const state = page.locator('[data-edit-state]');
       expect(await state.innerText()).toBe('尚無變更');

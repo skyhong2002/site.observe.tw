@@ -213,9 +213,10 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
 <link rel="stylesheet" href="${OCR_STYLE}">
 <section class="block manual-workspace">
 <div class="manual-intro"><div><h2>對照截圖補登</h2><p class="note">可直接填寫，或選取截圖後核對辨識結果。</p></div><a href="${html(proUrl(site.domain))}" rel="noopener">開啟 Similarweb ↗</a></div>
+<dialog class="manual-earlier" open aria-labelledby="earlier-title">
 <form id="manual-month-picker" class="manual-month-picker" method="get" action="/site/${html(site.domain)}/manual/">
-<label for="manual-other-month">其他月份</label><input id="manual-other-month" type="month" name="month" min="2000-01" max="${latestMonth.slice(0, 4)}-${latestMonth.slice(4)}" value="${validManualMonth(month) ? `${month.slice(0, 4)}-${month.slice(4)}` : ''}" required><button type="submit" class="quiet">切換月份</button>
-</form>
+<label id="earlier-title" for="manual-other-month">輸入更早月份</label><input id="manual-other-month" type="month" name="month" min="2000-01" max="${latestMonth.slice(0, 4)}-${latestMonth.slice(4)}" value="${validManualMonth(month) ? `${month.slice(0, 4)}-${month.slice(4)}` : ''}" required><button type="button" class="quiet" data-month-cancel hidden>取消</button><button type="submit" class="primary">切換月份</button>
+</form></dialog>
 <div class="manual-columns">
 <section id="manual-import" class="manual-import" data-domain="${html(site.domain)}" aria-labelledby="manual-import-heading">
 <div class="ocr-upload" data-dropzone><div><h3 id="manual-import-heading">原始截圖</h3><p class="note">同站同月，最多 4 張。圖片只在瀏覽器內辨識。</p></div><label class="ocr-choose" for="manual-screenshots">＋ 加入截圖</label><input type="file" id="manual-screenshots" aria-label="加入截圖" accept="image/png,image/jpeg,image/webp" multiple></div>
@@ -235,7 +236,7 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
         '',
       )}</select><small>平台上方日期選單顯示的月份</small></div><button type="submit" class="primary">儲存此月份</button></div></div>
 <p id="manual-draft-status" role="status" aria-live="polite" class="note"></p>
-<div class="manual-save-bar"><span></span></div>
+<div class="manual-save-bar" hidden><span></span></div>
 <section class="manual-form-section" aria-labelledby="manual-overview-heading"><div class="manual-section-heading"><h3 id="manual-overview-heading">概況與互動</h3></div><div class="field-grid manual-basics">
 ${field('visits', '月造訪量', 'Traffic &amp; engagement → Total visits', '60.10M', saved ? millions(saved.visits) : '')}
 ${manualDetailFields
@@ -244,16 +245,16 @@ ${manualDetailFields
   .join('')}
 </div></section>
 <section class="manual-form-section" aria-labelledby="manual-geography-heading"><div class="manual-section-heading"><h3 id="manual-geography-heading">國家分布</h3><div class="manual-section-actions"><button type="button" data-country-add hidden>＋ 新增</button><button type="button" data-country-code hidden>代碼</button></div></div><div class="field manual-country-field"><label class="sr-only" for="manual-countries">各國占比</label><div class="manual-country-values">${field('taiwan', '台灣占比', 'Geography → Taiwan', '61.57', saved ? percentInput(saved.taiwanShare) : '', '%')}<textarea id="manual-countries" name="countries"${invalid('countries')} rows="5" placeholder="例如：&#10;TW 61.57&#10;US 12.34">${value('countries', detailValues.countries)}</textarea><small>每行一個兩碼國家代碼與百分比。可填平台列出的所有國家，未列出的國家不推定為 0%。TW 如有填寫須與台灣占比一致。</small></div></div></section>
-<details class="manual-breakdowns manual-form-section" data-desktop-channels${form.error || Object.entries({ ...detailValues, ...d }).some(([key, v]) => key.startsWith('desktop_') && v) ? ' open' : ''}><summary><span>流量來源</span><span class="manual-scope-label">Desktop Only・桌面限定</span></summary>
-<p class="note manual-scope-note">占桌面造訪的比例；與全裝置資料分開保存。</p>
-<div class="field-grid">${manualDesktopChannels.map(([key, label]) => field(`desktop_${key}`, label, 'Traffic Sources → Worldwide／Desktop Only', '0.00', detailValues[`desktop_${key}`] ?? '', '%')).join('')}</div>
-</details>
-<details class="manual-breakdowns manual-form-section" data-all-channels${form.error ? ' open' : ''}><summary><span>流量來源</span><span class="manual-scope-label">全裝置</span></summary><div class="field-grid">
+<details class="manual-breakdowns manual-form-section" data-all-channels open><summary><span>流量來源</span><span class="manual-scope-label">全裝置</span></summary><div class="field-grid">
 ${field('search', '自然搜尋', 'Marketing channels → Org. Search', '36.45', saved ? percentInput(saved.searchShare) : '', '%')}
 ${field('ai', 'Gen AI', 'Marketing channels → Gen AI', '0.37', saved ? percentInput(saved.aiShare) : '', '%')}
 ${manualChannels.map(([key, label]) => field(key, label, 'Marketing channels → ' + label, '0.00', percentInput(saved?.channels[key] ?? null), '%')).join('')}
 </div></details>
 
+<details class="manual-breakdowns manual-form-section" data-desktop-channels${form.error || Object.entries({ ...detailValues, ...d }).some(([key, v]) => key.startsWith('desktop_') && v) ? ' open' : ''}><summary><span>流量來源</span><span class="manual-scope-label">Desktop Only・桌面限定</span></summary>
+<p class="note manual-scope-note">占桌面造訪的比例；與全裝置資料分開保存。</p>
+<div class="field-grid">${manualDesktopChannels.map(([key, label]) => field(`desktop_${key}`, label, 'Traffic Sources → Worldwide／Desktop Only', '0.00', detailValues[`desktop_${key}`] ?? '', '%')).join('')}</div>
+</details>
 <details class="manual-extra-fields"${form.error ? ' open' : ''}><summary>其他補登欄位<span>排名、平台詳細分布</span></summary><details class="manual-breakdowns"><summary>排名（選填）</summary><div class="field-grid">${manualDetailFields
       .filter(([key]) => !['bounce', 'pages', 'duration'].includes(key))
       .map(([key, label, hint, unit]) => field(key, label, hint, '', detailValues[key], unit))
@@ -329,13 +330,13 @@ ${tagInput('add', '要加上的標籤', draft?.add ?? '', '加到每個選取的
  const panel = document.getElementById('bulk-dialog');
  const bar = document.getElementById('selection-bar');
  panel.close();
- const openPanel = () => {
+ const openPanel = (paste = false) => {
    panel.showModal();
    panel.scrollTop = 0;
-   field.focus({preventScroll:true});
+   (paste ? field : panel.querySelector('.tag-toolbar input')).focus({preventScroll:true});
  };
- document.getElementById('paste-domains').addEventListener('click', event => {event.preventDefault();openPanel();});
- document.getElementById('open-bulk').addEventListener('click', openPanel);
+ document.getElementById('paste-domains').addEventListener('click', event => {event.preventDefault();openPanel(true);});
+ document.getElementById('open-bulk').addEventListener('click', () => openPanel());
  panel.querySelector('[data-bulk-close]').addEventListener('click', () => panel.close());
  const sync = () => {
    const selected = new Set(selection());
@@ -358,7 +359,7 @@ ${tagInput('add', '要加上的標籤', draft?.add ?? '', '加到每個選取的
  document.getElementById('select-visible').addEventListener('click', () => { field.value = [...document.querySelectorAll('tr[data-domain]')].filter(r => !r.hasAttribute('data-out')).slice(0, 200).map(r => window.displayDomainText(r.dataset.domain)).join('\\n'); sync(); });
  document.getElementById('clear-selection').addEventListener('click', () => { field.value = ''; sync(); search.focus(); });
  sync(); filter();
- if (panel.querySelector('[role=alert]')) openPanel();
+ if (panel.querySelector('[role=alert]')) openPanel(true);
 })();
 </script>`,
     { nav: 'sites' },

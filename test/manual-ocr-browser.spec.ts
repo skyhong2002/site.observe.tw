@@ -178,6 +178,25 @@ it.skipIf(!available)('switches to the screenshot month while preserving the out
   }, stock);
 });
 
+it.skipIf(!available)('fits the saved-month label and Taiwan example without clipping on phones and desktops', async () => {
+  await run(async (page) => {
+    for (const width of [1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      expect(await page.locator('#manual-month').evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(180);
+      expect(
+        await page.locator('#manual-taiwan').evaluate((el) => {
+          const style = el.ownerDocument.defaultView.getComputedStyle(el);
+          const context = el.ownerDocument.createElement('canvas').getContext('2d')!;
+          context.font = style.font;
+          const text = context.measureText(el.placeholder);
+          return el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) >= text.width;
+        }),
+      ).toBe(true);
+      expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
+    }
+  });
+});
+
 it.skipIf(!available)('imports an older screenshot month and restores its draft after reloading', async () => {
   await run(
     async (page) => {
@@ -185,6 +204,12 @@ it.skipIf(!available)('imports an older screenshot month and restores its draft 
       await recognize(page);
       expect(await page.locator('#manual-month').inputValue()).toBe('201901');
       expect(await page.locator('#manual-visits').inputValue()).toBe('29.54M');
+      expect(await page.locator('#manual-other-month').isVisible()).toBe(false);
+      await page.locator('#manual-month').selectOption('earlier');
+      await page.getByRole('button', { name: '取消', exact: true }).click();
+      expect(await page.locator('#manual-month').inputValue()).toBe('201901');
+      expect(await page.locator('#manual-visits').inputValue()).toBe('29.54M');
+      await page.locator('#manual-month').selectOption('earlier');
       await page.locator('#manual-other-month').fill('2020-03');
       await page.getByRole('button', { name: '切換月份', exact: true }).click();
       expect(await page.locator('#manual-month').inputValue()).toBe('202003');
@@ -194,6 +219,7 @@ it.skipIf(!available)('imports an older screenshot month and restores its draft 
       await page.reload();
       expect(await page.locator('#manual-month').inputValue()).toBe('202003');
       expect(await page.locator('#manual-visits').inputValue()).toBe('500K');
+      await page.locator('#manual-month').selectOption('earlier');
       await page.locator('#manual-other-month').fill('2019-01');
       await page.getByRole('button', { name: '切換月份', exact: true }).click();
       expect(await page.locator('#manual-visits').inputValue()).toBe('29.54M');
