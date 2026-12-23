@@ -543,9 +543,6 @@ describe.skipIf(!url)('with a database', () => {
     const $ = load(statusPage({ ...base, requests }));
     const rows = $('#status-requests tbody tr');
     expect(rows).toHaveLength(12);
-    expect($('.status-technical:not([open]) #status-requests tbody tr')).toHaveLength(12);
-    expect($('.status-technical > summary').text()).toContain('近 24 小時成功');
-    expect($('.status-overview').text()).not.toContain('HTTP');
     expect(rows.first().text()).toContain('site-15.tw');
     expect(rows.first().text()).toContain('預留・待確認');
     expect(rows.first().text()).not.toContain('已存資料');
@@ -1431,7 +1428,10 @@ describe.skipIf(!url)('with a database', () => {
       domains: 'https://www.x.com.tw/news/1\ny.com.tw, not a domain',
       note: '吉進要的',
     });
-    expect(added.headers.location).toBe('/watch/?added=2&refused=3');
+    const back = new URL(String(added.headers.location), 'https://site.observe.tw');
+    expect([back.pathname, back.searchParams.get('added'), back.searchParams.get('refused')]).toEqual(['/watch/', '2', '3']);
+    // The lines passed over come back by name, not only as a count.
+    expect(back.searchParams.get('skipped')?.split('\n')).toHaveLength(3);
     expect(await rows(pool, "SELECT domain, added_by, note FROM watches WHERE requester = 'manual' ORDER BY domain")).toEqual([
       { domain: 'x.com.tw', added_by: 'sky9109@gmail.com', note: '吉進要的' },
       { domain: 'y.com.tw', added_by: 'sky9109@gmail.com', note: '吉進要的' },

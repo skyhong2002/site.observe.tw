@@ -1012,6 +1012,7 @@ export function buildApp(
       domain?: string;
       back?: string;
       note?: string;
+      skipped?: string;
     };
   }>('/watch/', async (request, reply) => {
     const [user, manual, others] = await Promise.all([
@@ -1027,6 +1028,7 @@ export function buildApp(
     const q = request.query;
     const listOf = typeof q.list === 'string' && q.list !== 'sheet' && others.some((o) => o.requester === q.list) ? q.list : null;
     const [{ entries, refusedSince: refused }, { sites }] = await Promise.all([loadQueue(pool, config), tagContext()]);
+    const listed = listOf ? await watchList(pool, listOf) : [];
     const draftDomain = editor ? publicDomain(q.domain) : null;
     const draftTags = draftDomain ? ((await watchTagSuggestions(pool, [draftDomain], sites)).get(draftDomain) ?? []) : [];
     const tagChoices = editor ? tagUsage(sites.values()) : [];
@@ -1052,10 +1054,12 @@ export function buildApp(
       manual: publicTraffic(limitRows(manual)),
       others: others.map((o) => ({ ...o, domains: Number(o.domains) })),
       flash,
-      list: listOf ? { requester: listOf, rows: publicTraffic(limitRows(await watchList(pool, listOf))) } : null,
+      list: listOf ? { requester: listOf, rows: publicTraffic(limitRows(listed)) } : null,
       queue,
       refused,
       topicsByDomain: sites,
+      skipped: typeof q.skipped === 'string' ? q.skipped.slice(0, 1000).split('\n').filter(Boolean).slice(0, 10) : [],
+      totals: { manual: manual.length, ...(listOf ? { list: listed.length } : {}) },
       tagChoices,
       draft: draftDomain
         ? { domain: draftDomain, tags: draftTags, back: watchBack(q.back), note: typeof q.note === 'string' ? q.note.slice(0, 255) : '' }
@@ -1165,7 +1169,19 @@ export function buildApp(
       return reply.redirect(
         back
           ? `${back}${back.includes('?') ? '&' : '?'}added=${r.added.length}`
-          : `/watch/?added=${r.added.length}${body?.domain === undefined ? `&refused=${r.refused.length}` : ''}`,
+          : `/watch/?${new URLSearchParams({
+              added: String(r.added.length),
+              ...(body?.domain === undefined ? { refused: String(r.refused.length) } : {}),
+              // Which lines were passed over, cut to what an address can carry.
+              ...(r.refused.length
+                ? {
+                    skipped: r.refused
+                      .slice(0, 10)
+                      .map((line) => line.slice(0, 80))
+                      .join('\n'),
+                  }
+                : {}),
+            })}`,
         303,
       );
     },

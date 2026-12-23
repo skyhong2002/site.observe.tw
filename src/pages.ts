@@ -810,8 +810,8 @@ export function topicsPage(data: TopicOverview, topic?: string) {
         (s) =>
           `<tr>${siteCell(s.domain, s.name)}${sortCell('l', s.topics.join('、'), tagLinks(s.topics, topicHref, 3)).replace(
             'class="l"',
-            'class="l wide bare"',
-          )}<td class="num">${s.months}</td>${volCell(s.visits, '—')}${volCell(s.visits !== null && s.months ? s.visits / s.months : null, '—')}<td class="num">${total > 0 && s.visits !== null ? pct(s.visits / total) : '—'}</td><td class="num">${pct(s.searchShare, 2) || '—'}</td><td class="num">${pct(s.aiShare, 2) || '—'}</td></tr>`,
+            'class="l wide bare more"',
+          )}<td class="num more">${s.months}</td>${volCell(s.visits, '—')}${volCell(s.visits !== null && s.months ? s.visits / s.months : null, '—')}<td class="num">${total > 0 && s.visits !== null ? pct(s.visits / total) : '—'}</td><td class="num more">${pct(s.searchShare, 2) || '—'}</td><td class="num more">${pct(s.aiShare, 2) || '—'}</td></tr>`,
       )
       .join('');
     return layout(
@@ -867,7 +867,7 @@ ${
   const rowsHtml = data.topics
     .map((t) => {
       const top = leaders.get(t.topic) ?? [];
-      return `<tr><td class="l"><a class="site-name" href="${topicHref(t.topic)}">${html(t.topic)}</a></td><td class="num">${t.sites}</td><td class="num">${t.sitesWithData}</td>${volCell(t.visits, '—')}${volCell(t.visits !== null && t.sitesWithData ? t.visits / t.sitesWithData : null, '—')}<td class="num">${pct(t.searchShare, 2) || '—'}</td><td class="num">${pct(t.aiShare, 2) || '—'}</td><td class="l wide"><span class="leaders">${top
+      return `<tr><td class="l"><a class="site-name" href="${topicHref(t.topic)}">${html(t.topic)}</a></td><td class="num">${t.sites}</td><td class="num more">${t.sitesWithData}</td>${volCell(t.visits, '—')}${volCell(t.visits !== null && t.sitesWithData ? t.visits / t.sitesWithData : null, '—')}<td class="num more">${pct(t.searchShare, 2) || '—'}</td><td class="num more">${pct(t.aiShare, 2) || '—'}</td><td class="l wide more"><span class="leaders">${top
         .map(
           (s) =>
             `<a class="with-logo" href="/site/${html(s.domain)}/" title="${displayHtml(s.domain)}・累計 ${volText(s.visits)}">${favicon(s.domain, s.name, { titled: false })}${displayHtml(s.name)}</a>`,
@@ -2218,7 +2218,10 @@ ${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` 
 <div class="watch-tag-options">${tagChoices.map(([tag, count]) => `<label class="chip-filter watch-tag"><input type="checkbox" class="sr-only" name="tag" value="${html(tag)}"${draft?.tags.includes(tag) ? ' checked' : ''}>${html(tag)}<span aria-hidden="true">${count.toLocaleString('zh-TW')}</span></label>`).join('')}</div>
 <p class="watch-tag-empty" data-tag-empty hidden>沒有符合的標籤。</p><small>不選就不加新標籤；已有標籤會保留。</small></fieldset>
 <div class="watch-submit"><button type="submit" class="primary">加入追蹤</button><span data-tag-count role="status" hidden></span></div></form>${WATCH_TAG_SCRIPT}`
-    : notice('info', `僅限指定管理員加入或移除網域。${loginEnabled && !signedIn ? '管理員請<a href="/auth/google?next=/watch/">登入</a>。' : ''}`);
+    : notice(
+        'info',
+        `僅限指定管理員加入或移除網域。${loginEnabled && !signedIn ? '管理員請<a href="/auth/google?next=/watch/">登入</a>。' : ''}`,
+      );
   const listHeader = (title: string, id: string, shown: number, total = shown, extra = '') =>
     `<div class="manage-list-head"><h2>${title} <small>${total.toLocaleString('zh-TW')} 個</small></h2>
       ${shown ? tableSearch(id, '搜尋名稱或網域') : ''}${extra}</div>
