@@ -103,7 +103,73 @@ export function manualTechPage(domain: string, records: ManualTech[], error = ''
       dek: `為 ${html(domain)} 記錄有公開佐證的技術，與首頁自動掃描分開保存。`,
       actions: `<a href="/tech/${html(domain)}/">返回技術資料</a>`,
     },
-    `${error ? `<p role="alert">${html(error)}</p>` : ''}<form method="post" class="manual-form"><label>技術代碼（每行一個）<textarea name="products" rows="6" required>${records.map((r) => html(r.id)).join('\n')}</textarea></label><label>公開佐證網址<input name="sourceUrl" type="url" required value="${html(first?.sourceUrl ?? '')}" placeholder="https://example.com/about/"></label><label>觀察日期<input type="date" name="observedAt" required value="${html(first?.observedAt.slice(0, 10) ?? new Date().toISOString().slice(0, 10))}"></label><p>只補登已確認的技術。未知版本保持未知；自動掃描結果與阻擋狀態會繼續保留。</p><button type="submit">儲存人工確認</button> <button name="action" value="delete" formnovalidate>刪除人工確認</button></form><details><summary>可用技術代碼</summary><dl>${[...PRODUCTS].map(([id, p]) => `<dt><code>${html(id)}</code></dt><dd>${html(p.name)}</dd>`).join('')}</dl></details>${first ? `<p>最近確認：${tw(first.observedAt)}</p>` : ''}`,
-    { nav: 'tech' },
+    `${error ? `<p class="flash" role="alert">${html(error)} 請核對已儲存的內容後重新填寫。</p>` : ''}
+<form method="post" class="tech-manual">
+<section class="tech-products">
+  <h2>選擇技術</h2>
+  <label class="search-field" hidden><input type="search" data-product-search placeholder="搜尋名稱或代碼" aria-label="搜尋技術名稱或代碼" autocomplete="off"></label>
+  <details><summary>可用技術代碼</summary>
+  <div class="tech-choices">${[...PRODUCTS].map(([id, p]) => `<button type="button" disabled data-product="${html(id)}">${html(p.name)}<code>${html(id)}</code></button>`).join('')}</div></details>
+  <p class="note" data-product-empty hidden>找不到這項技術，請換個名稱或代碼。</p>
+</section>
+<section>
+  <h2>人工確認紀錄</h2>
+  <div class="field"><label for="products">技術代碼 <span role="status" data-product-count></span></label>
+  <textarea name="products" id="products" rows="4" required placeholder="例如 wordpress">${records.map((r) => html(r.id)).join('\n')}</textarea>
+  <small><span data-choose-help hidden>點選清單可加入或移除，</span>可直接貼上代碼。每行一個，最多 100 項。</small></div>
+  <div class="field"><label for="tech-source">公開佐證網址</label><input id="tech-source" name="sourceUrl" type="url" required value="${html(first?.sourceUrl ?? '')}" placeholder="https://example.com/about/"><small>限公開 HTTPS 網址，請移除帳密、查詢參數與片段。</small></div>
+  <div class="field"><label for="observed">觀察日期</label><input id="observed" type="date" name="observedAt" required min="2000-01-01" max="${new Date().toISOString().slice(0, 10)}" value="${html(first?.observedAt.slice(0, 10) ?? new Date().toISOString().slice(0, 10))}"></div>
+  <p class="note">只補登已確認的技術。版本保持未知。自動掃描結果與阻擋狀態都會保留。</p>
+  <div class="form-actions"><button type="submit" class="primary">儲存人工確認</button>
+  <button name="action" value="delete" class="quiet" formnovalidate onclick="return confirm('刪除此站全部人工確認紀錄？')">刪除人工確認</button></div>
+  ${first ? `<p class="note">最近確認：${tw(first.observedAt)}</p>` : ''}
+</section></form>
+<script>
+(() => {
+ const field = document.getElementById('products');
+ const search = document.querySelector('[data-product-search]');
+ const choices = document.querySelector('.tech-products details');
+ const items = [...document.querySelectorAll('[data-product]')];
+ const selected = () => new Set(field.value.split(/[\\s,]+/).filter(Boolean));
+ const sync = () => {
+   const ids = selected();
+   for(const item of items) item.setAttribute('aria-pressed', String(ids.has(item.dataset.product)));
+   document.querySelector('[data-product-count]').textContent = '已選 ' + ids.size + ' 項';
+   field.setCustomValidity(ids.size > 100 ? '最多 100 項。' : [...ids].some(id => !items.some(item => item.dataset.product === id)) ? '請使用清單中的代碼。' : '');
+ };
+ for(const item of items) {
+   item.disabled = false;
+   item.addEventListener('click', () => {
+     const ids = selected(), id = item.dataset.product;
+     if (ids.has(id)) ids.delete(id); else ids.add(id);
+     field.value = [...ids].join('\\n');
+     sync();
+   });
+ }
+ const source = document.getElementById('tech-source');
+ source.addEventListener('input',() => {
+   source.setCustomValidity('');
+   if (!source.value || !source.validity.valid) return;
+   try {
+     const url = new URL(source.value);
+     if (url.protocol === 'https:' && !url.username && !url.password && !url.port && !url.search && !url.hash && url.href.length <= 2048) return;
+   } catch {}
+   source.setCustomValidity('請提供公開 HTTPS 網址，不可包含帳密、自訂連接埠、查詢參數或片段。');
+ });
+ field.addEventListener('input',sync);
+ search.parentElement.hidden = false;
+ document.querySelector('[data-choose-help]').hidden = false;
+ search.addEventListener('keydown',e => {if(e.key === 'Enter' && !e.isComposing)e.preventDefault()});
+ search.addEventListener('input',() => {
+   choices.open = true;
+   const q=search.value.trim().toLowerCase();
+   for (const item of items) item.hidden = !item.textContent.toLowerCase().includes(q);
+   document.querySelector('[data-product-empty]').hidden = items.some(item => !item.hidden);
+ });
+ choices.open = true;
+ sync();
+})();
+</script>`,
+    { nav: 'tech', method: '<p>人工確認只記錄有公開佐證的技術與觀察日期。自動掃描結果、版本及信心分開顯示。</p>' },
   );
 }

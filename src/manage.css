@@ -1056,3 +1056,274 @@
     overflow-wrap: anywhere;
   }
 }
+
+/* Technology catalog, observations and evidence. */
+.tech-refine > summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-size: 14px;
+  padding: 8px 0;
+}
+.tech-refine .tech-filters {
+  padding-block: 14px;
+}
+.tech-refine .chip-filter {
+  min-height: 32px;
+}
+.tech-explorer .tech-results {
+  gap: 10px 16px;
+}
+.tech-results p {
+  margin-right: auto;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.tech-results .tech-sort {
+  font-size: 14px;
+}
+.tech-catalog .tech-name {
+  padding: 14px 10px;
+  gap: 12px;
+}
+.tech-catalog small {
+  font-size: 12px;
+  margin-top: 4px;
+  line-height: 18px;
+}
+.tech-catalog .tech-item-count {
+  min-width: 48px;
+  font-weight: 600;
+}
+.tech-share {
+  width: 22%;
+  border-radius: 4px;
+  height: 6px;
+  background: var(--grid);
+  overflow: hidden;
+}
+.tech-share i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: inherit;
+}
+.tech-name > span:last-child {
+  color: var(--muted);
+}
+.tech-lookup-row,
+.tech-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  margin: 16px 0;
+  font-size: 14px;
+}
+.tech-lookup-row .note {
+  margin: 0 auto 0 0;
+}
+#tech-sites .tags {
+  width: auto;
+  max-width: 490px;
+  white-space: normal;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+#tech-sites .site-identity {
+  max-width: 230px;
+}
+#tech-sites .tag,
+#tech-detections .tag {
+  margin: 0;
+  font-size: 12px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#tech-sites td {
+  padding-block: 9px;
+}
+:is(#tech-sites, #tech-detections) :is(.site-domain, .arrow) {
+  font-size: 12px;
+}
+.tech-state {
+  font-size: 13px;
+  color: var(--ink-2);
+}
+.tech-state.unchecked,
+.tech-state.unknown {
+  color: var(--muted);
+}
+.tech-state.failed,
+.tech-state.blocked {
+  color: var(--warn);
+}
+.tech-guidance {
+  padding: 14px 16px;
+  background: var(--surface);
+  border-radius: 8px;
+  line-height: 1.7;
+}
+.tech-detail .note {
+  overflow-wrap: anywhere;
+}
+.tech-detail .stats b {
+  font-size: clamp(18px, 2vw, 24px);
+}
+.tech-manual {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 32px;
+  align-items: start;
+}
+.tech-manual section {
+  min-width: 0;
+  border: 1px solid var(--grid);
+  padding: 20px;
+  border-radius: 12px;
+}
+.tech-manual h2 {
+  margin: 0 0 14px;
+  font-size: 18px;
+}
+.tech-manual .field {
+  margin-bottom: 16px;
+}
+.tech-manual .field :is(input, textarea) {
+  min-width: 0;
+  width: 100%;
+  background: var(--surface);
+  font-size: 16px;
+}
+.tech-manual [data-product-count] {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-left: 8px;
+}
+.tech-products .search-field[hidden],
+.tech-choices [hidden] {
+  display: none;
+}
+.tech-products summary {
+  cursor: pointer;
+  font-size: 14px;
+  padding: 10px 0;
+}
+.tech-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  overflow: auto;
+  max-height: 420px;
+  padding: 4px;
+}
+.tech-choices button {
+  font-size: 14px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  padding: 8px 12px;
+  line-height: 1.4;
+  min-height: 54px;
+  background: var(--surface);
+  border-color: var(--grid);
+}
+.tech-choices button code {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.tech-choices button[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--sel-row);
+  color: var(--accent);
+}
+.tech-choices button[aria-pressed="true"]::before {
+  content: "✓ ";
+}
+@media (max-width: 760px) {
+  .tech-manual {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .tech-manual section {
+    padding: 14px;
+  }
+  .tech-choices {
+    max-height: 190px;
+  }
+  .tech-choices button {
+    padding-inline: 8px;
+  }
+  .tech-refine > summary,
+  .tech-refine .chip-row :is(a, button),
+  .tech-lookup button,
+  .tech-actions :is(button, a),
+  .tech-manual button,
+  .tech-sort select {
+    min-height: 40px;
+  }
+  .tech-actions a,
+  .tech-explorer [data-tech-empty] a,
+  .tech-explorer .empty a,
+  .tech-detail .note a {
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
+    overflow-wrap: anywhere;
+  }
+  .tech-explorer .tech-filters > div {
+    display: block;
+    min-width: 0;
+  }
+  .tech-explorer .tech-filter-label {
+    display: block;
+    margin-bottom: 6px;
+  }
+  .tech-results .tech-sort {
+    margin-left: auto;
+  }
+  .tech-explorer .search-field input,
+  .tech-products input {
+    font-size: 16px;
+  }
+  .tech-explorer .tech-lookup {
+    width: 100%;
+  }
+  .tech-lookup .search-field {
+    flex: 1 1 auto;
+  }
+  .tech-explorer .tech-name {
+    padding-inline: 4px;
+  }
+  .js #tech-sites .tags {
+    width: 100%;
+    max-width: 100%;
+  }
+  .js #tech-sites td {
+    padding: 0;
+  }
+  .js #tech-sites tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .js #tech-sites .site-identity {
+    max-width: 100%;
+  }
+  .js #tech-sites .site-name {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .js :is(#tech-sites, #tech-detections) :is(a.tag, .site-name) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+  }
+  .tech-detail .stats {
+    gap: 8px;
+  }
+  .tech-detail .stats > div {
+    padding: 12px;
+  }
+}

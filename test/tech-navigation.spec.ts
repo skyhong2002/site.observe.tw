@@ -1,6 +1,6 @@
 import { load } from 'cheerio';
 import { describe, expect, it } from 'vitest';
-import { techOverview, techPage } from '../src/tech-pages.ts';
+import { techDomainPage, techOverview, techPage } from '../src/tech-pages.ts';
 import type { TechRecord } from '../src/tech-scan.ts';
 
 const records = new Map<string, TechRecord>([
@@ -68,5 +68,35 @@ describe('technology navigation', () => {
     const $ = load(techPage(overview({ status: 'blocked' })));
     const clear = $('a').filter((_, a) => $(a).text() === '全部結果');
     expect(clear.attr('href')).toBe('/tech/?view=sites');
+  });
+
+  it('keeps the source and technology together when following a site tag', () => {
+    const data = techOverview(['example.tw'], new Map(), records, new Map([['list', new Set(['example.tw'])]]), { source: 'list' });
+    const $ = load(techPage(data, 'sites'));
+    expect($('#tech-sites a.tag').attr('href')).toBe('/tech/?source=list&technology=gtm&view=sites');
+    expect($('a[href="/api/v1/tech?source=list&view=sites"]').length).toBe(1);
+  });
+  it('offers a lookup when no sites have evidence and avoids an undefined proportion', () => {
+    const $ = load(techPage(overview({ source: 'empty' })));
+    expect($('.tech-lookup-row').text()).toContain('暫時無法計算比例');
+    expect($('.tech-lookup input[name=domain]').length).toBe(1);
+  });
+  it('distinguishes missing evidence from zero and restricts the editor action', () => {
+    const viewer = { loginEnabled: true, signedIn: false };
+    const record = records.get('example.tw')!;
+    const blocked = load(
+      techDomainPage('example.tw', null, { ...record, status: 'blocked', observedAt: null, detections: [] }, true, viewer),
+    );
+    expect(blocked('.stats b').eq(1).text()).toBe('—');
+    expect(blocked('.tech-guidance').text()).toContain('拒絕');
+    expect(blocked('.tech-actions a[href$="/manual/"]').length).toBe(0);
+    expect(blocked('#tech-detections').length).toBe(0);
+    const saved = load(techDomainPage('example.tw', null, { ...record, status: 'blocked' }, true, viewer));
+    expect(saved('.tech-detail').text()).toContain('上次成功的結果');
+    expect(saved('#tech-detections').text()).toContain('Google Tag Manager');
+    const editor = load(techDomainPage('example.tw', null, null, false, { ...viewer, signedIn: true, editor: true }));
+    expect(editor('.tech-guidance').text()).toContain('不會自動檢查');
+    expect(editor('.tech-actions a[href$="/manual/"]').length).toBe(1);
+    expect(editor('.tech-actions form').attr('action')).toBe('/tech/example.tw/check');
   });
 });
