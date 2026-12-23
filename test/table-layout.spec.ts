@@ -87,7 +87,7 @@ it('lists only sites without automatic or manual data in the selected month', ()
     entries: [entries[0], { ...entries[1], hasAutomatic: true }, { ...entries[2], hasManual: true }, { ...entries[3], hasCommunity: true }],
   };
   const page = load(collectionPage(fixture, ['202610'], false, 'all', 0, 1, '', 'none'));
-  expect(page('h1').text()).toBe('2026/10 待補資料');
+  expect(page('h1').text()).toBe('2026/10 逐站進度');
   expect(page('#collection-entries tbody tr')).toHaveLength(1);
   expect(page('#collection-entries th')).toHaveLength(7);
   expect(page('.collection-action, .priority-form, select[name=priority], .collection-overview')).toHaveLength(0);
@@ -121,6 +121,10 @@ it('sorts the whole collection by saved update time before pagination, keeps unk
   const search = (q: string) =>
     load(collectionPage(fixture, ['202610'], true, 'all', 0, 1, '', 'all', undefined, 'updated-desc', { search: q }));
   const byName = search('非常長');
+  expect(byName('#header-search input').val()).toBe('');
+  expect(byName('.manage-filter input[name=q]').val()).toBe('非常長');
+  expect(byName('.pagination')).toHaveLength(0);
+  expect(byName('option[value=none]').text()).toContain('（1）');
   expect(byName('#collection-entries tbody tr')).toHaveLength(1);
   expect(byName('#collection-entries .collection-site a').attr('href')).toBe('/site/site-0.example.tw/');
   const matching = search('example.tw');
@@ -229,7 +233,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.locator('#collection-summary').getByRole('button', { name: '追蹤' }).click();
       expect(await page.locator('#collection-summary tbody tr').first().innerText()).toContain('100');
       const missing = page.locator('.collection-missing').first();
-      expect(await missing.innerText()).toContain('缺 11 項');
+      expect(await missing.innerText()).toContain('完整欄位缺 11／11');
       expect(await missing.locator('li').first().isVisible()).toBe(false);
       expect(
         await page
@@ -257,10 +261,10 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           expect(await row.evaluate((e) => e.getBoundingClientRect().height)).toBeLessThanOrEqual(96);
           await row.locator('.row-more').click();
           expect(await retry.isVisible()).toBe(true);
+          expect(await row.locator('.collection-missing summary').isVisible()).toBe(false);
+          expect(await row.locator('.phone-gap').innerText()).toContain('渠道：自然搜尋');
           await row.locator('.row-more').click();
-          await row.locator('.collection-missing summary').click();
-          expect(await row.locator('.collection-missing li').first().isVisible()).toBe(true);
-          await row.locator('.collection-missing summary').click();
+          expect(await row.locator('.phone-gap p').isVisible()).toBe(false);
         } else {
           await scroller.evaluate((e) => {
             e.scrollLeft = e.scrollWidth;
@@ -301,7 +305,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await page.locator('th[aria-sort=ascending]').innerText()).toContain('最近抓取');
       await page.goto(origin + '/status/collection/?state=complete');
       expect(await page.locator('.empty').innerText()).toBe('沒有符合條件的網域。');
-      expect(await page.locator('.pagination').innerText()).toContain('第 1 / 1 頁');
+      expect(await page.locator('.pagination').count()).toBe(0);
       expect(await page.locator('.pagination a').count()).toBe(0);
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 844 });
@@ -327,8 +331,8 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       }
       await page.setViewportSize({ width: 320, height: 844 });
       await page.goto(origin + '/status/collection/?source=none');
-      expect(await page.locator('.subnav [aria-current=page]').innerText()).toBe('待補資料');
-      expect(await page.locator('.subnav a:visible').count()).toBe(2);
+      expect(await page.locator('.subnav [aria-current=page]').innerText()).toBe('逐站進度');
+      expect(await page.locator('.subnav a:visible').count()).toBe(3);
       expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
       const noScript = await browser.newContext({ javaScriptEnabled: false });
       const plainPage = await noScript.newPage();
