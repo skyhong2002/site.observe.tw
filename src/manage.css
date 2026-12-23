@@ -540,9 +540,6 @@
   width: 12%;
 }
 #collection-entries th:nth-child(7) {
-  width: 9%;
-}
-#collection-entries th:nth-child(8) {
   width: 7%;
 }
 #collection-entries td {
@@ -1002,18 +999,6 @@
   }
 }
 @media (max-width: 640px) {
-  main:has(.manual-workspace, .edit-form, .tech-detail) .subnav:has(a:nth-child(5)) {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.25fr) minmax(0, 1fr);
-    gap: 2px;
-    width: 100%;
-  }
-  main:has(.manual-workspace, .edit-form, .tech-detail) .subnav:has(a:nth-child(5)) a {
-    justify-content: center;
-    padding: 0;
-    height: 40px;
-    font-size: clamp(12px, 3.6vw, 14px);
-  }
   .manage-filter .toolbar .select-field {
     flex: 1 1 210px;
   }
@@ -1620,7 +1605,7 @@
   }
   .js .watch-table tbody td.compact-metric[data-label]::before {
     display: inline;
-    content: "月造訪 ";
+    content: "全站造訪 ";
     color: var(--muted);
     font-size: 12px;
   }
@@ -1810,7 +1795,7 @@
     display: none;
   }
   .js #report-collection tbody td.compact-metric[data-label]::before {
-    content: "比較月造訪";
+    content: "比較月全站造訪";
   }
   .js #report-collection tbody td.compact-metric {
     grid-column: 1 / 3;

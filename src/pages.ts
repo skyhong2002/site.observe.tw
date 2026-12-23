@@ -16,6 +16,7 @@ import { taiwanVisits } from './taiwan-estimate.ts';
 import { THEME_SCRIPT, THEME_TOGGLE } from './theme.ts';
 import type { TopicOverview } from './topics.ts';
 import { limitedTraffic, limitRows, trafficNumber, twoDigits, visibleChannel } from './traffic-access.ts';
+import { UNITS_SCRIPT, unitLine } from './units.ts';
 
 // Server-rendered pages in the report's design (style.css). Every page has the
 // same shape: the site header, a page head (title, one-line description, page
@@ -95,7 +96,7 @@ export const taiwanVisitsCell = (s: {
   return sortCell(
     'num',
     s.taiwanVisits,
-    `<span class="estimate" title="${html(note)}">${s.taiwanBasis === 'bound' ? '&lt;' : '≈'}${vol(s.taiwanVisits)}</span>`,
+    `<button type="button" class="estimate" data-why="${html(note)}">${s.taiwanBasis === 'bound' ? '&lt;' : '≈'}${vol(s.taiwanVisits)}</button>`,
   );
 };
 /** A visits cell, sorted by the number rather than its text. */
@@ -104,13 +105,13 @@ export const tw = (iso: string | null) =>
   iso ? new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, dateStyle: 'short', timeStyle: 'short' }) : '';
 export const twDate = (iso: string) => new Date(iso).toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' });
 
-export type Nav = 'report' | 'table' | 'collection' | 'missing' | 'topics' | 'tech' | 'status' | 'watch' | 'discover' | 'sites' | null;
+export type Nav = 'report' | 'table' | 'collection' | 'topics' | 'tech' | 'status' | 'watch' | 'discover' | 'sites' | null;
 /** The header holds the main pages; the ranking's two views are tabs above its title (sectionTabs). */
 const NAV: Array<[string, string, Nav[]]> = [
   ['/', '流量排行', ['report', 'table']],
   ['/tag/', '標籤概況', ['topics']],
   ['/tech/', '網站技術', ['tech']],
-  ['/status/', '資料更新狀態', ['status', 'collection', 'missing']],
+  ['/status/', '資料更新狀態', ['status', 'collection']],
   ['/watch/', '追蹤網域', ['watch', 'discover']],
 ];
 const SECTIONS: Array<[string, Array<[Exclude<Nav, null>, string, string]>]> = [
@@ -132,8 +133,7 @@ const SECTIONS: Array<[string, Array<[Exclude<Nav, null>, string, string]>]> = [
     '資料更新狀態',
     [
       ['status', '/status/', '總覽'],
-      ['collection', '/status/collection/', '逐站進度'],
-      ['missing', '/status/collection/?view=report&amp;source=all&amp;needs=report', '待補資料'],
+      ['collection', '/status/collection/', '逐站資料'],
     ],
   ],
 ];
@@ -402,7 +402,8 @@ export const SITE_CARD_SCRIPT = `<script>
 </script>`;
 
 /** Lets the stylesheet collapse long chip rows only when the script that expands them will run. */
-export const JS_FLAG = "<script>document.documentElement.classList.add('js')</script>" + THEME_SCRIPT + DOMAIN_DISPLAY_SCRIPT;
+export const JS_FLAG =
+  "<script>document.documentElement.classList.add('js')</script>" + THEME_SCRIPT + UNITS_SCRIPT + DOMAIN_DISPLAY_SCRIPT;
 
 export function layout(
   title: string,
@@ -432,6 +433,19 @@ export const section = (title: string, inner: string, extra = '') => `<section c
 /** Descriptive cells show their full text and wrap inside a `.prose-cell`. */
 export const tableDescription = (text: string) => html(text);
 
+/** One list of the month's sites, asked two ways: the four figures a report needs, or every field collection looks for. */
+export const fieldScope = (month: string, scope: 'report' | 'all', fields: { report: number; all: number }, q = '') => {
+  const search = q ? `&q=${encodeURIComponent(q)}` : '';
+  return toggle('檢查', [
+    [
+      `報表 ${fields.report} 欄`,
+      `/status/collection/?month=${month}&view=report&source=all&needs=report${search}`,
+      scope === 'report',
+      '造訪量、搜尋、AI 與台灣占比',
+    ],
+    [`全部 ${fields.all} 欄`, `/status/collection/?month=${month}&view=collection${search}`, scope === 'all', '另含其他來源與互動資料'],
+  ]);
+};
 /** Nothing to list: why, and the one or two things that help. `actions` holds links, the main one as `a.button`. */
 export const emptyState = (title: string, why = '', actions = '', id = '') =>
   `<div class="empty"${id ? ` id="${id}"` : ''}><strong>${title}</strong>${why ? `<p>${why}</p>` : ''}${actions ? `<p class="empty-actions">${actions}</p>` : ''}</div>`;
@@ -659,7 +673,7 @@ export function rankingPage(
       '全站訪客的導流比例（Similarweb 不分國家）；「台灣」欄是台灣訪客占全站的比例',
     ],
     ['台灣次數', tableHref({ unit: 'tw' }), unit === 'tw', '台灣造訪 × 占比換算的造訪次數（估算：假設台灣訪客的導流組成與全站相同）'],
-    ['全球次數', tableHref({ unit: 'count' }), unit === 'count', '流量 × 占比換算的全站造訪次數；搜尋即試算表的「搜尋S」'],
+    ['全站次數', tableHref({ unit: 'count' }), unit === 'count', '流量 × 占比換算的全站造訪次數；搜尋即試算表的「搜尋S」'],
   ])}${
     from
       ? toggle('顯示', [
@@ -768,13 +782,13 @@ ${shareCols.map((c, i) => (i < 2 ? shareCell(s, c) : shareCell(s, c).replace('<t
     month ? `${monthLabel(month)} ${topic ?? '全部'}・完整數據` : '完整數據',
     {
       title: '完整數據',
-      dek: '單一月份所有網站的流量與導流數字',
+      dek: '單一月份所有網站的造訪與導流數字',
       actions: month ? `<a href="${csv}">下載 CSV</a>` : '',
       toolbar: month ? filters : '',
     },
-    `${month ? `<details class="refine" data-wide-open open><summary>數值與篩選<span>${[{ share: '占比', tw: '台灣次數', count: '全球次數' }[unit], show === 'change' ? '差距' : '當月', source ? html(SOURCE_LABEL[source] ?? source) : '', topic ? `只看 ${html(topic)}` : '', ...exclude.map((t) => `不含 ${html(t)}`)].filter(Boolean).join('・')}</span></summary><div class="toolbar">${views}${sourceSelect}</div><div class="chip-rows">${chips}</div></details>${collected}` : ''}<section class="block"><p class="results-line" data-table-count="ranking" data-total="${list.length}">${total > list.length ? `前 ${list.length} 站，共 ${total} 站` : `${list.length} 個網站`}${sourceNote ? `・${sourceNote}` : ''}</p>
-${table(
-  `<th class="rank" aria-sort="ascending" title="名次（依台灣造訪量）">#</th><th class="l">網站</th><th class="l">標籤</th><th class="num" title="台灣造訪量 ＝ 流量 × 台灣占比；名次依此排序">台灣造訪</th><th class="num">流量</th>${sourced ? '<th class="l" title="流量數字不是 Similarweb 自己的時，標出來源">來源</th>' : ''}<th class="num" data-short="成長" title="全球流量與比較月份相比">流量成長</th><th class="num" title="比較月份的名次">${prevHead}</th>${shareCols
+    `${month ? `<details class="refine" data-wide-open open><summary>數值與篩選<span>${[{ share: '占比', tw: '台灣次數', count: '全站次數' }[unit], show === 'change' ? '差距' : '當月', source ? html(SOURCE_LABEL[source] ?? source) : '', topic ? `只看 ${html(topic)}` : '', ...exclude.map((t) => `不含 ${html(t)}`)].filter(Boolean).join('・')}</span></summary><div class="toolbar">${views}${sourceSelect}</div><div class="chip-rows">${chips}</div></details>${collected}` : ''}<section class="block"><p class="results-line" data-table-count="ranking" data-total="${list.length}">${total > list.length ? `前 ${list.length} 站，共 ${total} 站` : `${list.length} 個網站`}${sourceNote ? `・${sourceNote}` : ''}</p>
+${list.length ? unitLine(list.some((s) => s.taiwanBasis && s.taiwanBasis !== 'measured')) : ''}${table(
+  `<th class="rank" aria-sort="ascending" title="名次（依台灣造訪量）">#</th><th class="l">網站</th><th class="l">標籤</th><th class="num" title="台灣造訪 ＝ 全站造訪 × 台灣占比；名次依此排序">台灣造訪</th><th class="num" title="整個網站的造訪，不分國家">全站造訪</th>${sourced ? '<th class="l" title="流量數字不是 Similarweb 自己的時，標出來源">來源</th>' : ''}<th class="num" title="全站造訪與比較月份相比">全站變化</th><th class="num" title="比較月份的名次">${prevHead}</th>${shareCols
     .map((c) => `<th class="num" title="${html(c.title)}">${c.head}${unit === 'share' ? ' %' : ''}${show === 'change' ? ' ±' : ''}</th>`)
     .join('')}`,
   rowsHtml,
@@ -788,7 +802,7 @@ ${table(
 ${list.length ? `<p class="note table-note">名次依「台灣造訪」排列，沒有台灣占比的網站在最後。「—」是未知，不是零。<a href="#method">各欄怎麼算</a></p>` : ''}</section>`,
     {
       nav: 'table',
-      method: `${TRAFFIC_METHOD}${methodPart('各欄怎麼算', `<p>名次依「台灣造訪」（流量 × 台灣占比；沒有台灣占比的網站排在最後）。台灣造訪、流量與次數都是每月造訪次數，k、m、b 分別是千、百萬、十億。成長與「${prevHead}」都與${from ? ` ${monthLong(from)} ` : '前一個月'}比較。流量之後各欄是導流來源（台灣是台灣訪客）：「占比 %」是占全站造訪的比例（Similarweb 的導流組成不分國家）；「台灣次數」是台灣造訪 × 比例，屬於估算，假設台灣訪客的導流組成與全站相同，台灣占比低的網站誤差較大；「全球次數」是流量 × 比例（搜尋即試算表的「搜尋S」）${show === 'change' ? `；目前顯示與 ${from ? monthLong(from) : ''} 的差距，${unit === 'share' ? '▲1.2 表示多 1.2 個百分點' : '▲ 為增加的造訪次數'}` : ''}。直接、社群等來源只有 Similarweb 有，搜尋、AI、台灣在 Similarweb 沒有的月份用試算表；Similarweb 每月只給最新一個月的組成。點表頭可排序。</p>`)}`,
+      method: `${TRAFFIC_METHOD}${methodPart('各欄怎麼算', `<p>名次依「台灣造訪」（全站造訪 × 台灣占比；沒有台灣占比的網站排在最後）。台灣造訪、全站造訪與次數都是每月造訪次數，k、m、b 分別是千、百萬、十億。全站變化與「${prevHead}」都與${from ? ` ${monthLong(from)} ` : '前一個月'}比較。全站造訪之後各欄是導流來源（台灣是台灣訪客）：「占比 %」是占全站造訪的比例（Similarweb 的導流組成不分國家）；「台灣次數」是台灣造訪 × 比例，屬於估算，假設台灣訪客的導流組成與全站相同，台灣占比低的網站誤差較大；「全站次數」是全站造訪 × 比例（搜尋即試算表的「搜尋S」）${show === 'change' ? `；目前顯示與 ${from ? monthLong(from) : ''} 的差距，${unit === 'share' ? '▲1.2 表示多 1.2 個百分點' : '▲ 為增加的造訪次數'}` : ''}。直接、社群等來源只有 Similarweb 有，搜尋、AI、台灣在 Similarweb 沒有的月份用試算表；Similarweb 每月只給最新一個月的組成。點表頭可排序。</p>`)}`,
     },
   );
 }
@@ -859,7 +873,7 @@ ${
       )
     : ''
 }
-<section class="block"><h2>網站清單</h2><div class="toolbar">${tableSearch('members', '搜尋網站名稱或網域')}</div><p class="results-line" data-table-count="members" data-total="${selected.sites}">${selected.sites} 個網站${limitRows(members).length < members.length ? `，公開頁顯示前 ${limitRows(members).length} 個` : ''}・累計造訪量 ${volText(selected.visits) || '—'}</p>${table(
+<section class="block"><h2>網站清單</h2><div class="toolbar">${tableSearch('members', '搜尋網站名稱或網域')}</div>${unitLine()}<p class="results-line" data-table-count="members" data-total="${selected.sites}">${selected.sites} 個網站${limitRows(members).length < members.length ? `，公開頁顯示前 ${limitRows(members).length} 個` : ''}・累計造訪量 ${volText(selected.visits) || '—'}</p>${table(
         '<th class="l">網站</th><th class="l">標籤</th><th class="num">有資料月數</th><th class="num" aria-sort="descending">累計造訪量</th><th class="num" title="累計造訪量除以有資料月數；資料月數不同的網站用這欄比較">月平均</th><th class="num">占標籤流量</th><th class="num">搜尋占比</th><th class="num">AI 占比</th>',
         memberRows,
         '尚無網站。',
@@ -918,7 +932,7 @@ ${
     : `<section class="block">${emptyState('還沒有標籤', '網站加入追蹤並掛上標籤後，這裡會依標籤彙整流量。', '<a class="button" href="/watch/">看追蹤名單</a><a href="/status/">查看更新狀態</a>')}</section>`
 }${
   data.topics.length
-    ? `<section class="block"><h2>全部標籤</h2><div class="toolbar">${tableSearch('topics', '搜尋標籤')}</div><p class="results-line" data-table-count="topics" data-total="${data.topics.length}">${data.topics.length} 個標籤</p>${table(
+    ? `<section class="block"><h2>全部標籤</h2><div class="toolbar">${tableSearch('topics', '搜尋標籤')}</div>${unitLine()}<p class="results-line" data-table-count="topics" data-total="${data.topics.length}">${data.topics.length} 個標籤</p>${table(
         '<th class="l">標籤</th><th class="num">網站數</th><th class="num">有流量資料</th><th class="num" aria-sort="descending">累計造訪量</th><th class="num" title="累計造訪量除以有流量資料的網站數">每站平均</th><th class="num">搜尋占比</th><th class="num">AI 占比</th><th class="l" data-nosort>流量最大的網站</th>',
         rowsHtml,
         '尚無標籤。',
@@ -1176,7 +1190,10 @@ const shareRows = (items: Array<{ label: string; hint?: string; share: number }>
 
 /** Everything Similarweb said about the newest profiled month: ranks, engagement, every channel, the top countries. */
 export function similarwebSection(
-  site: Pick<SitePage, 'domain' | 'profile' | 'category' | 'similarSites' | 'trackedSimilar' | 'similarGrades' | 'similarNames' | 'months'>,
+  site: Pick<
+    SitePage,
+    'domain' | 'profile' | 'category' | 'similarSites' | 'trackedSimilar' | 'similarGrades' | 'similarNames' | 'months'
+  > & { profiles?: TrafficProfile[] },
 ) {
   const p = site.profile;
   if (!p) return '';
@@ -1199,9 +1216,7 @@ export function similarwebSection(
     p.pagesPerVisit ? trafficNumber(p.pagesPerVisit, 2) : '',
     '平均看幾頁',
   )}${card('跳出率', p.bounceRate === null ? '' : pct(p.bounceRate), '只看一頁就離開')}</div>`;
-  const channels = CHANNELS.filter(([key]) => visibleChannel(key) && p.channels[key] !== undefined)
-    .map(([key, label, hint]) => ({ label, hint, share: p.channels[key] as number }))
-    .sort((a, b) => b.share - a.share);
+  const history = site.profiles?.length ? site.profiles : [p];
   const countryTotal = p.countries.reduce((a, c) => a + c.share, 0);
   const countries = [
     ...p.countries.map((c) => ({ label: regionName(c.code), share: c.share })),
@@ -1221,7 +1236,10 @@ export function similarwebSection(
     : '';
   return section(
     `流量組成 <small>Similarweb${p.source === 'manual' ? ' 平台補登' : p.source === 'community' ? ' 社群貢獻' : ''}・${monthLong(p.month)}</small>`,
-    `<div class="composition"><div class="chart-box"><h3>訪客從哪裡來</h3>${shareRows(channels, visits)}</div><div class="chart-box"><h3>訪客在哪個國家</h3>${shareRows(countries, visits)}<h3 class="figures-title">排名與互動</h3>${
+    `<div class="composition"><div class="chart-box"><h3>訪客從哪裡來${history.length > 1 ? '<small>點一列看各月走勢</small>' : ''}</h3>${channelRows(
+      history.map((h) => ({ month: h.month, shares: h.channels, source: h.source })),
+      visits,
+    )}</div><div class="chart-box"><h3>訪客在哪個國家</h3>${shareRows(countries, visits)}<h3 class="figures-title">排名與互動</h3>${
       p.globalRank || p.countryRank || p.categoryRank || p.timeOnSite !== null || p.pagesPerVisit || p.bounceRate !== null
         ? cards
         : '<p class="note">這個月份沒有排名與停留資料。</p>'
@@ -1266,43 +1284,47 @@ const points = (change: number | null, unit = ' 個百分點') =>
       ? '<span class="shift">持平</span>'
       : `<span class="shift">${change < 0 ? '▼' : '▲'}${trafficNumber(Math.abs(change * 100), Math.abs(change) < 0.001 ? 2 : 1)}${unit}</span>`;
 /**
- * One small line chart per traffic channel (small multiples rather than ten colors on one chart). Each has its
- * own scale from 0, so a small channel's movement shows; the head gives the latest share and the change from
- * the month before. Channels are ordered by their latest share, largest first.
+ * Where visitors come from: one row per source, largest first, that opens to its months. A desktop shows the charts of the
+ * three largest at once. Sources that never reached 1% wait behind a line, and ones with no figure are named as unknown.
  */
-export function channelTiles(
+export function channelRows(
   months: Array<{ month: string; shares: Partial<Record<TrafficChannel, number>>; source?: 'manual' | 'community' }>,
+  visits: number | null = null,
 ) {
   if (!months.length) return '<p class="note muted">還沒有 Similarweb 的導流來源資料。</p>';
   const last = months.at(-1) as (typeof months)[number];
   const prev = months.at(-2);
   const reported = (key: TrafficChannel) => months.some((m) => m.shares[key] !== undefined);
   const unknown = CHANNELS.filter(([key]) => visibleChannel(key) && !reported(key)).map(([, label]) => label);
-  // Sources that never brought one visit in a hundred wait behind a line; AI tools are followed however small.
+  // AI tools are followed however small they are.
   const minor = (key: TrafficChannel) => key !== 'GenAi' && months.every((m) => (m.shares[key] ?? 0) < 0.01);
+  const digits = (v: number) => (v && v < 0.0095 ? 2 : 1);
   const drawn = CHANNELS.filter(([key]) => visibleChannel(key) && reported(key))
     .map(([key, label, hint]) => ({ key, label, hint, now: last.shares[key] ?? null }))
     .sort((a, b) => (b.now ?? -1) - (a.now ?? -1))
     .map(({ key, label, hint, now }) => {
       const before = prev?.shares[key] ?? null;
-      const chart = lineChart(
-        months.map((m) => ({ month: m.month, value: m.shares[key] ?? null })),
-        {
-          label: `${label}占比`,
-          fmt: (v) => `${trafficNumber(v * 100, !v ? 0 : v < 0.01 ? 2 : v < 0.1 ? 1 : 0)}%`,
-          height: 150,
-          wide: 420,
-        },
-      );
-      const tile = `<details class="chart-box channel-tile${now ? '' : ' zero'}" data-wide-open open><summary><h3>${html(label)} <b>${pct(now, now && now < 0.0095 ? 2 : 1)}</b>${before === null || now === null ? '' : points(now - before)}</h3></summary><p class="note">${html(hint)}</p>${chart}</details>`;
-      return { label, tile, minor: minor(key) };
+      const change = before === null || now === null ? '' : points(now - before);
+      const head = `<span class="share-name">${html(label)}<small>${html(hint)}</small></span><span class="share-bar" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, (now ?? 0) * 100)).toFixed(1)}%"></i></span><b>${now === null ? '—' : pct(now, digits(now))}</b><small class="share-visits">${visits !== null && now ? `約 ${volText(visits * now)}` : ''}</small>`;
+      const row =
+        months.length < 2
+          ? `<li class="share-row${now ? '' : ' zero'}"><div>${head}</div></li>`
+          : `<li class="share-row${now ? '' : ' zero'}"><details><summary>${head}</summary><p class="note">${change ? `比前一次 ${change}。` : ''}各來源刻度不同，都從 0 開始。</p>${lineChart(
+              months.map((m) => ({ month: m.month, value: m.shares[key] ?? null })),
+              {
+                label: `${label}占比`,
+                fmt: (v) => `${trafficNumber(v * 100, !v ? 0 : v < 0.01 ? 2 : v < 0.1 ? 1 : 0)}%`,
+                height: 150,
+                wide: 620,
+              },
+            )}</details></li>`;
+      return { label, row, minor: minor(key) };
     });
   const main = drawn.filter((d) => !d.minor);
   const rest = main.length ? drawn.filter((d) => d.minor) : [];
-  const tiles = (main.length ? main : drawn).map((d) => d.tile).join('');
-  return `<div class="channel-tiles">${tiles}</div>${
+  return `<ul class="share-list channels">${(main.length ? main : drawn).map((d) => d.row).join('')}</ul>${
     rest.length
-      ? `<details class="minor-channels"><summary>占比一直不到 1% 的來源：${rest.map((d) => html(d.label)).join('、')}</summary><div class="channel-tiles">${rest.map((d) => d.tile).join('')}</div></details>`
+      ? `<details class="minor-channels"><summary>一直不到 1%：${rest.map((d) => html(d.label)).join('、')}</summary><ul class="share-list channels">${rest.map((d) => d.row).join('')}</ul></details>`
       : ''
   }${unknown.length ? `<p class="note">沒有資料的來源：${unknown.join('、')}。未知不等於 0。</p>` : ''}`;
 }
@@ -1563,21 +1585,22 @@ export function sitePage(
     behind
       ? notice(
           'warn',
-          `${monthLabel(currentMonth)} 還沒有這個網站的資料，以下是 ${monthLabel(latest.month)}。<a href="/status/collection/?view=collection&amp;q=${encodeURIComponent(site.domain)}">查看收集狀況</a>`,
+          `${monthLabel(currentMonth)} 還沒有這個網站的資料，以下是 ${monthLabel(latest.month)}。<a href="/status/collection/?view=collection&amp;q=${encodeURIComponent(site.domain)}">查看收集狀況</a>${canEdit ? `　<a href="/site/${html(site.domain)}/manual/?month=${currentMonth}">人工補登</a>` : ''}`,
         )
       : ''
   }<section class="site-hero" id="visits" aria-label="每月造訪"><div class="hero-figure">${
     latest
-      ? `<p class="hero-label">${monthLong(latest.month)}造訪量</p><p class="hero-value">${vol(now)}<small>${wan(now as number)}</small></p>${
+      ? `<p class="hero-label">${monthLong(latest.month)}全站造訪</p><p class="hero-value">${vol(now)}<small>${wan(now as number)}</small></p>${
           growth === null
             ? '<p class="hero-change muted">沒有前一個月可以比較</p>'
             : `<p class="hero-change">${signed(growth)}<span class="muted">比 ${monthLabel(shiftMonth(latest.month, -1))}（${volText(before as number)}）</span></p>`
         }<dl class="hero-facts"><div><dt>台灣造訪</dt><dd>${share === null ? '—' : `約 ${vol((now as number) * share)}`}</dd></div><div><dt>台灣占比</dt><dd>${pct(share) || '—'}</dd></div></dl><p class="note">${latest.similarweb !== null ? 'Similarweb 估算' : html(originOf(latest).slice(1))}</p>`
-      : `<p class="hero-label">造訪量</p><p class="hero-value">—</p><p class="note">${noEstimate ? 'Similarweb 沒有這個網站的估算。' : '還沒有取得任何月份。'}沒有資料不代表沒有流量。</p>`
+      : `<p class="hero-label">全站造訪</p><p class="hero-value">—</p><p class="note">${noEstimate ? 'Similarweb 沒有這個網站的估算。' : '還沒有取得任何月份。'}沒有資料不代表沒有流量。</p>`
   }</div><div class="hero-chart"><h2>每月造訪</h2>${lineChart(
     ordered.map((m) => ({ month: m.month, value: visitsAt(m), sheet: m.similarweb === null && visitsAt(m) !== null })),
     { label: '每月造訪', fmt: volText, height: 240, wide: 760 },
   )}</div></section>`;
+  const units = latest ? unitLine() : '';
   const s = site.state;
   const fetchState = s
     ? `最近成功抓取 ${tw(s.lastSuccessAt) || '—'}；最近嘗試 ${tw(s.lastAttemptAt) || '—'}${s.nextAttemptAt ? `；下次最早 ${tw(s.nextAttemptAt)}` : ''}${s.failures ? `；連續失敗 ${s.failures} 次（${displayHtml(s.lastError)}）` : ''}。`
@@ -1604,19 +1627,11 @@ export function sitePage(
   const charted = new Set(site.profiles.map((p) => p.month));
   const uncharted = ordered.some((m) => !charted.has(m.month) && (m.searchShare !== null || m.aiShare !== null));
   const trends = `${
-    site.profiles.length
-      ? section(
-          '導流來源走勢',
-          channelTiles(site.profiles.map((p) => ({ month: p.month, shares: p.channels, source: p.source }))),
-          ' id="trends"',
-        )
-      : ''
-  }${
     uncharted
       ? section(
           '導流占比',
           `<div class="charts"><div class="chart-box"><h3>搜尋占比</h3>${shareChart('searchShare', 0, '搜尋占比')}</div><div class="chart-box"><h3>AI 占比</h3>${shareChart('aiShare', 2, 'AI 占比')}</div></div>`,
-          site.profiles.length ? '' : ' id="trends"',
+          ' id="trends"',
         )
       : ''
   }`;
@@ -1695,7 +1710,7 @@ export function sitePage(
   const jump = `<nav class="jump" aria-label="本頁內容">${(
     [
       ['composition', '流量組成', composition],
-      ['trends', '來源走勢', trends],
+      ['trends', '導流占比', trends],
       ['months', '逐月數字', numbers],
       ['popularity', '其他熱門度', popularity],
       ['tech', '技術摘要', tech],
@@ -1716,7 +1731,7 @@ export function sitePage(
       tabs: siteTabs(site.domain, 'overview', canEdit),
       breadcrumbs: siteCrumbs(site),
     },
-    `${expediteNotice ? notice(expedite?.notice === 'unavailable' ? 'warn' : 'ok', expediteNotice) : ''}${hero}${stats}${jump}
+    `${expediteNotice ? notice(expedite?.notice === 'unavailable' ? 'warn' : 'ok', expediteNotice) : ''}${hero}${units}${stats}${jump}
 ${composition}
 ${breakdowns}
 ${desktop}
@@ -1737,7 +1752,7 @@ ${section('更新紀錄', `<p class="body">${watchers}</p><p class="note">${fetc
       }${
         site.profiles.length
           ? methodPart(
-              '導流來源走勢',
+              '各來源的走勢',
               `<p>各來源占這個網站造訪的比例；各圖刻度不同，從 0 開始。${monthsNote(site.profiles.length, site.profiles[0].month)}</p>`,
             )
           : ''
@@ -1780,8 +1795,9 @@ export function searchPage({
       !q
         ? ''
         : found.length
-          ? table(
-              `<th class="l">網站</th><th class="l">標籤</th><th class="num">${month ? `${monthLabel(month)} 流量` : '流量'}</th>`,
+          ? unitLine() +
+            table(
+              `<th class="l">網站</th><th class="l">標籤</th><th class="num">${month ? `${monthLabel(month)} 全站造訪` : '全站造訪'}</th>`,
               rowsHtml,
               '',
               3,
@@ -1934,7 +1950,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
   };
   const progress = collection?.total
     ? `<section class="status-collection" aria-labelledby="collection-heading">
-      <header class="status-heading"><h2 id="collection-heading">${monthLabel(collection.month)} 收集進度</h2><a href="${collectionHref}">逐站進度 ${icon('arrow')}</a></header>
+      <header class="status-heading"><h2 id="collection-heading">${monthLabel(collection.month)} 收集進度</h2><a href="${collectionHref}">逐站資料 ${icon('arrow')}</a></header>
       <div class="status-progress-number"><strong>${collection.complete.toLocaleString('en-US')}</strong><span> / ${collection.total.toLocaleString('en-US')} 站完整</span><b>${Math.floor((collection.complete / collection.total) * 100)}%</b></div>
       <progress max="${collection.total}" value="${collection.complete}" aria-label="${monthLabel(collection.month)} 完整網域">${collection.complete} / ${collection.total}</progress>
       <div class="status-next"><strong>${estimate()}</strong></div>
@@ -2318,7 +2334,7 @@ ${sortCell('l wide more watch-history', w.lastSuccessAt?.toISOString() ?? null, 
 ${sortCell('l wide more', w.requestedAt.toISOString(), `<span class="site-domain">${tw(w.requestedAt.toISOString())}</span>`)}${showAddedBy ? `<td class="l wide more"><span class="radar">${html(w.addedBy)}</span></td>` : ''}
 ${removable ? `<td class="wide bare more"><form class="inline" method="post" action="/watch/remove" onsubmit="return confirm('停止追蹤 ${displayHtml(w.domain)}？')"><input type="hidden" name="domain" value="${html(w.domain)}"><button type="submit" class="quiet" aria-label="停止追蹤 ${html(w.domain)}">移除</button></form></td>` : ''}</tr>`;
   };
-  const head = `<th class="l">網站</th><th class="l">標籤</th><th class="num">最新造訪量</th><th class="l">資料月份</th><th class="l" data-short="抓取紀錄">最近成功</th><th class="l">加入時間</th>${showAddedBy ? '<th class="l">加入者</th>' : ''}${removable ? '<th data-nosort><span class="sr-only">操作</span></th>' : ''}`;
+  const head = `<th class="l">網站</th><th class="l">標籤</th><th class="num">全站造訪</th><th class="l">資料月份</th><th class="l" data-short="抓取紀錄">最近成功</th><th class="l">加入時間</th>${showAddedBy ? '<th class="l">加入者</th>' : ''}${removable ? '<th data-nosort><span class="sr-only">操作</span></th>' : ''}`;
   const services = others
     .filter((o) => o.requester !== 'sheet')
     .sort((a, b) => Number(b.requester === 'tag') - Number(a.requester === 'tag'));
@@ -2339,10 +2355,7 @@ ${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` 
 <div class="watch-tag-options">${tagChoices.map(([tag, count]) => `<label class="chip-filter watch-tag"><input type="checkbox" class="sr-only" name="tag" value="${html(tag)}"${draft?.tags.includes(tag) ? ' checked' : ''}>${html(tag)}<span aria-hidden="true">${count.toLocaleString('zh-TW')}</span></label>`).join('')}</div>
 <p class="watch-tag-empty" data-tag-empty hidden>沒有符合的標籤。</p><small>不選就不加新標籤；已有標籤會保留。</small></fieldset>
 <div class="watch-submit"><button type="submit" class="primary">加入追蹤</button><span data-tag-count role="status" hidden></span></div></form></details>${WATCH_TAG_SCRIPT}`
-    : notice(
-        'info',
-        `僅限指定管理員加入或移除網域。${loginEnabled && !signedIn ? '管理員請<a href="/auth/google?next=/watch/">登入</a>。' : ''}`,
-      );
+    : `<p class="note quiet-note">僅限指定管理員加入或移除網域。${loginEnabled && !signedIn ? '管理員請<a href="/auth/google?next=/watch/">登入</a>。' : ''}</p>`;
   const feedback = flash
     ? notice(flash.startsWith('已') ? (skipped.length || flash.includes('略過') ? 'warn' : 'ok') : 'error', displayHtml(flash))
     : '';
@@ -2355,7 +2368,7 @@ ${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` 
     ${tableSearch(id, '搜尋名稱或網域')}</div>
     ${total > rows.length ? `<p class="watch-scope">公開頁顯示前 ${rows.length} 個，僅搜尋這些網站。</p>` : ''}
     <p role="status" class="manage-count" data-table-count="${id}" data-total="${rows.length}">${rows.length} 個網站</p>
-    ${table(head, rows.map(rowHtml).join(''), '', 6 + Number(showAddedBy) + Number(removable), id, { className: 'watch-table compact-list', order: '加入時間新到舊' })}`
+    ${unitLine()}${table(head, rows.map(rowHtml).join(''), '', 6 + Number(showAddedBy) + Number(removable), id, { className: 'watch-table compact-list', order: '加入時間新到舊' })}`
     : list
       ? emptyState('這份名單目前是空的', '這項服務還沒有提供追蹤網域。', '<a class="button" href="/watch/">查看手動追蹤</a>')
       : emptyState(
@@ -2367,7 +2380,7 @@ ${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` 
     '追蹤網域',
     {
       title: '追蹤網域',
-      dek: `追蹤名單中的最新造訪量${targetMonth ? '，目標月份為 ' + monthLabel(targetMonth) : ''}。`,
+      dek: `追蹤名單與各站最新一個月的全站造訪${targetMonth ? '，目標月份為 ' + monthLabel(targetMonth) : ''}。`,
     },
     `${feedback}${skippedLines}${tabs}${form}<section class="block" id="list" aria-label="${requesterLabel(list?.requester ?? 'manual')}">${content}</section>`,
     {
@@ -2434,7 +2447,7 @@ export function discoverPage({
   suggestions?: ReadonlyMap<string, string[]>;
 }) {
   const head =
-    '<th class="l">候選網站</th><th class="num" title="將它列為相似網站的來源站數">推薦數</th><th class="num">相似度</th><th class="num">月造訪</th><th class="l" title=".tw 網域，或簡介是繁體中文">台灣線索</th><th class="l">類別</th><th class="l">預設標籤</th><th class="l">推薦它的站</th>' +
+    '<th class="l">候選網站</th><th class="num" title="將它列為相似網站的來源站數">推薦數</th><th class="num">相似度</th><th class="num">全站造訪</th><th class="l" title=".tw 網域，或簡介是繁體中文">台灣線索</th><th class="l">類別</th><th class="l">預設標籤</th><th class="l">推薦它的站</th>' +
     (editor ? '<th data-nosort>操作</th>' : '');
   const self = discoverHref(minVotes, taiwanOnly);
   const row = (c: Candidate) => {
@@ -2469,17 +2482,17 @@ ${sortCell('l wide bare more', tags.join('、'), tags.length ? tagLinks(tags, (t
       dek: '列出尚無自動流量資料、也未手動追蹤的相似網站。',
       toolbar,
     },
-    `${addedFlash(added)}${editor || !loginEnabled ? '' : notice('info', '管理員<a href="/auth/google?next=/discover/">登入</a>後可以直接加入追蹤。')}
+    `${addedFlash(added)}${editor || !loginEnabled ? '' : '<p class="note quiet-note">管理員<a href="/auth/google?next=/discover/">登入</a>後可以直接加入追蹤。</p>'}
 <section class="block candidate-list" aria-label="候選名單">${
       found.length
-        ? `<div class="manage-list-head"><p class="note">月造訪為估算值，相似度取平均。${editor ? '加入時套用預設標籤。' : ''}</p>${tableSearch('candidates', '搜尋候選網域')}</div>
+        ? `<div class="manage-list-head"><p class="note">全站造訪為 similarsites.com 估算，相似度取平均。${editor ? '加入時套用預設標籤。' : ''}</p>${tableSearch('candidates', '搜尋候選網域')}</div>
 <p role="status" class="manage-count" data-table-count="candidates" data-total="${found.length}">${found.length} 個候選網站</p>`
         : ''
     }
-${table(head, found.map(row).join(''), !fetched.tracked ? emptyState('還沒有候選網站', '尚無流量資料可用來查找相似網站。', '<a class="button" href="/watch/">查看追蹤名單</a>') : !fetched.answered ? emptyState('還沒有相似網站資料', '尚未取得 similarsites.com 的查詢結果。', '<a class="button" href="/status/">查看更新狀態</a>') : minVotes > 1 || taiwanOnly ? emptyState('沒有符合的候選網站', '目前沒有網站符合這組推薦條件。', '<a class="button" href="/discover/?min=1">放寬條件</a>') : emptyState('尚無新候選網站', '相似網站中尚未找到可新增的網域。', '<a class="button" href="/watch/">查看追蹤名單</a>'), editor ? 9 : 8, 'candidates', { order: '推薦數、相似度高到低' })}</section>${ADD_WATCH_SCRIPT}`,
+${found.length ? unitLine() : ''}${table(head, found.map(row).join(''), !fetched.tracked ? emptyState('還沒有候選網站', '尚無流量資料可用來查找相似網站。', '<a class="button" href="/watch/">查看追蹤名單</a>') : !fetched.answered ? emptyState('還沒有相似網站資料', '尚未取得 similarsites.com 的查詢結果。', '<a class="button" href="/status/">查看更新狀態</a>') : minVotes > 1 || taiwanOnly ? emptyState('沒有符合的候選網站', '目前沒有網站符合這組推薦條件。', '<a class="button" href="/discover/?min=1">放寬條件</a>') : emptyState('尚無新候選網站', '相似網站中尚未找到可新增的網域。', '<a class="button" href="/watch/">查看追蹤名單</a>'), editor ? 9 : 8, 'candidates', { order: '推薦數、相似度高到低' })}</section>${ADD_WATCH_SCRIPT}`,
     {
       nav: 'discover',
-      method: `<p>相似網站來自 similarsites.com 每個網站頁面列出的最多 20 個相似網站與相似度，每個追蹤中的網站約每月查一次。候選排除有自動流量資料或已手動追蹤的網域，其他來源可能已在追蹤。最多列出 200 站。「月造訪」是 similarsites.com 的估算，與本站 Similarweb 數字來源相近但不保證相同。</p>${methodPart(
+      method: `<p>相似網站來自 similarsites.com 每個網站頁面列出的最多 20 個相似網站與相似度，每個追蹤中的網站約每月查一次。候選排除有自動流量資料或已手動追蹤的網域，其他來源可能已在追蹤。最多列出 200 站。「全站造訪」是 similarsites.com 的估算，與本站 Similarweb 數字來源相近但不保證相同。</p>${methodPart(
         '候選名單',
         `<p>similarsites.com 成功回應 ${fetched.answered.toLocaleString('en-US')} 站，本站有自動流量資料的網站共 ${fetched.tracked.toLocaleString('en-US')} 站。被越多追蹤中的站同時列為相似，越可能是同一個圈子的網站；相似度是 similarsites.com 給的 0–100%。標籤線索不足時預設為「其他」。候選不分國家，取得流量組成後可能會有台灣占比，可再決定要不要留。</p>`,
       )}`,
@@ -2508,7 +2521,7 @@ export function similarPage({
   suggestions?: ReadonlyMap<string, string[]>;
 }) {
   const head =
-    '<th class="l">網站</th><th class="l" data-nosort>簡介</th><th class="l">類別</th><th class="l" title=".tw 網域，或簡介是繁體中文">台灣線索</th><th class="num">相似度</th><th class="num">月造訪</th><th class="num">國內排名</th><th data-nosort><span class="sr-only">操作</span></th>';
+    '<th class="l">網站</th><th class="l" data-nosort>簡介</th><th class="l">類別</th><th class="l" title=".tw 網域，或簡介是繁體中文">台灣線索</th><th class="num">相似度</th><th class="num">全站造訪</th><th class="num">國內排名</th><th data-nosort><span class="sr-only">操作</span></th>';
   const action = (d: string) =>
     tracked.has(d)
       ? `<a class="quiet" href="/site/${html(d)}/">查看流量</a>`
@@ -2564,7 +2577,7 @@ export function similarPage({
         editor || !loginEnabled || !untracked
           ? ''
           : `<p class="note"><a href="/auth/google?next=/site/${html(site.domain)}/similar/">登入</a>後可以把尚未追蹤的加入追蹤。</p>`
-      }${table(
+      }${listing.similar.length ? unitLine() : ''}${table(
         head,
         listing.similar.map(row).join(''),
         emptyState(
@@ -2579,7 +2592,7 @@ export function similarPage({
     )}${reverse}${ADD_WATCH_SCRIPT}`,
     {
       nav: 'table',
-      method: `<p>相似網站名單來自 similarsites.com（Similarweb 旗下），每個網站最多 20 個。簡介、類別、月造訪與國內排名都是 similarsites.com 的估算，與本站 Similarweb 數字來源相近，但不保證相同。加入追蹤前，這些網站沒有本站的流量資料。</p>${methodPart(
+      method: `<p>相似網站名單來自 similarsites.com（Similarweb 旗下），每個網站最多 20 個。簡介、類別、全站造訪與國內排名都是 similarsites.com 的估算，與本站 Similarweb 數字來源相近，但不保證相同。加入追蹤前，這些網站沒有本站的流量資料。</p>${methodPart(
         '相似網站',
         `<p>similarsites.com 依瀏覽行為與內容認定與 ${displayHtml(site.domain)} 相似的網站，${
           fetched ? `${twDate(new Date(fetched).toISOString())} 取得，` : ''
@@ -2605,7 +2618,7 @@ export const radarLabel = (r: Pick<RadarPeriod, 'rank' | 'bucket' | 'bucketLower
   r.rank !== null
     ? `第 ${r.rank} 名`
     : r.bucket !== null
-      ? `前 ${r.bucket.toLocaleString('en-US')} 名`
+      ? cruxLabel(r.bucket)
       : r.bucketLowerBound !== null
-        ? `未入前 ${r.bucketLowerBound.toLocaleString('en-US')} 名`
+        ? `未入${cruxLabel(r.bucketLowerBound)}`
         : '';

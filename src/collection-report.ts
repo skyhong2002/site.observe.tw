@@ -1,10 +1,25 @@
 import type { Collection } from './collection.ts';
+import { coverageFields } from './collection.ts';
 import { collectionLine } from './collection-pages.ts';
 import type { Pool } from './db.ts';
 import { type ManagedSite, managedSites } from './metadata.ts';
 import { monthView, type SiteMonth } from './metrics.ts';
-import { chipRow, domainSearch, emptyState, favicon, html, layout, notice, SOURCE_LABEL, sourceOf, table, vol } from './pages.ts';
+import {
+  chipRow,
+  domainSearch,
+  emptyState,
+  favicon,
+  fieldScope,
+  html,
+  layout,
+  notice,
+  SOURCE_LABEL,
+  sourceOf,
+  table,
+  vol,
+} from './pages.ts';
 import { limitRows } from './traffic-access.ts';
+import { unitLine } from './units.ts';
 
 export interface CollectionReportQuery {
   month?: string;
@@ -25,11 +40,11 @@ export interface CollectionReportQuery {
 const REPORT_FIELDS = { visits: '造訪量', searchShare: '搜尋造訪', aiShare: 'AI', taiwanShareUsed: '台灣占比' } as const;
 const reportKeys = Object.keys(REPORT_FIELDS) as (keyof typeof REPORT_FIELDS)[];
 const SORTS = [
-  ['prevVisits', '比較月造訪量'],
+  ['prevVisits', '比較月全站造訪'],
   ['prevTaiwanVisits', '比較月台灣造訪量'],
   ['prevSearchVisits', '比較月搜尋造訪'],
   ['prevAiVisits', '比較月 AI'],
-  ['visits', '當月造訪量'],
+  ['visits', '當月全站造訪'],
   ['taiwanVisits', '當月台灣造訪量'],
   ['searchVisits', '當月搜尋造訪'],
   ['aiVisits', '當月 AI'],
@@ -167,7 +182,7 @@ export function collectionReportPage(
         : '';
   const gapLink = (key: string, label: string, count: number) =>
     `<a href="${html(href({ source: 'all', needs: key }))}"${selectedGap === key ? ' aria-current="true"' : ''}>${label} <b>${count}</b></a>`;
-  const gapLinks = `<nav class="report-gaps" aria-label="待補範圍">${gapLink('report', '全部待補', empty.length + partial.length)}${gapLink('empty', '完全沒有資料', empty.length)}${gapLink('partial', '缺部分欄位', partial.length)}</nav>`;
+  const gapLinks = `<nav class="report-gaps" aria-label="待補範圍">${gapLink('report', '還缺欄位', empty.length + partial.length)}${gapLink('empty', '完全沒有資料', empty.length)}${gapLink('partial', '缺部分欄位', partial.length)}</nav>`;
   const exclusion =
     excluded.length && omitted.size
       ? `已排除「${html(excluded.join('、'))}」${omitted.size} 站，其中 ${[...omitted].filter((entry) => entry.missing.length).length} 站待補。<a href="${html(href({ exclude: '' }))}">全部納入</a>`
@@ -183,14 +198,14 @@ export function collectionReportPage(
     const outside = shared.filter((entry) => omitted.has(entry)).length;
     const other = incomplete.length - shared.length;
     const parts = [
-      `${state === 'missing' ? '報表待補' : '完全沒有資料'} ${shared.length - outside} 站`,
+      `${state === 'missing' ? '報表還缺' : '完全沒有資料'} ${shared.length - outside} 站`,
       outside ? `被排除的 ${outside} 站` : '',
       other ? `${state === 'missing' ? '報表已齊' : '已有報表數值'} ${other} 站` : '',
     ].filter(Boolean);
     return `<p>${label} ${incomplete.length} 站＝${parts.join('＋')}。</p>`;
   };
-  const comparison = compare('missing', '逐站未完成') + compare('manual-needed', '需人工補登');
-  const scopeNote = `<div class="report-scope"><span>${exclusion}</span>${comparison ? `<details data-wide-open open><summary>與逐站進度對照</summary><div>${comparison}<p>依目前的搜尋、追蹤來源與選取標籤計算，含被排除的網站。需人工補登指自動收集無法再補齊。</p></div></details>` : ''}</div>`;
+  const comparison = compare('missing', '全部欄位還缺') + compare('manual-needed', '需人工補登');
+  const scopeNote = `<div class="report-scope"><span>${exclusion}</span>${comparison ? `<details><summary>和「全部欄位」的數量差在哪</summary><div>${comparison}<p>依目前的搜尋、追蹤來源與選取標籤計算，含被排除的網站。需人工補登指自動收集無法再補齊。</p></div></details>` : ''}</div>`;
   const [key, direction] = sort.split('-') as [(typeof SORTS)[number][0], string];
   matches.sort((a, b) => {
     const left = a[key];
@@ -256,10 +271,10 @@ export function collectionReportPage(
       query.state !== 'all' &&
       (
         {
-          missing: '逐站未完成',
-          complete: '逐站已完成',
+          missing: '還缺全部欄位中的任一項',
+          complete: '全部欄位已齊',
           pending: '待收集',
-          retry: '待重試',
+          retry: '可立即重試',
           'retry-wait': '等待重試',
           'manual-needed': '需人工補登',
         } as Record<string, string>
@@ -315,7 +330,7 @@ export function collectionReportPage(
       )}<button type="submit">套用</button></div><div class="chip-rows">${chips}</div></details>${q || wanted.length || watchSource || query.priority || (query.state && query.state !== 'all') ? `<a href="/status/collection/?month=${month}&amp;view=report&amp;source=all&amp;needs=report">清除條件</a>` : ''}</form>`;
   const numeric = (value: number | null) => (value === null ? '<span class="muted">—</span>' : vol(value));
   const numberHeader = (value: string, text: string) =>
-    `<th class="num"${key === value ? ` aria-sort="${direction === 'asc' ? 'ascending' : 'descending'}"` : ''}><a href="${html(href({ sort: `${value}-${key === value && direction === 'desc' ? 'asc' : 'desc'}` }))}">${text} ↕</a></th>`;
+    `<th class="num"${key === value ? ` aria-sort="${direction === 'asc' ? 'ascending' : 'descending'}"` : ''}><a href="${html(href({ sort: `${value}-${key === value && direction === 'desc' ? 'asc' : 'desc'}` }))}">${text}<span class="arrow${key === value ? ' active' : ''}" aria-hidden="true">${key === value ? (direction === 'asc' ? '▲' : '▼') : '↕'}</span></a></th>`;
   const rows = visible
     .slice((page - 1) * 100, page * 100)
     .map((entry) => {
@@ -326,7 +341,7 @@ export function collectionReportPage(
         )
         .join('');
       const complete = entry.missing.length === 0;
-      const count = `報表欄位缺 ${entry.missing.length}／${reportKeys.length}`;
+      const count = `缺 ${entry.missing.length}／${reportKeys.length}`;
       const action = editor
         ? `<td class="l bare compact-extra"><a class="manage-action${complete ? ' is-complete' : ''}" href="/site/${html(entry.domain)}/manual/?month=${month}">${complete || entry.hasManual ? '修改' : '補登'}</a></td>`
         : '';
@@ -363,28 +378,28 @@ export function collectionReportPage(
       : emptyState(
           '本月報表欄位已齊全',
           '所有網站都有四項報表資料。',
-          `<a class="button" href="/status/collection/?month=${month}&amp;state=all">查看逐站進度</a>`,
+          `<a class="button" href="/status/collection/?month=${month}&amp;state=all">查看全部欄位</a>`,
         );
   const pager = `<nav class="pagination" aria-label="待補資料分頁"><span>符合條件 ${matches.length} 個 · 第 ${page} / ${pages} 頁</span><span>${page > 1 ? `<a href="${html(href({ page: page - 1 }))}">上一頁</a>` : ''} ${page < pages ? `<a href="${html(href({ page: page + 1 }))}">下一頁</a>` : ''}</span></nav>`;
   return layout(
-    '待補資料',
+    '逐站資料',
     {
-      title: `${label(month)} 待補資料（報表\u00a0${reportKeys.length}\u00a0欄）`,
-      dek: `<a href="/status/collection/?month=${month}${query.q ? '&amp;q=' + encodeURIComponent(query.q) : ''}">逐站進度</a>另查互動與其他渠道。${sort === 'prevVisits-desc' ? `按 ${label(from)} 估計造訪量由高到低排列。` : `比較月為 ${label(from)}，造訪量為估算值。`}`,
+      title: `${label(month)} 逐站資料`,
+      dek: '這個月每個網站收到哪些資料、還缺什麼',
       actions: `<a href="/api/v1/rankings.csv?${html(csvParams.toString())}">下載<span class="report-action-detail">報表</span> CSV</a><a href="/#${html(reportHash.toString())}"><span class="report-action-detail">查看</span>流量報表</a>`,
     },
-    `${editor && query.saved ? notice('ok', `已儲存 ${html(query.saved)} 的優先級。`) : ''}${form}
+    `${editor && query.saved ? notice('ok', `已儲存 ${html(query.saved)} 的優先級。`) : ''}${data.entries.length ? fieldScope(month, 'report', { report: reportKeys.length, all: Object.keys(coverageFields(null, []).fields).length }, query.q) : ''}${form}
     ${
       beforeExclusions.length
         ? `${gapLinks}${scopeNote}
     ${matches.length ? collectionLine('report-collection', `${matches.length} 個網站${visible.length < matches.length ? `，公開頁顯示前 ${visible.length} 個` : ''}`) : ''}`
         : ''
     }
-    ${pages > 1 ? pager : ''}${table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 造訪`)}${numberHeader('prevSearchVisits', '搜尋造訪')}${numberHeader('prevAiVisits', 'AI')}<th class="l">缺漏</th>${editor ? '<th class="l">操作</th>' : ''}`, rows, emptyResult, editor ? 7 : 6, 'report-collection', { sortable: false, className: 'report-collection-table compact-list' })}${pages > 1 ? pager : ''}`,
+    ${pages > 1 ? pager : ''}${matches.length ? unitLine() : ''}${table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 全站造訪`)}${numberHeader('prevSearchVisits', '搜尋造訪')}${numberHeader('prevAiVisits', 'AI 造訪')}<th class="l">缺漏</th>${editor ? '<th class="l">操作</th>' : ''}`, rows, emptyResult, editor ? 7 : 6, 'report-collection', { sortable: false, className: 'report-collection-table compact-list' })}${pages > 1 ? pager : ''}`,
     {
-      nav: 'missing',
+      nav: 'collection',
       method:
-        '<p>造訪量為 Similarweb 估算。k、m、b 分別代表千、百萬、十億次。公開數值以兩位有效數字顯示，每次篩選最多列出 30 站。管理員可查看完整資料。</p><p>標籤與追蹤來源套用於整份待製作報表。報表缺資料指造訪量、搜尋造訪、AI 或台灣占比仍未知。搜尋造訪依自然搜尋占比估算。逐站進度還會檢查六個必要渠道與互動資料。四個欄位都未知才算完全沒有資料，明確的零值不算缺漏。上方三種待補範圍以相同的追蹤來源、標籤與搜尋條件計算，不限當月資料來源。</p><p>下載的 CSV 包含所選標籤、來源與搜尋範圍的整份報表，不限目前顯示的缺漏清單；同一列附當月與比較月數值，只有比較月資料的網站也保留。名次與比較月名次依台灣造訪量排列，造訪量排名、搜尋排行與 AI 排行則分別依各自的全站數值排列。各月排名先在所選標籤與來源範圍內計算，再套用名稱搜尋；缺值留白，所有造訪次數以百萬為單位。</p>',
+        '<p>造訪量為 Similarweb 估算。k、m、b 分別代表千、百萬、十億次。公開數值以兩位有效數字顯示，每次篩選最多列出 30 站。管理員可查看完整資料。</p><p>標籤與追蹤來源套用於整份待製作報表。報表缺資料指造訪量、搜尋造訪、AI 或台灣占比仍未知。搜尋造訪依自然搜尋占比估算。「全部欄位」還會檢查六個必要渠道與互動資料。四個欄位都未知才算完全沒有資料，明確的零值不算缺漏。上方三種待補範圍以相同的追蹤來源、標籤與搜尋條件計算，不限當月資料來源。</p><p>下載的 CSV 包含所選標籤、來源與搜尋範圍的整份報表，不限目前顯示的缺漏清單；同一列附當月與比較月數值，只有比較月資料的網站也保留。名次與比較月名次依台灣造訪量排列，造訪量排名、搜尋排行與 AI 排行則分別依各自的全站數值排列。各月排名先在所選標籤與來源範圍內計算，再套用名稱搜尋；缺值留白，所有造訪次數以百萬為單位。</p>',
     },
   );
 }

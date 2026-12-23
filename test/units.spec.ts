@@ -1,0 +1,102 @@
+import { existsSync } from 'node:fs';
+import Fastify from 'fastify';
+import { type Browser, chromium } from 'playwright-core';
+import { expect, it } from 'vitest';
+import { layout, lineChart, siteCell, sortCell, table, taiwanVisitsCell, vol, volText } from '../src/pages.ts';
+import { STYLE, TABLES_SCRIPT } from '../src/style.ts';
+import { unitLine } from '../src/units.ts';
+
+const page = () =>
+  layout(
+    '單位',
+    { title: '單位' },
+    `${unitLine(true)}${table(
+      '<th class="l">網站</th><th class="num">台灣造訪</th><th class="num">全站造訪</th>',
+      [
+        ['a.tw', 47.21, false],
+        ['b.tw', 0.8604, true],
+        ['c.tw', 1300, false],
+        ['d.tw', 0.000437, false],
+      ]
+        .map(
+          ([domain, visits, estimated]) =>
+            `<tr>${siteCell(String(domain), String(domain))}${taiwanVisitsCell({
+              taiwanVisits: Number(visits),
+              taiwanShareUsed: 0.5,
+              taiwanBasis: estimated ? 'history' : 'measured',
+              taiwanCapped: false,
+            })}${sortCell('num', Number(visits), vol(Number(visits)))}</tr>`,
+        )
+        .join(''),
+      '',
+      3,
+      'units',
+    )}<p class="figure-text">上月 45.00m，見 v1.5m-beta</p>${lineChart(
+      [
+        { month: '202610', value: 40 },
+        { month: '202611', value: 53 },
+      ],
+      { label: '造訪', fmt: volText },
+    )}`,
+  );
+
+it.skipIf(!existsSync(chromium.executablePath()))(
+  'reads figures in 萬 and 億 on request, remembers it, and explains an estimate by click and keyboard',
+  async () => {
+    const server = Fastify();
+    server.get('/style.css', async (_, reply) => reply.type('text/css').send(STYLE));
+    server.get('/tables.js', async (_, reply) => reply.type('text/javascript').send(TABLES_SCRIPT));
+    server.get('/', async (_, reply) => reply.type('text/html').send(page()));
+    const origin = await server.listen({ host: '127.0.0.1', port: 0 });
+    let browser: Browser | undefined;
+    try {
+      browser = await chromium.launch({ headless: true });
+      const tab = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+      tab.setDefaultTimeout(3000);
+      const errors: string[] = [];
+      tab.on('pageerror', (error) => errors.push(error.message));
+      await tab.goto(origin);
+      const figures = () => tab.locator('#units td:nth-child(3)').evaluateAll((cells) => cells.map((cell) => cell.textContent));
+      const names = () => tab.locator('#units .site-name').evaluateAll((links) => links.map((link) => link.textContent));
+      const english = ['47.21m', '860.4k', '1300m', '437'];
+      expect(await figures()).toEqual(english);
+      await tab.getByRole('button', { name: '改用萬、億' }).click();
+      const chinese = ['4,721萬', '86.04萬', '13億', '437'];
+      expect(await figures()).toEqual(chinese);
+      expect(await tab.locator('.figure-text').innerText()).toBe('上月 4,500 萬，見 v1.5m-beta');
+      expect(await tab.locator('.chart-wide .tick').allTextContents()).toContain('6,000 萬');
+      // Sorting keeps working on the stored values.
+      await tab.locator('#units').getByRole('button', { name: '全站造訪' }).click();
+      expect(await names()).toEqual(['c.tw', 'a.tw', 'b.tw', 'd.tw']);
+      await tab.reload();
+      expect(await figures()).toEqual(chinese);
+      // Figures drawn later follow the reader's choice too.
+      await tab.evaluate(
+        "document.querySelector('#units tbody').insertAdjacentHTML('beforeend', '<tr><td></td><td></td><td>2.5<span class=\"unit\">m</span></td></tr>')",
+      );
+      await tab.waitForFunction("document.querySelector('#units tbody tr:last-child').textContent === '250萬'");
+      await tab.getByRole('button', { name: '改用 k、m、b' }).click();
+      expect((await figures()).slice(0, 4)).toEqual(english);
+      expect(await tab.locator('.figure-text').innerText()).toBe('上月 45.00m，見 v1.5m-beta');
+
+      const why = tab.locator('.why');
+      const estimate = tab.locator('button.estimate');
+      expect(await estimate.count()).toBe(1);
+      await estimate.focus();
+      await tab.keyboard.press('Enter');
+      expect(await why.innerText()).toContain('沿用這個網站較早月份的台灣占比');
+      expect(await estimate.getAttribute('aria-expanded')).toBe('true');
+      await tab.keyboard.press('Escape');
+      expect(await why.isVisible()).toBe(false);
+      await estimate.click();
+      expect(await why.isVisible()).toBe(true);
+      await tab.locator('h1').click();
+      expect(await why.isVisible()).toBe(false);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser?.close();
+      await server.close();
+    }
+  },
+  15_000,
+);

@@ -87,9 +87,9 @@ it('lists only sites without automatic or manual data in the selected month', ()
     entries: [entries[0], { ...entries[1], hasAutomatic: true }, { ...entries[2], hasManual: true }, { ...entries[3], hasCommunity: true }],
   };
   const page = load(collectionPage(fixture, ['202610'], false, 'all', 0, 1, '', 'none'));
-  expect(page('h1').text()).toBe('2026/10 逐站進度（完整\u00a011\u00a0欄）');
+  expect(page('h1').text()).toBe('2026/10 逐站資料');
   expect(page('#collection-entries tbody tr')).toHaveLength(1);
-  expect(page('#collection-entries th')).toHaveLength(7);
+  expect(page('#collection-entries th')).toHaveLength(6);
   expect(page('.collection-action, .priority-form, select[name=priority], .collection-overview')).toHaveLength(0);
   expect(page('#collection-entries .collection-site a').attr('href')).toBe('/site/site-0.example.tw/');
 });
@@ -233,7 +233,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.locator('#collection-summary').getByRole('button', { name: '追蹤' }).click();
       expect(await page.locator('#collection-summary tbody tr').first().innerText()).toContain('100');
       const missing = page.locator('.collection-missing').first();
-      expect(await missing.innerText()).toContain('完整欄位缺 11／11');
+      expect(await missing.innerText()).toContain('缺 11／11');
       expect(await missing.locator('li').first().isVisible()).toBe(false);
       expect(
         await page
@@ -256,11 +256,13 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         if (phone) {
           expect(await scroller.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
           const row = page.locator('#collection-entries tbody tr').first();
-          const retry = row.locator('td[data-label="最早可重試"]');
-          expect(await retry.isVisible()).toBe(false);
+          // When it may be tried again is part of the status; the rest of the row opens.
+          expect(await row.locator('.phone-gap .collection-status').innerText()).toMatch(/後重試$/);
+          const priority = row.locator('td[data-label="優先級"]');
+          expect(await priority.isVisible()).toBe(false);
           expect(await row.evaluate((e) => e.getBoundingClientRect().height)).toBeLessThanOrEqual(96);
           await row.locator('.row-more').click();
-          expect(await retry.isVisible()).toBe(true);
+          expect(await priority.isVisible()).toBe(true);
           expect(await row.locator('.collection-missing summary').isVisible()).toBe(false);
           expect(await row.locator('.phone-gap').innerText()).toContain('渠道：自然搜尋');
           await row.locator('.row-more').click();
@@ -342,8 +344,8 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       }
       await page.setViewportSize({ width: 320, height: 844 });
       await page.goto(origin + '/status/collection/?source=none');
-      expect(await page.locator('.subnav [aria-current=page]').innerText()).toBe('逐站進度');
-      expect(await page.locator('.subnav a:visible').count()).toBe(3);
+      expect(await page.locator('.subnav [aria-current=page]').innerText()).toBe('逐站資料');
+      expect(await page.locator('.subnav a:visible').count()).toBe(2);
       expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
       const noScript = await browser.newContext({ javaScriptEnabled: false });
       const plainPage = await noScript.newPage();

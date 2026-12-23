@@ -99,7 +99,7 @@ it('keeps labels and previous volumes for sites with no current data and all tag
   );
   expect($('#report-collection tbody tr')).toHaveLength(1);
   expect($('#report-collection thead th')).toHaveLength(7);
-  expect($('#report-collection thead th').eq(2).text()).toContain('2026/09 造訪');
+  expect($('#report-collection thead th').eq(2).text()).toContain('2026/09 全站造訪');
   expect($('#report-collection tbody').text()).toContain('empty.tw');
   expect($('#report-collection tbody').text()).toContain('30.00m');
   expect($('[aria-label=網站標籤]').text()).toContain('部落格');
@@ -121,7 +121,7 @@ it('includes partially filled report rows, treats zero AI as known and preserves
   );
   expect($('#report-collection tbody tr')).toHaveLength(1);
   expect($('#report-collection tbody').text()).toContain('partial.tw');
-  expect($('#report-collection summary').text()).toBe('報表欄位缺 1／4');
+  expect($('#report-collection summary').text()).toBe('缺 1／4');
   expect(data.entries.find((entry) => entry.domain === 'ready.tw')?.missing).toEqual([]);
   const csv = new URL(
     $('a')
@@ -137,7 +137,7 @@ it('includes partially filled report rows, treats zero AI as known and preserves
 it('counts missing report values, keeps explicit zero, and omits actions for readers', () => {
   const page = (needs: string) => load(collectionReportPage(collection, ['202610', '202609'], '202609', data, { source: 'all', needs }));
   const $ = page('report');
-  expect($('h1').text()).toBe('2026/10 待補資料（報表\u00a04\u00a0欄）');
+  expect($('h1').text()).toBe('2026/10 逐站資料');
   expect($('#report-collection th')).toHaveLength(6);
   expect($('#report-collection tbody tr')).toHaveLength(3);
   expect($('#report-collection a[href*="/manual/"]')).toHaveLength(0);
@@ -145,7 +145,7 @@ it('counts missing report values, keeps explicit zero, and omits actions for rea
     $('.report-gaps a')
       .map((_, e) => $(e).text())
       .get(),
-  ).toEqual(['全部待補 3', '完全沒有資料 2', '缺部分欄位 1']);
+  ).toEqual(['還缺欄位 3', '完全沒有資料 2', '缺部分欄位 1']);
   expect(page('empty')('#report-collection tbody tr')).toHaveLength(2);
   expect(page('partial')('#report-collection tbody').text()).toContain('partial.tw');
   expect(page('partial')('#report-collection tbody tr')).toHaveLength(1);
@@ -161,7 +161,7 @@ it('reconciles full collection and report gaps using actual overlaps before excl
   };
   const $ = load(collectionReportPage(collection, ['202610'], '202609', scoped, { source: 'all', needs: 'report' }));
   expect($('.report-scope').text()).toContain('已排除「非台灣」1 站，其中 1 站待補');
-  expect($('.report-scope details').text()).toContain('逐站未完成 4 站＝報表待補 2 站＋被排除的 1 站＋報表已齊 1 站');
+  expect($('.report-scope details').text()).toContain('全部欄位還缺 4 站＝報表還缺 2 站＋被排除的 1 站＋報表已齊 1 站');
   expect($('.report-scope details').text()).toContain('需人工補登 2 站＝完全沒有資料 1 站＋被排除的 1 站');
   const all = new URL($('.report-scope a').attr('href')!, 'https://example.tw');
   expect(all.searchParams.get('exclude')).toBe('');
@@ -191,13 +191,15 @@ it.skipIf(!existsSync(chromium.executablePath()))(
     const browser = await chromium.launch({ headless: true });
     try {
       const page = await browser.newPage();
+      // Fail on the step that is wrong instead of waiting out the whole test.
+      page.setDefaultTimeout(3000);
       const errors: string[] = [];
       page.on('pageerror', (error) => errors.push(error.message));
       await page.goto(origin + '/status/collection/?source=none&exclude=');
       await page.locator('.manage-filter summary').click();
       await page.getByRole('navigation', { name: '網站標籤' }).getByRole('link', { name: /^電商/ }).click();
       expect(await page.locator('#report-collection tbody tr').count()).toBe(1);
-      await page.getByRole('link', { name: '全部待補 2' }).click();
+      await page.getByRole('link', { name: '還缺欄位 2' }).click();
       expect(await page.locator('#report-collection tbody tr').count()).toBe(2);
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 844 });
@@ -223,14 +225,14 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.locator('.manage-filter').getByRole('button', { name: '搜尋', exact: true }).click();
       expect(await page.locator('#report-collection tbody tr').count()).toBe(1);
       expect(await page.locator('#report-collection thead th').count()).toBe(7);
-      expect(await page.locator('#report-collection thead th').nth(2).innerText()).toContain('2026/09 造訪');
+      expect(await page.locator('#report-collection thead th').nth(2).innerText()).toContain('2026/09 全站造訪');
       expect(await page.locator('#header-search input').inputValue()).toBe('');
       expect(await page.locator('.report-missing summary').isVisible()).toBe(false);
-      expect(await page.locator('.phone-gap').innerText()).toBe('報表欄位缺 1／4');
+      expect(await page.locator('.phone-gap').innerText()).toBe('缺 1／4');
       await page.locator('#report-collection .row-more').click();
       expect(await page.locator('.phone-gap p').innerText()).toBe('AI');
       await page.setViewportSize({ width: 1280, height: 844 });
-      expect(await page.locator('.report-missing summary').innerText()).toBe('報表欄位缺 1／4');
+      expect(await page.locator('.report-missing summary').innerText()).toBe('缺 1／4');
       expect(await page.locator('.report-missing li').isVisible()).toBe(false);
       await page.locator('.report-missing summary').click();
       expect(await page.locator('.report-missing li').innerText()).toBe('AI');

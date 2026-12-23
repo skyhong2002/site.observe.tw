@@ -241,13 +241,13 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
 ${field('visits', '月造訪量', 'Traffic &amp; engagement → Total visits', '60.10M', saved ? millions(saved.visits) : '')}
 ${manualDetailFields
   .filter(([key]) => ['bounce', 'pages', 'duration'].includes(key))
-  .map(([key, label, hint, unit]) => field(key, label, hint, '', detailValues[key], unit))
+  .map(([key, label, hint, unit]) => field(key, label, hint, key === 'duration' ? '2:05' : '', detailValues[key], unit))
   .join('')}
 </div></section>
 <section class="manual-form-section" aria-labelledby="manual-geography-heading"><div class="manual-section-heading"><h3 id="manual-geography-heading">國家分布</h3><div class="manual-section-actions"><button type="button" data-country-add hidden>＋ 新增</button><button type="button" data-country-code hidden>代碼</button></div></div><div class="field manual-country-field"><label class="sr-only" for="manual-countries">各國占比</label><div class="manual-country-values">${field('taiwan', '台灣占比', 'Geography → Taiwan', '61.57', saved ? percentInput(saved.taiwanShare) : '', '%')}<textarea id="manual-countries" name="countries"${invalid('countries')} rows="5" placeholder="例如：&#10;TW 61.57&#10;US 12.34">${value('countries', detailValues.countries)}</textarea><small>每行一個兩碼國家代碼與百分比。可填平台列出的所有國家，未列出的國家不推定為 0%。TW 如有填寫須與台灣占比一致。</small></div></div></section>
 <details class="manual-breakdowns manual-form-section" data-all-channels open><summary><span>流量來源</span><span class="manual-scope-label">全裝置</span></summary><div class="field-grid">
 ${field('search', '自然搜尋', 'Marketing channels → Org. Search', '36.45', saved ? percentInput(saved.searchShare) : '', '%')}
-${field('ai', 'Gen AI', 'Marketing channels → Gen AI', '0.37', saved ? percentInput(saved.aiShare) : '', '%')}
+${field('ai', 'AI 工具', 'Marketing channels → Gen AI', '0.37', saved ? percentInput(saved.aiShare) : '', '%')}
 ${manualChannels.map(([key, label]) => field(key, label, 'Marketing channels → ' + label, '0.00', percentInput(saved?.channels[key] ?? null), '%')).join('')}
 </div></details>
 
@@ -269,7 +269,7 @@ ${manualChannels.map(([key, label]) => field(key, label, 'Marketing channels →
 </form></div></section>
 <section class="block"><h2>已補登的月份</h2>${
       rows
-        ? `<div class="scroll"><table class="stack manual-history" data-sortable><thead><tr><th class="l" aria-sort="descending">月份</th><th class="num">月造訪量</th><th class="num">自然搜尋</th><th class="num">Gen AI</th><th class="num">台灣</th>${manualChannels.map(([, label]) => `<th class="num">${html(label)}</th>`).join('')}<th class="l">補登者</th><th data-nosort><span class="sr-only">操作</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
+        ? `<div class="scroll"><table class="stack manual-history" data-sortable><thead><tr><th class="l" aria-sort="descending">月份</th><th class="num">全站造訪</th><th class="num">自然搜尋</th><th class="num">Gen AI</th><th class="num">台灣</th>${manualChannels.map(([, label]) => `<th class="num">${html(label)}</th>`).join('')}<th class="l">補登者</th><th data-nosort><span class="sr-only">操作</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
         : '<p class="note">還沒有補登的月份。</p>'
     }</section>
 ${sheetMonthsSection(site.domain, form)}

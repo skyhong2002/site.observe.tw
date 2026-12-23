@@ -355,6 +355,38 @@
   };
   fold();
   wide.addEventListener('change', fold);
+  // Why a figure is an estimate or a ceiling: a tap, a click or the keyboard opens the reason beside it.
+  const why = document.createElement('div');
+  why.className = 'why';
+  why.id = 'why';
+  why.hidden = true;
+  why.setAttribute('role', 'status');
+  document.body.append(why);
+  let asking = null;
+  const hush = () => {
+    asking?.setAttribute('aria-expanded', 'false');
+    asking = null;
+    why.hidden = true;
+  };
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest?.('[data-why]');
+    if (!button || button === asking) return why.contains(event.target) || hush();
+    hush();
+    asking = button;
+    button.setAttribute('aria-expanded', 'true');
+    why.textContent = button.dataset.why;
+    why.hidden = false;
+    const at = button.getBoundingClientRect();
+    why.style.left = `${Math.max(12, Math.min(at.left, innerWidth - why.offsetWidth - 12))}px`;
+    why.style.top = `${at.bottom + why.offsetHeight + 12 < innerHeight ? at.bottom + 6 : at.top - why.offsetHeight - 6}px`;
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !asking) return;
+    asking.focus();
+    hush();
+  });
+  addEventListener('scroll', hush, { capture: true, passive: true });
+  addEventListener('resize', hush);
   // The header's search suggests sites while typing; Enter without a choice opens the full results.
   const finder = document.getElementById('header-search');
   if (finder) {

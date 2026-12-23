@@ -1399,7 +1399,7 @@ describe.skipIf(!url)('with a database', () => {
     const reader = await signIn();
     expect(reader.location).toBe('/watch/');
     const readerPage = load((await server.inject({ url: '/watch/', headers: { cookie: reader.cookie } })).body);
-    expect(readerPage('.flash').text()).toBe('僅限指定管理員加入或移除網域。');
+    expect(readerPage('.quiet-note').text()).toBe('僅限指定管理員加入或移除網域。');
     expect(readerPage('.watch-form')).toHaveLength(0);
     expect((await form(reader.cookie, '/watch/', { domains: 'x.com.tw' })).statusCode).toBe(403);
     expect((await form(reader.cookie, '/watch/remove', { domain: 'x.com.tw' })).statusCode).toBe(403);
@@ -1412,8 +1412,8 @@ describe.skipIf(!url)('with a database', () => {
     const legacyCookie = cookie?.replace(/^site_session=/, 'traffic_session=');
     expect((await server.inject({ url: '/watch/', headers: { cookie: legacyCookie } })).body).toContain('加入追蹤');
     const publicPage = load((await server.inject('/watch/')).body);
-    expect(publicPage('.flash').text()).toBe('僅限指定管理員加入或移除網域。管理員請登入。');
-    expect(publicPage('.flash a').attr('href')).toBe('/auth/google?next=/watch/');
+    expect(publicPage('.quiet-note').text()).toBe('僅限指定管理員加入或移除網域。管理員請登入。');
+    expect(publicPage('.quiet-note a').attr('href')).toBe('/auth/google?next=/watch/');
     expect(publicPage('.watch-form')).toHaveLength(0);
     const editorPage = load((await server.inject({ url: '/watch/', headers: { cookie } })).body);
     expect(editorPage('.watch-form [name=tagMode][checked]').val()).toBe('auto');
@@ -1769,8 +1769,8 @@ describe.skipIf(!url)('with a database', () => {
     );
     expect(ranks.map((r) => [r.domain, radarLabel({ rank: r.rank, bucket: r.bucket, bucketLowerBound: r.bucket_lower_bound })])).toEqual([
       ['a.com.tw', '第 12 名'],
-      ['b.com.tw', '前 20,000 名'],
-      ['c.com.tw', '未入前 200,000 名'],
+      ['b.com.tw', '前 2 萬名'],
+      ['c.com.tw', '未入前 20 萬名'],
     ]);
     // A new domain is attempted once; a refusal is not retried.
     await pool.query("INSERT INTO watches (requester, domain, kind, requested_at) VALUES ('tag', 'new.tw', 'watch', ?)", [now]);
@@ -1795,7 +1795,7 @@ describe.skipIf(!url)('with a database', () => {
       domains: { 'a.com.tw': [{ rank: 12, bucket: null, dateEnd: '2026-10-20T00:00:00.000Z' }] },
     });
     expect(Object.keys(res.json().domains)).toEqual(['a.com.tw']);
-    expect((await server.inject('/site/c.com.tw/')).body).toContain('未入前 200,000 名');
+    expect((await server.inject('/site/c.com.tw/')).body).toContain('未入前 20 萬名');
     await server.close();
   });
 });

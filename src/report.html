@@ -49,7 +49,8 @@
   </details>
   <section class="block directory" aria-label="網站排行">
     <div class="highlights" id="highlights" hidden></div>
-    <div id="sections" aria-busy="true"><div class="loading-state"><span class="loading-dot"></span>正在整理網站排行…</div></div>
+    <!--units-->
+    <div id="sections" aria-busy="true"><div class="loading-state"><p>正在整理網站排行…</p><div class="skeleton" aria-hidden="true"></div></div></div>
     <noscript><p class="empty">請開啟 JavaScript 使用搜尋，或直接查看<a href="/table/">完整數據</a>。</p></noscript>
   </section>
   <p class="data-stamp" id="generated"></p>
@@ -96,8 +97,8 @@ function deltaHtml(d) {
 function radarText(r) {
   if (!r) return '';
   if (r.rank != null) return `第 ${r.rank} 名`;
-  if (r.bucket != null) return `前 ${r.bucket.toLocaleString('en-US')} 名`;
-  if (r.gt != null) return `未入前 ${r.gt.toLocaleString('en-US')} 名`;
+  if (r.bucket != null) return cruxText(r.bucket);
+  if (r.gt != null) return `未入${cruxText(r.gt)}`;
   return '';
 }
 
@@ -488,9 +489,9 @@ const COLS = [
   { key: 'rank', label: '#', cls: 'rank', sort: (r) => r.rank, dir: 1, title: '排名（依台灣造訪量）' },
   { key: 'name', label: '網站', cls: 'l name-cell', sort: (r) => r.name, dir: 1 },
   { key: 'twVisits', label: '台灣造訪', cls: 'num traffic-cell', sort: (r) => r.twVisits, dir: -1, title: '台灣造訪量 ＝ 造訪量 × 台灣占比；排名依此排序' },
-  { key: 'change', label: '變化', cls: 'num change-cell', sort: (r) => (typeof r.change === 'number' ? r.change : null), dir: -1, title: '台灣造訪量與所選比較月份相比' },
+  { key: 'change', label: '<span><span class="wide-word">台灣</span>變化</span>', cls: 'num change-cell', sort: (r) => (typeof r.change === 'number' ? r.change : null), dir: -1, title: '台灣造訪量與所選比較月份相比' },
   { key: 'topics', label: '標籤', cls: 'l tags-cell', sort: (r) => (r.topics.length ? r.topics.join('、') : null), dir: 1 },
-  { key: 'visits', label: '造訪量', cls: 'num traffic-cell', sort: (r) => r.visits, dir: -1, title: '每月造訪估算' },
+  { key: 'visits', label: '全站造訪', cls: 'num traffic-cell', sort: (r) => r.visits, dir: -1, title: '整個網站的每月造訪估算，不分國家' },
   { key: 'twSearch', label: '台灣搜尋', cls: 'num', sort: (r) => r.twSearch, dir: -1, title: '台灣自然搜尋造訪（估算）＝ 造訪量 × 自然搜尋占比 × 台灣占比；假設台灣訪客的導流組成與全站相同' },
   { key: 'twAi', label: '台灣 AI', cls: 'num', sort: (r) => r.twAi, dir: -1, title: '台灣 GenAI 導流造訪（估算）＝ 造訪量 × AI 導流占比 × 台灣占比；假設台灣訪客的導流組成與全站相同' },
   { key: 'taiwan', label: '台灣占比', cls: 'num', sort: (r) => r.taiwan, dir: -1 },
@@ -555,7 +556,7 @@ function twCell(r, n = r.twVisits) {
   if (!r.twBasis || n == null) return millions(n);
   const pct = trafficDigits === 2 ? String(Number((r.twShare * 100).toPrecision(2))) : r.twShare < 0.1 ? (r.twShare * 100).toFixed(2) : (r.twShare * 100).toFixed(1);
   const note = `${BASIS_NOTE[r.twBasis]}（占比 ${pct}%）${r.twCapped ? '；原本的估算超過這個上限，已改用上限' : ''}`;
-  return `<span class="estimate" title="${esc(note)}">${r.twBasis === 3 ? '&lt;' : '≈'}${millions(n)}</span>`;
+  return `<button type="button" class="estimate" data-why="${esc(note)}">${r.twBasis === 3 ? '&lt;' : '≈'}${millions(n)}</button>`;
 }
 function rankingRow(r, cal) {
   const tr = document.createElement('tr');

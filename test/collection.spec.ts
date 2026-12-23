@@ -152,7 +152,7 @@ describe.skipIf(!url)('monthly collection database', () => {
       ).toEqual(domains.slice(1));
       expect(after('.report-scope').text()).toContain('報表已齊 1 站');
       const progress = load((await app.inject('/status/collection/?month=202610&q=first.tw')).body);
-      expect(progress('.collection-missing-count').first().text()).toMatch(/完整欄位缺 [1-9]／11/);
+      expect(progress('.collection-missing-count').first().text()).toMatch(/缺 [1-9]／11/);
     } finally {
       await app.close();
     }

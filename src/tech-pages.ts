@@ -374,7 +374,15 @@ export function techDomainPage(
     ? `<p class="note">${record.status === 'failed' || record.status === 'blocked' ? '以下為上次成功的結果。' : ''}${tw(record.observedAt)}${record.sourceUrl ? ` · <a href="${html(record.sourceUrl)}" rel="noopener nofollow">${displayHtml(record.sourceUrl)}</a>` : ''}</p>`
     : '';
   const body = `<div class="tech-detail">
-    ${record ? `<div class="stats">${stat('最近檢查', STATUS_LABEL[record.status], record.errorCode ? (ERROR_LABEL[record.errorCode] ?? html(record.errorCode)) : '')}${stat('自動辨識技術', record.observedAt ? String(record.detections.length) : '')}${stat('結果時間', record.observedAt ? twDate(record.observedAt) : '', record.origin === 'blog' ? '來自 blog.observe.tw' : '')}${stat('最近嘗試', twDate(record.lastAttemptAt))}</div>` : ''}
+    ${
+      record
+        ? `<div class="stats">${stat('檢查結果', STATUS_LABEL[record.status], record.errorCode ? (ERROR_LABEL[record.errorCode] ?? html(record.errorCode)) : '')}${stat('自動辨識技術', record.observedAt ? `${record.detections.length} 項` : '')}${
+            record.observedAt && twDate(record.observedAt) === twDate(record.lastAttemptAt)
+              ? stat('檢查日期', twDate(record.observedAt), record.origin === 'blog' ? '來自 blog.observe.tw' : '')
+              : `${stat('結果取得於', record.observedAt ? twDate(record.observedAt) : '還沒有', record.origin === 'blog' ? '來自 blog.observe.tw' : '')}${stat('最近一次嘗試', twDate(record.lastAttemptAt))}`
+          }</div>`
+        : ''
+    }
     ${nextStep && !record?.detections.length ? `<div class="tech-guidance">${emptyState(!record ? '還沒檢查過' : '尚無自動辨識的技術', nextStep, '<a class="button" href="/tech/?view=sites">查看其他網站</a>')}</div>` : nextStep ? `<p class="tech-guidance">${nextStep}</p>` : ''}${actions}
     ${
       record?.detections.length
