@@ -69,6 +69,16 @@
       });
       if (hasRank) row.cells[lead].querySelector('.table-lead-box').dataset.rank = row.cells[0].textContent.trim();
       if (hasRank) row.cells[lead].dataset.rank = 'true';
+      // Values marked .more wait behind one button, so a phone can run down the list.
+      if (row.querySelector(':scope > .more:not(.no-value)')) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'row-more';
+        button.setAttribute('aria-expanded', 'false');
+        button.setAttribute('aria-label', `${row.cells[lead].textContent.trim().slice(0, 40)}：更多數字`);
+        button.addEventListener('click', () => button.setAttribute('aria-expanded', String(row.classList.toggle('expanded'))));
+        row.cells[lead].append(button);
+      }
     }
   }
   /** The hidden headings' sorting, as one select above the list. */
@@ -327,6 +337,26 @@
     if (location.hash === '#method') openMethod();
   });
   if (location.hash === '#method') openMethod();
+  // The part of a long page now under the header, marked in its jump row.
+  const jump = document.querySelector('.jump');
+  if (jump) {
+    const links = [...jump.querySelectorAll('a')];
+    const parts = links.map((a) => document.getElementById(a.hash.slice(1)));
+    const mark = () => {
+      const passed = parts.filter((part) => part && part.getBoundingClientRect().top <= jump.getBoundingClientRect().bottom + 24);
+      const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+      const current = passed.length ? passed.at(-1) : null;
+      links.forEach((a, i) => {
+        const on = !!current && parts[i] === current;
+        if (on && a.getAttribute('aria-current') !== 'true' && !atEnd)
+          jump.scrollTo({ left: a.offsetLeft - jump.clientWidth / 2 + a.offsetWidth / 2 });
+        if (on) a.setAttribute('aria-current', 'true');
+        else a.removeAttribute('aria-current');
+      });
+    };
+    addEventListener('scroll', () => requestAnimationFrame(mark), { passive: true });
+    mark();
+  }
   // Update only the tag panel after a vote; plain form posts remain the no-JS fallback.
   document.addEventListener('submit', async (event) => {
     const form = event.target;

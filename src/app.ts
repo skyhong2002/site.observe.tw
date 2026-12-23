@@ -68,6 +68,7 @@ import { availableMonths, monthView, resolveProfile, type SiteMonth, shiftMonth,
 import { publicOrigin, registerLegacyOrigin } from './origin.ts';
 import {
   discoverPage,
+  errorPage,
   JS_FLAG,
   loginPage,
   METHOD_LINK,
@@ -149,6 +150,15 @@ const CSV_CHANNELS: Array<[TrafficChannel, string]> = [
   ['Affiliate', '聯盟行銷'],
 ];
 const PUBLIC_ORIGIN = publicOrigin();
+/** What a person is told when a page or a form cannot be served. */
+const ERROR_TEXT: Record<number, [title: string, dek: string]> = {
+  400: ['這個要求沒辦法處理', '月份、網域或選項不正確，請回上一頁再選一次'],
+  403: ['沒有完成這個動作', '請從本站的頁面重新送出，或確認登入的帳號有權限'],
+  404: ['找不到這個頁面', '這個網站或月份不在資料裡，可能已經移除'],
+  409: ['現在不能這樣做', '資料剛才有變動，請重新整理後再試一次'],
+  429: ['操作太頻繁', '請稍等一分鐘再試'],
+  500: ['暫時無法顯示', '網站出了點問題，資料沒有遺失，請稍後重新整理'],
+};
 /** Tags the ranking pages leave out until a visitor brings them back. */
 const DEFAULT_EXCLUDE = ['非台灣'];
 
@@ -197,6 +207,20 @@ export function buildApp(
   app.addHook('preSerialization', async (request, _reply, payload) =>
     request.url.split('?')[0] === '/api/v1/openapi.json' ? payload : publicTraffic(payload),
   );
+  // The same refusals read as JSON to programs and as a page with a way on to people in a browser.
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (
+      reply.statusCode < 400 ||
+      typeof payload !== 'string' ||
+      !request.headers.accept?.includes('text/html') ||
+      /^\/(?:api|internal)\//.test(request.url) ||
+      !String(reply.getHeader('content-type')).includes('application/json')
+    )
+      return payload;
+    const [title, dek] = ERROR_TEXT[reply.statusCode] ?? (reply.statusCode < 500 ? ERROR_TEXT[400] : ERROR_TEXT[500]);
+    reply.type('text/html; charset=utf-8').removeHeader('content-length');
+    return errorPage(title, dek, reply.statusCode);
+  });
   // Every page's header shows the sign-in state; pages themselves stay unaware of it.
   app.addHook('onSend', async (request, reply, payload) => {
     if (typeof payload !== 'string' || !payload.includes('<!--who-->')) return payload;
@@ -688,7 +712,10 @@ export function buildApp(
 
   app.setNotFoundHandler((request, reply) => {
     if (!request.url.startsWith('/api/') && !request.url.startsWith('/internal/') && request.headers.accept?.includes('text/html'))
-      return reply.code(404).type('text/html').send(notFoundPage('找不到這個頁面'));
+      return reply
+        .code(404)
+        .type('text/html')
+        .send(errorPage('找不到這個頁面', '網址可能打錯，或這一頁已經搬走', 404));
     return reply.code(404).send({ error: 'not_found' });
   });
   // Pages.
@@ -764,8 +791,9 @@ export function buildApp(
     ]);
     const entry = collection?.entries.find((e) => e.domain === site.domain);
     const notice = request.query.expedite;
+    const names = (await tagContext()).sites;
     return sitePage(
-      publicTraffic(site),
+      { ...publicTraffic(site), similarNames: Object.fromEntries(site.similarSites.map((d) => [d, names.get(d)?.name ?? d])) },
       !!editor,
       {
         loginEnabled: editors.enabled,

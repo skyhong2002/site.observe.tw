@@ -597,18 +597,20 @@ describe('Similarweb composition', () => {
 });
 
 describe('channel tiles', () => {
-  it('draws one tile per channel, largest share first, with the change in percentage points', () => {
+  it('draws one tile per reported channel, largest share first, and names the ones with no data as unknown', () => {
     const html = channelTiles([
       { month: '202609', shares: { Direct: 0.5, GenAi: 0.01, SocialOrganic: 0 } },
       { month: '202610', shares: { Direct: 0.4, GenAi: 0.03, SocialOrganic: 0 } },
     ]);
-    expect(html.match(/class="chart-box channel-tile/g)?.length).toBe(10);
+    expect(html.match(/class="chart-box channel-tile/g)?.length).toBe(3);
     expect(html.indexOf('直接造訪')).toBeLessThan(html.indexOf('AI 工具'));
     expect(html).toContain('▼10.0 個百分點');
     expect(html).toContain('持平');
     expect(html).toContain('▲2.0 個百分點');
-    const tiles = load(html)('.channel-tile');
-    expect(tiles.filter((_, tile) => load(tile)('h3').text().includes('電子郵件')).text()).not.toContain('0.0%');
+    const note = load(html)('.note').last().text();
+    expect(note).toContain('電子郵件');
+    expect(note).toContain('未知不等於 0');
+    expect(note).not.toContain('社群、');
   });
 });
 
