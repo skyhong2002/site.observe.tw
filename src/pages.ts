@@ -474,6 +474,8 @@ export interface Chip {
   excluded?: boolean;
   /** What the next click does, as a tooltip. */
   hint?: string;
+  /** Takes a chosen or excluded tag away again; the chip then says 只看 or 不含. */
+  drop?: string;
 }
 /**
  * One row of filter chips like tag.observe.tw/media/: 「全部…」 first, then each
@@ -481,7 +483,12 @@ export interface Chip {
  * (tables.js); chosen and excluded ones move to the front so they always show.
  */
 export function chipRow(label: string, all: Omit<Chip, 'count'>, items: Chip[], visible = 15, note = '') {
-  const chip = (c: Chip | Omit<Chip, 'count'>, extra = false) =>
+  const chip = (c: Chip | Omit<Chip, 'count'>, extra = false) => {
+    if (!c.drop) return plain(c, extra);
+    const word = c.excluded ? '不含' : '只看';
+    return `<span class="chip-unit chosen${c.excluded ? ' excluded' : ''}"><a class="chip-filter" href="${c.href}" aria-current="true"${c.hint ? ` title="${c.hint}"` : ''}>${word} ${c.text}${'count' in c && c.count !== undefined ? ` <span>${c.count.toLocaleString('en-US')}</span>` : ''}</a><a class="chip-drop" href="${c.drop}" aria-label="取消${word} ${c.text}">✕</a></span>`;
+  };
+  const plain = (c: Chip | Omit<Chip, 'count'>, extra = false) =>
     `<a class="chip-filter${extra ? ' extra' : ''}${c.excluded ? ' excluded' : ''}" href="${c.href}"${c.on ? ' aria-current="true"' : ''}${
       c.hint ? ` title="${c.hint}"` : ''
     }>${c.excluded ? '−' : ''}${c.text}${'count' in c && c.count !== undefined ? ` <span>${c.count.toLocaleString('en-US')}</span>` : ''}</a>`;
@@ -499,8 +506,6 @@ export const toggle = (label: string, options: Array<[string, string, boolean, s
   `<nav class="seg" aria-label="${label}"><span>${label}</span>${options
     .map(([text, href, on, hint]) => `<a href="${html(href)}" title="${html(hint)}"${on ? ' aria-current="true"' : ''}>${text}</a>`)
     .join('')}</nav>`;
-/** What one click on a tag chip does: off → only this tag → leave it out → off. */
-export const TAG_CHIP_NOTE = '按一下只看該標籤，再按一下排除，第三下取消';
 
 const searchIcon =
   '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg>';
@@ -594,7 +599,7 @@ export function rankingPage(
 ) {
   // Choosing a value reloads the page; the button is there for browsers without JavaScript.
   const select = (name: string, label: string, options: string) =>
-    `<label class="select-field"><span>${label}</span><select name="${name}" onchange="this.form.submit()">${options}</select></label>`;
+    `<label class="select-field"><span>${label}</span><select form="table-form" name="${name}" onchange="this.form.submit()">${options}</select></label>`;
   // Month and search sit in one row; tags and sources are chip rows of plain links, keeping the other choices.
   const tableHref = (q: {
     topic?: string | null;
@@ -623,7 +628,7 @@ export function rankingPage(
       : exclude.includes(t)
         ? { href: tableHref({ exclude: exclude.filter((x) => x !== t) }), hint: '已排除，再按一次取消' }
         : { href: tableHref({ topic: t, exclude: exclude.filter((x) => x !== t) }), hint: '只看這個標籤' };
-  const filters = `<form class="toolbar-form" method="get" action="/table/">${tableSearch('ranking', '搜尋網站名稱或網域')}${select(
+  const filters = `<form class="toolbar-form" id="table-form" method="get" action="/table/">${tableSearch('ranking', '搜尋網站名稱或網域')}${select(
     'month',
     '月份',
     months.map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${monthLong(m)}</option>`).join(''),
@@ -638,19 +643,14 @@ export function rankingPage(
             .join(''),
         )}`
       : ''
-  }${show === 'change' ? '<input type="hidden" name="show" value="change">' : ''}${unit !== 'share' ? `<input type="hidden" name="unit" value="${unit}">` : ''}${topic ? `<input type="hidden" name="topic" value="${html(topic)}">` : ''}<input type="hidden" name="exclude" value="${html(exclude.join(','))}">${source ? `<input type="hidden" name="source" value="${html(source)}">` : ''}<noscript><button type="submit">套用</button></noscript></form>`;
-  // The chosen tags in words, each with its opposite and a way out.
-  const applied =
-    topic || exclude.length
-      ? `<div class="applied"><span>${[...(topic ? [[topic, true] as const] : []), ...exclude.map((t) => [t, false] as const)]
-          .map(([t, on]) => {
-            const rest = exclude.filter((x) => x !== t);
-            const flip = on ? tableHref({ topic: null, exclude: [...rest, t] }) : tableHref({ topic: t, exclude: rest });
-            const drop = on ? tableHref({ topic: null }) : tableHref({ exclude: rest });
-            return `<span class="applied-item${on ? '' : ' excluded'}"><a href="${html(flip)}" title="改為${on ? '不含' : '只看'}「${html(t)}」">${on ? '只看' : '不含'} ${html(t)}</a><a href="${html(drop)}" aria-label="取消${on ? '只看' : '不含'}${html(t)}">✕</a></span>`;
-          })
-          .join('')}</span></div>`
-      : '';
+  }${show === 'change' ? '<input type="hidden" name="show" value="change">' : ''}${unit !== 'share' ? `<input type="hidden" name="unit" value="${unit}">` : ''}${topic ? `<input type="hidden" name="topic" value="${html(topic)}">` : ''}<input type="hidden" name="exclude" value="${html(exclude.join(','))}"><noscript><button type="submit">套用</button></noscript></form>`;
+  const sourceSelect = sources.length
+    ? select(
+        'source',
+        '來源',
+        `<option value="">全部</option>${sources.map((o) => `<option value="${html(o.requester)}"${o.requester === source ? ' selected' : ''}>${html(SOURCE_LABEL[o.requester] ?? o.requester)}（${o.domains}）</option>`).join('')}`,
+      )
+    : '';
   const views = `${toggle('數值', [
     [
       '占比 %',
@@ -669,17 +669,6 @@ export function rankingPage(
       : ''
   }`;
   const chips = `${chipRow(
-    '追蹤來源',
-    { href: html(tableHref({ source: null })), text: '全部來源', on: !source },
-    sources.map((s) => ({
-      // The chosen source links back to all sources, so clicking it again clears it.
-      href: html(tableHref({ source: s.requester === source ? null : s.requester })),
-      text: html(SOURCE_LABEL[s.requester] ?? s.requester),
-      count: s.domains,
-      on: s.requester === source,
-      hint: s.requester === source ? '再按一次取消' : undefined,
-    })),
-  )}${chipRow(
     '網站標籤',
     { href: html(tableHref({ topic: null, exclude: [] })), text: '全部標籤', on: !topic && !exclude.length },
     topics.map((t) => {
@@ -691,10 +680,15 @@ export function rankingPage(
         count: t.sites,
         on: t.topic === topic,
         excluded: exclude.includes(t.topic),
+        drop:
+          t.topic === topic
+            ? html(tableHref({ topic: null }))
+            : exclude.includes(t.topic)
+              ? html(tableHref({ exclude: exclude.filter((x) => x !== t.topic) }))
+              : undefined,
       };
     }),
-    15,
-    TAG_CHIP_NOTE,
+    12,
   )}`;
   // Every share column at the end, sortable: 搜尋占比 and AI 占比 fall back to the sheet like the rankings,
   // the other channels are Similarweb's only. In 「差距」 mode each shows (and sorts by) the change from `from`.
@@ -756,11 +750,14 @@ export function rankingPage(
           s.topics.join('、'),
           tagLinks(s.topics, (t) => `/#topic=${encodeURIComponent(t)}`, 3),
         )}
-${taiwanVisitsCell(s)}${volCell(s.visits)}${sourced ? visitsSourceCell(s.visitsSource) : ''}${sortCell('num', s.growth, signed(s.growth))}<td class="num more">${s.prevRank ?? UNKNOWN}</td>
-${shareCols.map((c) => shareCell(s, c).replace('<td class="num"', '<td class="num more"')).join('')}</tr>`,
+${taiwanVisitsCell(s)}${volCell(s.visits).replace('class="num"', 'class="num more"')}${sourced ? visitsSourceCell(s.visitsSource) : ''}${sortCell('num', s.growth, signed(s.growth))}<td class="num more">${s.prevRank ?? UNKNOWN}</td>
+${shareCols.map((c, i) => (i < 2 ? shareCell(s, c) : shareCell(s, c).replace('<td class="num"', '<td class="num more"'))).join('')}</tr>`,
     )
     .join('');
-  const prevHead = from && from !== shiftMonth(month, -1) ? '比較月' : '上月';
+  const prevHead = from && from !== shiftMonth(month, -1) ? '比較月名次' : '上月名次';
+  const collected = coverage
+    ? `<details class="coverage-disclosure"><summary>${coverage.withVisits} / ${coverage.tracked} 個追蹤網站有資料，缺漏不代表零</summary><p>其中 ${coverage.complete} 個網站的欄位完整。以下是已取得資料的排行。<a href="/status/collection/?month=${month}">收集進度</a></p></details>`
+    : '';
   const csv = `/api/v1/rankings.csv?month=${month}${from ? `&from=${from}` : ''}${topic ? `&topic=${encodeURIComponent(topic)}` : ''}${
     exclude.length ? `&exclude=${encodeURIComponent(exclude.join(','))}` : ''
   }${source ? `&source=${encodeURIComponent(source)}` : ''}`;
@@ -775,7 +772,7 @@ ${shareCols.map((c) => shareCell(s, c).replace('<td class="num"', '<td class="nu
       actions: month ? `<a href="${csv}">下載 CSV</a>` : '',
       toolbar: month ? filters : '',
     },
-    `${coverage ? `<p class="coverage-note is-low">${coverage.withVisits} / ${coverage.tracked} 個追蹤網站有資料，${coverage.complete} 個完整。以下為已取得資料的排行，缺漏不代表零。<a href="/status/collection/?month=${month}">收集進度</a></p>` : ''}${month ? `<details class="refine" data-wide-open open><summary>數值、來源與標籤<span>${[{ share: '占比', tw: '台灣次數', count: '全球次數' }[unit], show === 'change' ? '差距' : '當月', topic ? html(topic) : ''].filter(Boolean).join('・')}</span></summary><div class="toolbar">${views}</div><div class="chip-rows">${applied}${chips}</div></details>` : ''}<section class="block"><p class="results-line" data-table-count="ranking" data-total="${list.length}">${html(topic ?? '全部網站')}${exclude.length ? `・排除 ${html(exclude.join('、'))}` : ''}・${total > list.length ? `共 ${total} 個網站，公開頁顯示前 ${list.length} 個` : `${list.length} 個網站`}${sourceNote ? `・${sourceNote}` : ''}</p>
+    `${month ? `<details class="refine" data-wide-open open><summary>數值與篩選<span>${[{ share: '占比', tw: '台灣次數', count: '全球次數' }[unit], show === 'change' ? '差距' : '當月', source ? html(SOURCE_LABEL[source] ?? source) : '', topic ? `只看 ${html(topic)}` : '', ...exclude.map((t) => `不含 ${html(t)}`)].filter(Boolean).join('・')}</span></summary><div class="toolbar">${views}${sourceSelect}</div><div class="chip-rows">${chips}</div></details>${collected}` : ''}<section class="block"><p class="results-line" data-table-count="ranking" data-total="${list.length}">${total > list.length ? `前 ${list.length} 站，共 ${total} 站` : `${list.length} 個網站`}${sourceNote ? `・${sourceNote}` : ''}</p>
 ${table(
   `<th class="rank" aria-sort="ascending" title="名次（依台灣造訪量）">#</th><th class="l">網站</th><th class="l">標籤</th><th class="num" title="台灣造訪量 ＝ 流量 × 台灣占比；名次依此排序">台灣造訪</th><th class="num">流量</th>${sourced ? '<th class="l" title="流量數字不是 Similarweb 自己的時，標出來源">來源</th>' : ''}<th class="num" data-short="成長" title="全球流量與比較月份相比">流量成長</th><th class="num" title="比較月份的名次">${prevHead}</th>${shareCols
     .map((c) => `<th class="num" title="${html(c.title)}">${c.head}${unit === 'share' ? ' %' : ''}${show === 'change' ? ' ±' : ''}</th>`)
@@ -786,11 +783,12 @@ ${table(
     : emptyState('還沒有流量資料', '收集到第一個月份後，這裡會列出所有網站的數字。', '<a class="button" href="/status/">查看更新狀態</a>'),
   (sourced ? 8 : 7) + shareCols.length,
   'ranking',
+  { className: 'mode-table' },
 )}
-<p class="note table-note">名次依「台灣造訪」排列，沒有台灣占比的網站在最後。「—」是未知，不是零。<a href="#method">各欄怎麼算</a></p></section>`,
+${list.length ? `<p class="note table-note">名次依「台灣造訪」排列，沒有台灣占比的網站在最後。「—」是未知，不是零。<a href="#method">各欄怎麼算</a></p>` : ''}</section>`,
     {
       nav: 'table',
-      method: `${TRAFFIC_METHOD}${methodPart('各欄怎麼算', `<p>名次依「台灣造訪」（流量 × 台灣占比；沒有台灣占比的網站排在最後）。台灣造訪、流量與次數都是每月造訪次數，k、m、b 分別是千、百萬、十億。成長與「${prevHead}」名次都與${from ? ` ${monthLong(from)} ` : '前一個月'}比較。流量之後各欄是導流來源（台灣是台灣訪客）：「占比 %」是占全站造訪的比例（Similarweb 的導流組成不分國家）；「台灣次數」是台灣造訪 × 比例，屬於估算，假設台灣訪客的導流組成與全站相同，台灣占比低的網站誤差較大；「全球次數」是流量 × 比例（搜尋即試算表的「搜尋S」）${show === 'change' ? `；目前顯示與 ${from ? monthLong(from) : ''} 的差距，${unit === 'share' ? '▲1.2 表示多 1.2 個百分點' : '▲ 為增加的造訪次數'}` : ''}。直接、社群等來源只有 Similarweb 有，搜尋、AI、台灣在 Similarweb 沒有的月份用試算表；Similarweb 每月只給最新一個月的組成。點表頭可排序。</p>`)}`,
+      method: `${TRAFFIC_METHOD}${methodPart('各欄怎麼算', `<p>名次依「台灣造訪」（流量 × 台灣占比；沒有台灣占比的網站排在最後）。台灣造訪、流量與次數都是每月造訪次數，k、m、b 分別是千、百萬、十億。成長與「${prevHead}」都與${from ? ` ${monthLong(from)} ` : '前一個月'}比較。流量之後各欄是導流來源（台灣是台灣訪客）：「占比 %」是占全站造訪的比例（Similarweb 的導流組成不分國家）；「台灣次數」是台灣造訪 × 比例，屬於估算，假設台灣訪客的導流組成與全站相同，台灣占比低的網站誤差較大；「全球次數」是流量 × 比例（搜尋即試算表的「搜尋S」）${show === 'change' ? `；目前顯示與 ${from ? monthLong(from) : ''} 的差距，${unit === 'share' ? '▲1.2 表示多 1.2 個百分點' : '▲ 為增加的造訪次數'}` : ''}。直接、社群等來源只有 Similarweb 有，搜尋、AI、台灣在 Similarweb 沒有的月份用試算表；Similarweb 每月只給最新一個月的組成。點表頭可排序。</p>`)}`,
     },
   );
 }
@@ -1280,7 +1278,9 @@ export function channelTiles(
   const prev = months.at(-2);
   const reported = (key: TrafficChannel) => months.some((m) => m.shares[key] !== undefined);
   const unknown = CHANNELS.filter(([key]) => visibleChannel(key) && !reported(key)).map(([, label]) => label);
-  const tiles = CHANNELS.filter(([key]) => visibleChannel(key) && reported(key))
+  // Sources that never brought one visit in a hundred wait behind a line; AI tools are followed however small.
+  const minor = (key: TrafficChannel) => key !== 'GenAi' && months.every((m) => (m.shares[key] ?? 0) < 0.01);
+  const drawn = CHANNELS.filter(([key]) => visibleChannel(key) && reported(key))
     .map(([key, label, hint]) => ({ key, label, hint, now: last.shares[key] ?? null }))
     .sort((a, b) => (b.now ?? -1) - (a.now ?? -1))
     .map(({ key, label, hint, now }) => {
@@ -1294,16 +1294,30 @@ export function channelTiles(
           wide: 420,
         },
       );
-      return `<details class="chart-box channel-tile${now ? '' : ' zero'}" data-wide-open open><summary><h3>${html(label)} <b>${pct(now, now && now < 0.0095 ? 2 : 1)}</b>${before === null || now === null ? '' : points(now - before)}</h3></summary><p class="note">${html(hint)}</p>${chart}</details>`;
-    })
-    .join('');
-  return `<div class="channel-tiles">${tiles}</div>${unknown.length ? `<p class="note">沒有資料的來源：${unknown.join('、')}。未知不等於 0。</p>` : ''}`;
+      const tile = `<details class="chart-box channel-tile${now ? '' : ' zero'}" data-wide-open open><summary><h3>${html(label)} <b>${pct(now, now && now < 0.0095 ? 2 : 1)}</b>${before === null || now === null ? '' : points(now - before)}</h3></summary><p class="note">${html(hint)}</p>${chart}</details>`;
+      return { label, tile, minor: minor(key) };
+    });
+  const main = drawn.filter((d) => !d.minor);
+  const rest = main.length ? drawn.filter((d) => d.minor) : [];
+  const tiles = (main.length ? main : drawn).map((d) => d.tile).join('');
+  return `<div class="channel-tiles">${tiles}</div>${
+    rest.length
+      ? `<details class="minor-channels"><summary>占比一直不到 1% 的來源：${rest.map((d) => html(d.label)).join('、')}</summary><div class="channel-tiles">${rest.map((d) => d.tile).join('')}</div></details>`
+      : ''
+  }${unknown.length ? `<p class="note">沒有資料的來源：${unknown.join('、')}。未知不等於 0。</p>` : ''}`;
 }
 const monthsNote = (n: number, first: string) =>
   n < 2
     ? `目前只有 ${monthLong(first)} 一個月；Similarweb 每月只給最新一個月，之後每個月抓到就會連成折線。`
     : `${monthLong(first)} 起共 ${n} 個月。`;
 
+/** Whether a tag shows and the one reason that decided it, by the order crowd.ts applies them. */
+const tagOutcome = (t: TagItem) => {
+  if (t.adminOverride) return t.visible ? '顯示中：管理員指定' : '未顯示：管理員隱藏';
+  if (t.source === 'editor' || t.source === 'sheet') return '固定顯示';
+  if (t.source === 'ai') return t.visible ? '顯示中：AI 初判' : '未顯示：不同意較多';
+  return t.visible ? '顯示中：同意較多' : '未顯示：同意還不夠多';
+};
 const TAG_SOURCE: Record<TagItem['source'], string> = {
   editor: '編輯',
   sheet: '試算表',
@@ -1393,7 +1407,7 @@ export function tagPanel(domain: string, tags: TagItem[], viewer: TagViewer) {
           : mine === 1
             ? 'selected'
             : '';
-      return `<li class="tag-vote-chip ${state}"><span class="tag-identity"><a class="tag-name" href="/#topic=${encodeURIComponent(t.tag)}&hl=${encodeURIComponent(domain)}" title="${TAG_SOURCE[t.source]}">${html(t.tag)}</a>${!t.visible ? '<small>未顯示</small>' : ''}${t.adminOverride ? '<small>管理員指定</small>' : ''}</span><span class="tag-vote-actions">${viewer.admin ? admin : votes}</span></li>`;
+      return `<li class="tag-vote-chip ${state}"><span class="tag-identity"><a class="tag-name" href="/#topic=${encodeURIComponent(t.tag)}&hl=${encodeURIComponent(domain)}" title="${TAG_SOURCE[t.source]}">${html(t.tag)}</a><small>${tagOutcome(t)}</small></span><span class="tag-vote-actions">${viewer.admin ? admin : votes}</span></li>`;
     })
     .join('');
   const add = viewer.signedIn
@@ -1684,7 +1698,7 @@ export function sitePage(
       ['trends', '來源走勢', trends],
       ['months', '逐月數字', numbers],
       ['popularity', '其他熱門度', popularity],
-      ['tech', '網站技術', tech],
+      ['tech', '技術摘要', tech],
       ['tags', '標籤', tagged],
       ['updates', '更新紀錄', 'always'],
     ] as const

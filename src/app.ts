@@ -1026,7 +1026,7 @@ export function buildApp(
       watchList(pool, MANUAL),
       rows<{ requester: string; domains: number }>(
         pool,
-        'SELECT requester, COUNT(DISTINCT domain) AS domains FROM watches WHERE requester <> ? GROUP BY requester ORDER BY requester',
+        "SELECT requester, COUNT(DISTINCT domain) AS domains FROM watches WHERE requester <> ? AND kind = 'watch' GROUP BY requester ORDER BY requester",
         [MANUAL],
       ),
     ]);
@@ -1048,7 +1048,7 @@ export function buildApp(
           : q.error === 'invalid'
             ? '沒有可以加入的網域。請輸入像 example.com.tw 的網域或完整網址。'
             : q.added !== undefined
-              ? `已加入 ${Number(q.added) || 0} 個網域${Number(q.refused) ? `，${Number(q.refused)} 行看不懂而略過` : ''}，已排進抓取佇列。`
+              ? `已加入 ${Number(q.added) || 0} 個網域${Number(q.refused) ? `，${Number(q.refused)} 行看不懂而略過` : ''}。`
               : q.removed
                 ? `已停止追蹤 ${q.removed}。已抓到的資料會保留。`
                 : null;

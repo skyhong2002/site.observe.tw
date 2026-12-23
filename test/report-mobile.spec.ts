@@ -128,14 +128,11 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         await page.setViewportSize({ width, height: 844 });
         await page.waitForFunction("document.querySelector('#topic-strip').getBoundingClientRect().height <= 33");
       }
-      // The selection is also spelled out; each part turns round or goes away in one step.
-      const applied = page.locator('#applied');
-      expect(await applied.innerText()).toMatch(/^只看 科技[\s\S]*不含 新聞/);
-      await applied.getByRole('button', { name: '不含 新聞' }).click();
-      await waitForFilter('新聞', '已包含', 5);
-      await applied.getByRole('button', { name: '只看 新聞' }).click();
-      await waitForFilter('新聞', '已排除', 1);
-      await applied.getByRole('button', { name: '取消不含新聞' }).click();
+      // A chosen tag says what it does and has its own way out, without stepping through the states.
+      expect(await tag.innerText()).toContain('不含 新聞');
+      expect(await tech.innerText()).toContain('只看 科技');
+      expect(await mode.isVisible()).toBe(false);
+      await page.getByRole('button', { name: '取消不含 新聞' }).click();
       await waitForFilter('新聞', '未選取', 2);
       expect(await tag.getAttribute('aria-pressed')).toBe('false');
       await tech.click();
