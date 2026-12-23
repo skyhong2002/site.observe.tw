@@ -1460,3 +1460,17 @@
     white-space: nowrap;
   }
 }
+
+/* Desktop rows stay compact; phones keep the larger targets set above. */
+@media (min-width: 641px) {
+  .collection-table :is(summary, .collection-site a, .collection-action, a.collection-sort),
+  .collection-source-counts a,
+  #tech-sites a.tag {
+    min-height: 24px;
+    padding-block: 0;
+    line-height: 24px;
+  }
+  .collection-table tbody td {
+    padding-block: 5px;
+  }
+}

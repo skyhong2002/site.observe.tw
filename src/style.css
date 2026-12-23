@@ -829,7 +829,7 @@ th button:hover {
 th .arrow {
   margin-left: 4px;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
 }
 th .arrow.active {
   color: var(--accent);
@@ -950,7 +950,7 @@ th.l {
 }
 .collection-table summary::after {
   content: "⌄";
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .collection-table details[open] > summary::after {
@@ -996,7 +996,7 @@ th.l {
   background: var(--chip);
   border-radius: 4px;
   padding: 0 4px;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 18px;
   font-variant-numeric: tabular-nums;
 }
@@ -1199,7 +1199,7 @@ button.site-name {
   min-width: 0;
 }
 .site-lines .site-domain {
-  line-height: 14px;
+  line-height: 17px;
 }
 .site-domain {
   font-size: 12px;
@@ -1300,7 +1300,7 @@ a.logo-chip:hover {
 .logos.sm .logo-chip .favicon {
   width: 20px;
   height: 20px;
-  font-size: 11px;
+  font-size: 12px;
 }
 .with-logo {
   display: inline-flex;
@@ -1464,11 +1464,11 @@ td .tags:focus-visible {
 }
 .change-compare {
   margin-inline-start: 6px;
-  font-size: 10px;
+  font-size: 12px;
 }
 .unit {
   margin-left: 1px;
-  font-size: 0.85em;
+  font-size: max(12px, 0.85em);
   font-weight: 400;
   color: var(--muted);
 }
@@ -1523,7 +1523,7 @@ td .tags:focus-visible {
 .data-stamp {
   text-align: right;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   margin: 14px 0 0;
 }
 /* Ranking history stays visible below the table. */
@@ -2198,7 +2198,7 @@ form.inline {
 }
 .cloud a small {
   margin-left: 2px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--muted);
   vertical-align: super;
@@ -2565,7 +2565,7 @@ svg .baseline {
 }
 svg .tick {
   fill: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 svg .line {
@@ -2823,7 +2823,7 @@ svg .cross {
 }
 .bump .tick {
   fill: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -3029,7 +3029,7 @@ svg .cross {
     width: auto;
   }
   .data-stamp {
-    font-size: 10px;
+    font-size: 12px;
   }
   .stats {
     grid-template-columns: 1fr 1fr;
@@ -3515,7 +3515,7 @@ svg .cross {
   overflow-wrap: anywhere;
 }
 .tag-identity small {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .tag-vote-actions,
@@ -3628,7 +3628,7 @@ svg .cross {
 }
 .share-name small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
 }
 .share-bar {
@@ -3936,7 +3936,7 @@ a.tag:hover,
 .tech-catalog small {
   display: block;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   line-height: 16px;
 }
@@ -4569,7 +4569,7 @@ a.tag:hover,
 }
 .status-contributors .ns-small {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--muted);
   margin-top: 3px;
@@ -4640,12 +4640,12 @@ a.tag:hover,
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--muted);
   margin: 9px 0 0;
 }
 .status-contributors .ns-demo {
-  font-size: 10px;
+  font-size: 12px;
   font-weight: 400;
   color: var(--accent);
 }
@@ -4665,7 +4665,7 @@ a.tag:hover,
   }
   .status-contributors .ns-tools select {
     max-width: 38%;
-    font-size: 11px;
+    font-size: 12px;
   }
   .status-contributors .ns-table,
   .status-contributors .ns-table tbody {
@@ -4714,7 +4714,7 @@ a.tag:hover,
   .status-contributors .ns-row td:nth-child(3):before,
   .status-contributors .ns-row td:nth-child(4):before {
     display: block;
-    font-size: 10px;
+    font-size: 12px;
     color: var(--muted);
     margin-bottom: 3px;
   }
@@ -4728,7 +4728,7 @@ a.tag:hover,
     display: none;
   }
   .status-contributors .ns-small {
-    font-size: 10px;
+    font-size: 12px;
   }
   .status-contributors .ns-detail,
   .status-contributors .ns-detail td {
@@ -4738,17 +4738,17 @@ a.tag:hover,
   .status-contributors .ns-detail-grid {
     grid-template-columns: 1fr;
     gap: 10px;
-    font-size: 11px;
+    font-size: 12px;
   }
   .status-contributors .ns-box {
     max-height: 560px;
   }
   .status-contributors .ns-queue {
-    font-size: 11px;
+    font-size: 12px;
     gap: 5px 12px;
   }
   .status-contributors .ns-foot {
-    font-size: 10px;
+    font-size: 12px;
   }
 }
 
@@ -4794,4 +4794,29 @@ a.tag:hover,
     grid-column: 3;
     grid-row: 1;
   }
+}
+
+/* Reading and tapping floors: nothing under 12px, no control under 24px high. */
+small {
+  font-size: max(12px, 0.83em);
+}
+.ranking-table .unit {
+  font-size: 12px;
+}
+td a.tag {
+  padding-block: 3px;
+}
+td :is(a.site-name, a.with-logo, a.quiet),
+.footer-bottom a,
+.doc-table td a,
+.doc-example a {
+  display: inline-block;
+  min-height: 24px;
+  line-height: 24px;
+}
+td a.with-logo {
+  display: inline-flex;
+}
+.site-lines a.site-name {
+  margin-bottom: -5px;
 }
