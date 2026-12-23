@@ -227,10 +227,20 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           true,
         );
         const scroller = page.locator('#collection-entries').locator('..');
-        await scroller.evaluate((e) => {
-          e.scrollLeft = e.scrollWidth;
-        });
-        await page.waitForFunction("document.querySelector('#collection-entries').parentElement.dataset.scrollX === 'end'");
+        const phone = width <= 640;
+        if (phone) {
+          expect(await scroller.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+          const row = page.locator('#collection-entries tbody tr').first();
+          expect(await row.locator('td[data-label="最早可重試"]').isVisible()).toBe(true);
+          await row.locator('.collection-missing summary').click();
+          expect(await row.locator('.collection-missing li').first().isVisible()).toBe(true);
+          await row.locator('.collection-missing summary').click();
+        } else {
+          await scroller.evaluate((e) => {
+            e.scrollLeft = e.scrollWidth;
+          });
+          await page.waitForFunction("document.querySelector('#collection-entries').parentElement.dataset.scrollX === 'end'");
+        }
         const action = page.locator('#collection-entries tbody tr').first().getByRole('link', { name: '補登', exact: true });
         expect(
           await action.evaluate((e) => {
@@ -239,13 +249,21 @@ it.skipIf(!existsSync(chromium.executablePath()))(
             return box.right <= viewport.right && box.left >= viewport.left;
           }),
         ).toBe(true);
-        expect(await scroller.locator('..').locator('..').locator('.table-scroll-hint:visible').count()).toBe(1);
+        if (phone) expect(await action.evaluate((link) => link.getBoundingClientRect().height)).toBeGreaterThanOrEqual(40);
+        expect(await scroller.locator('..').locator('..').locator('.table-scroll-hint:visible').count()).toBe(phone ? 0 : 1);
       }
       await page.getByRole('navigation', { name: '逐站缺漏上方分頁' }).getByRole('link', { name: '下一頁' }).click();
       expect(new URL(page.url()).searchParams.get('priority')).toBe('2');
       expect(new URL(page.url()).searchParams.get('sort')).toBe('updated-desc');
       expect(await page.locator('#collection-entries tbody tr:visible').count()).toBe(21);
       expect(await page.locator('.priority-form [name=page]').first().inputValue()).toBe('2');
+      await page.locator('.manage-filter summary').click();
+      await page.locator('.manage-filter select[name=sort]').selectOption('request-desc');
+      await page.getByRole('button', { name: '套用' }).click();
+      expect(new URL(page.url()).searchParams.get('sort')).toBe('request-desc');
+      await page.setViewportSize({ width: 1280, height: 844 });
+      await page.getByRole('link', { name: '最近抓取', exact: true }).click();
+      expect(new URL(page.url()).searchParams.get('sort')).toBe('request-asc');
       await page.getByRole('link', { name: '最近抓取', exact: true }).click();
       expect(new URL(page.url()).searchParams.get('sort')).toBe('request-desc');
       expect(await page.locator('th[aria-sort=descending]').innerText()).toContain('最近抓取');

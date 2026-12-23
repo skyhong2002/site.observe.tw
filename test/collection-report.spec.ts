@@ -147,6 +147,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       const errors: string[] = [];
       page.on('pageerror', (error) => errors.push(error.message));
       await page.goto(origin + '/status/collection/?source=none&exclude=');
+      await page.locator('.manage-filter summary').click();
       await page.getByRole('navigation', { name: '網站標籤' }).getByRole('link', { name: /^電商/ }).click();
       expect(await page.locator('#report-collection tbody tr').count()).toBe(1);
       await page.getByRole('link', { name: '查看所有報表缺資料的網站（含部分資料）' }).click();

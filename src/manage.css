@@ -1,3 +1,4 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: These selectors apply to separate pages, grouped by view. */
 /* Status, collection, watch list, discovery, technology, site management, manual entry and API pages. */
 .manage-action {
   display: inline-flex;
@@ -374,7 +375,7 @@
   .js :is(.watch-table, #candidates) .tags {
     max-width: 100%;
   }
-  .js :is(.watch-table, #candidates) :is(a.tag, .logo-chip, .candidate-watch a, .site-name) {
+  .js :where(.watch-table, #candidates) :is(a.tag, .logo-chip, .candidate-watch a, .site-name) {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -425,7 +426,284 @@
   .manage-list-head .search-field {
     flex: 1 1 100%;
   }
-  .js .watch-table td .site-name {
+  .js #manual-watches td .site-name,
+  .js #source-watches td .site-name {
     justify-content: start;
+  }
+}
+
+/* Month coverage and report gaps. */
+.collection-totals {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  background: var(--grid);
+  border: 1px solid var(--grid);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.collection-totals > * {
+  padding: 14px 18px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 13px;
+}
+.collection-totals strong {
+  display: block;
+  color: var(--ink);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+}
+.collection-totals small {
+  font-size: 14px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.collection-totals a:last-child strong {
+  color: var(--accent);
+}
+.collection-totals a:hover {
+  background: var(--sel-row);
+}
+.collection-info,
+.manage-filter {
+  display: flex;
+  align-items: baseline;
+  gap: 6px 20px;
+  flex-wrap: wrap;
+}
+.collection-info details {
+  margin: 8px 0 0;
+  padding: 0;
+  border: 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+.collection-info details[open],
+.manage-filter details[open] {
+  width: 100%;
+}
+.manage-filter {
+  align-items: center;
+  font-size: 14px;
+  margin: 12px 0;
+}
+.manage-filter details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.manage-filter summary,
+.collection-info summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.manage-filter .toolbar {
+  margin: 10px 0;
+}
+.manage-filter .toolbar label {
+  max-width: 100%;
+}
+.manage-filter select {
+  min-width: 0;
+}
+.manage-filter .domain-search {
+  max-width: 400px;
+}
+.manage-filter .domain-search button {
+  background: var(--surface);
+}
+.collection-source-counts strong {
+  color: var(--ink);
+}
+.collection-source-counts a {
+  color: var(--muted);
+}
+#collection-entries th:nth-child(2) {
+  width: 15%;
+}
+#collection-entries th:nth-child(3) {
+  width: 9%;
+}
+#collection-entries th:nth-child(4) {
+  width: 11%;
+}
+#collection-entries th:nth-child(5) {
+  width: 10%;
+}
+#collection-entries th:nth-child(6) {
+  width: 14%;
+}
+#collection-entries th:nth-child(7) {
+  width: 10%;
+}
+#collection-entries th:nth-child(8) {
+  width: 7%;
+}
+#collection-entries td {
+  vertical-align: middle;
+}
+#collection-entries summary {
+  white-space: normal;
+  gap: 4px;
+}
+.collection-source .collection-source-label {
+  white-space: normal;
+  color: var(--ink-2);
+}
+.collection-site a,
+.report-site a {
+  color: var(--ink);
+  font-weight: 600;
+}
+.collection-site a:hover,
+.report-site a:hover {
+  color: var(--accent);
+}
+.collection-http,
+.report-collection-table :is(.tag, .unit),
+#collection-summary .arrow {
+  font-size: 12px;
+}
+.collection-status.is-manual-needed {
+  color: var(--warn);
+  font-weight: 600;
+}
+.collection-missing-count {
+  font-size: 12px;
+  white-space: nowrap;
+}
+.collection-edit > summary {
+  text-decoration: underline;
+  text-decoration-color: var(--axis);
+  text-underline-offset: 4px;
+}
+.collection-table .manage-action,
+.report-collection-table .manage-action {
+  font-size: 13px;
+  line-height: 22px;
+  padding: 1px 7px;
+}
+#collection-entries:has(.collection-edit[open]) td {
+  vertical-align: top;
+}
+.report-collection-table th a {
+  color: var(--ink-2);
+}
+@media (max-width: 640px) {
+  .collection-totals {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .collection-totals > * {
+    padding: 10px 12px;
+    font-size: 12px;
+  }
+  .collection-totals strong {
+    font-size: 21px;
+  }
+  .collection-info {
+    gap: 0;
+  }
+  .collection-info details {
+    margin: 0;
+  }
+  .manage-filter .domain-search {
+    flex: 1 1 100%;
+  }
+  .manage-filter .toolbar .select-field {
+    width: 100%;
+  }
+  .manage-filter .toolbar select {
+    flex: 1;
+  }
+  .manage-filter :is(summary, button, a, label),
+  .collection-info summary,
+  .collection-tools :is(summary, button),
+  .collection-source-counts a,
+  .pagination a,
+  :is(.collection-table, .report-collection-table) :is(a, summary) {
+    min-height: 40px;
+  }
+  .manage-filter a,
+  .manage-filter label,
+  .pagination a,
+  .collection-source-counts a,
+  .report-collection-table a.tag {
+    display: inline-flex;
+    align-items: center;
+  }
+  .manage-filter input[type="search"] {
+    font-size: 16px;
+  }
+  .collection-info summary,
+  .manage-filter summary,
+  .collection-tools summary,
+  .report-missing summary {
+    padding-block: 8px;
+  }
+  .js :is(.report-site, .collection-site) a {
+    display: flex;
+    align-items: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .js #collection-entries tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px 12px;
+  }
+  .js #collection-entries tbody td:nth-child(2) {
+    order: -1;
+  }
+  .js #collection-entries tbody .table-lead {
+    order: -2;
+  }
+  .js #collection-entries tbody td.more {
+    order: 1;
+  }
+  .js #collection-entries tbody td:last-child {
+    grid-column: 2;
+    align-self: end;
+  }
+  .js #collection-entries .manage-action,
+  .js #report-collection .manage-action {
+    width: 100%;
+  }
+  .js #report-collection .report-gap {
+    grid-column: span 2;
+  }
+  .js #report-collection tbody tr {
+    align-items: start;
+  }
+  .js #collection-entries tbody td:has(> .collection-muted) {
+    display: none;
+  }
+  .js #collection-entries tbody td:nth-child(8) {
+    grid-column: 1;
+  }
+  .js #collection-entries .collection-site {
+    white-space: normal;
+  }
+  .js #collection-entries .collection-site button {
+    white-space: nowrap;
+  }
+  .js #collection-entries .collection-status.is-complete {
+    min-height: 28px;
+  }
+}
+@media (max-width: 640px) {
+  .manage-filter {
+    column-gap: 12px;
+  }
+  .manage-filter .chip-filter {
+    min-width: 40px;
+    min-height: 40px;
+  }
+  .manage-filter .domain-search .search-field {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .manage-filter .domain-search button {
+    flex: none;
   }
 }
