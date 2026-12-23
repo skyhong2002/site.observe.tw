@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { apiDocsPage } from '../src/api-docs.ts';
 import { type Collection, coverageFields } from '../src/collection.ts';
 import { collectionPage, sortCollectionEntries } from '../src/collection-pages.ts';
+import { editSitePage, manageSitesPage } from '../src/metadata-pages.ts';
 import { layout, section, table, tableDescription } from '../src/pages.ts';
 import { STYLE, TABLES_SCRIPT } from '../src/style.ts';
 
@@ -309,4 +310,52 @@ it.skipIf(!existsSync(chromium.executablePath()))(
     }
   },
   30_000,
+);
+
+it.skipIf(!existsSync(chromium.executablePath()))(
+  'keeps bulk selection across filters and tracks unsaved name and tag changes',
+  async () => {
+    const sites = entries.map(({ domain, name }) => ({ domain, name, topics: ['新聞'], baseTopics: ['新聞'], revision: 2, custom: true }));
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 320, height: 844 } });
+      await page.route('**/*', async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname === '/style.css') return route.fulfill({ contentType: 'text/css', body: STYLE });
+        if (url.pathname === '/tables.js') return route.fulfill({ contentType: 'text/javascript', body: TABLES_SCRIPT });
+        if (url.pathname === '/sites/' || url.pathname === '/edit/')
+          return route.fulfill({
+            contentType: 'text/html',
+            body: url.pathname === '/sites/' ? manageSitesPage(sites) : editSitePage(sites[1], ['新聞', '科技']),
+          });
+        return route.abort();
+      });
+      await page.goto('https://example.tw/sites/');
+      expect(await page.locator('#selection-bar').isVisible()).toBe(false);
+      await page.locator('.site-select').first().check();
+      await page.locator('#manage-search').fill('site-110.');
+      await page.locator('.site-select:visible').check();
+      await page.locator('#open-bulk').click();
+      expect(await page.locator('#domains').inputValue()).toBe([sites[0].domain, sites[110].domain].join('\n'));
+      await page.locator('#domains').fill(sites[1].domain);
+      await page.keyboard.press('Escape');
+      await page.locator('#manage-search').fill('');
+      expect(await page.locator('.site-select').nth(1).isChecked()).toBe(true);
+      await page.locator('#clear-selection').click();
+      expect(await page.locator('#selection-bar').isVisible()).toBe(false);
+      await page.goto('https://example.tw/edit/');
+      const state = page.locator('[data-edit-state]');
+      expect(await state.innerText()).toBe('尚無變更');
+      await page.locator('#site-name').fill('改名');
+      expect(await state.innerText()).toBe('尚未儲存');
+      await page.locator('#site-name').fill(sites[1].name);
+      await page.locator('[data-tag="科技"]').click();
+      expect(await state.innerText()).toBe('尚未儲存');
+      await page.getByRole('button', { name: '還原' }).click();
+      expect(await state.innerText()).toBe('尚無變更');
+    } finally {
+      await browser.close();
+    }
+  },
+  30000,
 );

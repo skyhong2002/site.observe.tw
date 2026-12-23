@@ -108,6 +108,7 @@ const TAG_SCRIPT = `<script>
       const dirty = tags.length !== initial.length || tags.some((t) => !initial.includes(t));
       status.textContent = tags.length + ' 個已選' + (dirty ? '・尚未儲存' : '');
       reset.hidden = !dirty;
+      textarea.dispatchEvent(new Event('change', {bubbles:true}));
       if (focusTag) [...list.children].find((el) => el.dataset.tag === focusTag)?.focus();
     };
     const add = () => {
@@ -131,6 +132,17 @@ const TAG_SCRIPT = `<script>
     textarea.after(toolbar, list, footer);
     render();
   });
+  const edit = document.querySelector('.edit-form');
+  if (!edit) return;
+  const dirty = () => {
+    const changed = edit.elements.name.value !== edit.dataset.name ||
+      edit.elements.topics.value !== edit.dataset.topics;
+    edit.toggleAttribute('data-dirty', changed);
+    edit.querySelector('[data-edit-state]').textContent = changed ? '尚未儲存' : '尚無變更';
+  };
+  edit.elements.name.addEventListener('input', dirty);
+  edit.elements.topics.addEventListener('change', dirty);
+  dirty();
 })();
 </script>`;
 
@@ -145,11 +157,11 @@ export function editSitePage(
     `名稱與標籤・${site.name}`,
     siteHead(site, 'edit', '<a href="/sites/">批次管理標籤</a>'),
     `${flash(error, message)}
-<form class="form edit-form" method="post" action="/site/${html(site.domain)}/edit/">
+<form class="form edit-form" data-name="${displayHtml(site.name)}" data-topics="${html(site.baseTopics.join(', '))}" method="post" action="/site/${html(site.domain)}/edit/">
 <input type="hidden" name="revision" value="${html(draft?.revision ?? site.revision)}">
 <div class="field edit-name"><label for="site-name">網站名稱</label><input id="site-name" name="name" maxlength="128" value="${displayHtml(draft?.name ?? site.name)}"></div>
 ${tagInput('topics', '標籤', draft?.topics ?? site.baseTopics.join(', '), '點選加入或移除，儲存後生效。')}
-<div class="form-actions"><button type="submit" class="tag-save">儲存變更 →</button><a href="/site/${html(site.domain)}/#tags">查看標籤投票</a></div><details class="tag-help"><summary>編輯說明</summary><p>名稱留空會沿用試算表。這裡調整的是編輯清單，匯入試算表不會覆蓋設定；讀者提議與管理員顯示設定可到網站的標籤區操作。</p></details>
+<div class="form-actions"><button type="submit" class="primary">儲存變更</button><span data-edit-state role="status"></span><a href="/site/${html(site.domain)}/#tags">查看標籤投票</a></div><details class="tag-help"><summary>編輯說明</summary><p>名稱留空會沿用試算表。這裡調整的是編輯清單，匯入試算表不會覆蓋設定；讀者提議與管理員顯示設定可到網站的標籤區操作。</p></details>
 </form>${options(suggestions)}${TAG_SCRIPT}`,
     { nav: 'sites' },
   );
@@ -183,7 +195,7 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
     .reverse()
     .map(
       (m) =>
-        `<tr><td class="l" data-v="${m.month}"><a href="/site/${html(site.domain)}/manual/?month=${m.month}">${monthLabel(m.month)}</a></td><td class="num" data-v="${m.visits}">${vol(m.visits / 1e6)}</td><td class="num">${percent(m.searchShare, 2)}</td><td class="num">${percent(m.aiShare, 2)}</td><td class="num">${percent(m.taiwanShare, 2)}</td>${manualChannels.map(([key]) => `<td class="num">${percent(m.channels[key] ?? null, 2)}</td>`).join('')}<td class="l"><span class="site-identity"><span>${html(m.updatedBy)}</span><span class="site-domain">${html(new Date(m.updatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, dateStyle: 'short', timeStyle: 'short' }))}</span></span></td><td><form class="inline" method="post" action="/site/${html(site.domain)}/manual/" onsubmit="return confirm('刪除 ${monthLabel(m.month)} 的補登數字？')"><input type="hidden" name="month" value="${m.month}"><input type="hidden" name="action" value="delete"><button type="submit" class="quiet">刪除</button></form></td></tr>`,
+        `<tr><td class="l" data-v="${m.month}"><a href="/site/${html(site.domain)}/manual/?month=${m.month}">${monthLabel(m.month)}</a></td><td class="num" data-v="${m.visits}">${vol(m.visits / 1e6)}</td><td class="num">${percent(m.searchShare, 2)}</td><td class="num">${percent(m.aiShare, 2)}</td><td class="num">${percent(m.taiwanShare, 2)}</td>${manualChannels.map(([key]) => `<td class="num more">${percent(m.channels[key] ?? null, 2)}</td>`).join('')}<td class="l wide"><span class="site-identity"><span>${html(m.updatedBy)}</span><span class="site-domain">${html(new Date(m.updatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, dateStyle: 'short', timeStyle: 'short' }))}</span></span></td><td class="wide bare"><form class="inline" method="post" action="/site/${html(site.domain)}/manual/" onsubmit="return confirm('刪除 ${monthLabel(m.month)} 的補登數字？')"><input type="hidden" name="month" value="${m.month}"><input type="hidden" name="action" value="delete"><button type="submit" class="quiet">刪除</button></form></td></tr>`,
     )
     .join('');
   const savedData = (m: string) => {
@@ -202,17 +214,17 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
     `${form.error ? `<p class="flash" id="manual-error" role="alert" tabindex="-1"><b>尚未儲存。</b>${html(form.error)} 已填內容仍保留，請修正後再按儲存。${(form.errorFields ?? []).map((key) => `<a href="#manual-${html(key)}">前往欄位</a>`).join('　')}</p>` : flash(undefined, form.message)}
 <link rel="stylesheet" href="${OCR_STYLE}">
 <section class="block manual-workspace">
-<div class="manual-intro"><div><h2>上傳截圖，對照填寫</h2><p class="note">選圖後自動填入右側；對照原圖、修改，然後儲存。</p></div><a href="${html(proUrl(site.domain))}" rel="noopener">開啟 Similarweb ↗</a></div>
+<div class="manual-intro"><div><h2>對照截圖補登</h2><p class="note">可直接填寫，或選取截圖後核對辨識結果。</p></div><a href="${html(proUrl(site.domain))}" rel="noopener">開啟 Similarweb ↗</a></div>
 <form id="manual-month-picker" class="manual-month-picker" method="get" action="/site/${html(site.domain)}/manual/">
 <label for="manual-other-month">其他月份</label><input id="manual-other-month" type="month" name="month" min="2000-01" max="${latestMonth.slice(0, 4)}-${latestMonth.slice(4)}" value="${validManualMonth(month) ? `${month.slice(0, 4)}-${month.slice(4)}` : ''}" required><button type="submit" class="quiet">切換月份</button>
 </form>
 <div class="manual-columns">
 <section id="manual-import" class="manual-import" data-domain="${html(site.domain)}" aria-labelledby="manual-import-heading">
-<div class="ocr-upload" data-dropzone><div><h3 id="manual-import-heading">原始截圖</h3><p class="note">同一網站、同一月份 · 可一次多選，最多 4 張</p></div><label class="ocr-choose" for="manual-screenshots">＋ 加入截圖（可多選）</label><input type="file" id="manual-screenshots" aria-label="加入截圖" accept="image/png,image/jpeg,image/webp" multiple></div>
+<div class="ocr-upload" data-dropzone><div><h3 id="manual-import-heading">原始截圖</h3><p class="note">同站同月，最多 4 張。圖片只在瀏覽器內辨識。</p></div><label class="ocr-choose" for="manual-screenshots">＋ 加入截圖</label><input type="file" id="manual-screenshots" aria-label="加入截圖" accept="image/png,image/jpeg,image/webp" multiple></div>
 <div class="ocr-source-toolbar"><div data-files class="ocr-files" aria-label="已加入的截圖"></div><div class="ocr-zoom" hidden data-zoom><button type="button" data-zoom-out aria-label="縮小截圖">−</button><button type="button" data-zoom-reset>完整圖片</button><button type="button" data-zoom-in aria-label="放大截圖">＋</button></div></div>
-<div class="ocr-source-view" tabindex="0" role="region" aria-label="原始截圖，可捲動查看" data-source-view><p class="ocr-empty">在這裡放入截圖<br><small>辨識在瀏覽器內完成，圖片不上傳<br>PNG / JPG / WebP · 最多 4 張 · 每張 10 MB</small></p><div class="ocr-source-sheet" hidden><img alt="" data-source-image><span class="ocr-source-marker" hidden aria-hidden="true"></span></div></div>
+<div class="ocr-source-view" tabindex="0" role="region" aria-label="原始截圖，可捲動查看" data-source-view><p class="ocr-empty">加入截圖後，在這裡核對原圖<small>PNG / JPG / WebP · 最多 4 張 · 每張 10 MB</small></p><div class="ocr-source-sheet" hidden><img alt="" data-source-image><span class="ocr-source-marker" hidden aria-hidden="true"></span></div></div>
 <div class="ocr-source-status"><p role="status" aria-live="polite" data-progress>加入截圖後會自動辨識。</p><button type="button" data-recognize hidden>重新辨識</button></div>
-<details class="ocr-help"><summary>使用說明</summary><p>可加入概況、國家或流量來源截圖。點右側欄位會在左側顯示對應位置。Desktop Only 只填入桌面限定欄位；已有內容與手動修改會保留。</p><p>${free}。${needed ? '沒有估算的月份可在這裡補登。' : '免費資料有估算的月份仍優先使用免費資料。'}</p></details>
+<details class="ocr-help"><summary>使用說明</summary><p>可加入概況、國家或流量來源截圖。支援 PNG、JPG、WebP，每張最多 10 MB。點選欄位可在原圖查看對應位置。Desktop Only 只填入桌面限定欄位；已有內容與手動修改會保留。</p><p>${free}。${needed ? '沒有估算的月份可在這裡補登。' : '免費資料有估算的月份仍優先使用免費資料。'}</p></details>
 <noscript><p>截圖辨識需要 JavaScript，也可以直接在表單手動補登。</p></noscript>
 </section>
 <form class="form manual-form" method="post" action="/site/${html(site.domain)}/manual/" data-has-error="${Boolean(form.error)}" data-selected-month="${html(form.selectedMonth ?? '')}" data-completed-month="${html(form.completedMonth ?? '')}">
@@ -258,7 +270,7 @@ ${manualChannels.map(([key, label]) => field(key, label, 'Marketing channels →
 </form></div></section>
 <section class="block"><h2>已補登的月份</h2>${
       rows
-        ? `<div class="scroll"><table data-sortable><thead><tr><th class="l" aria-sort="descending">月份</th><th class="num">月造訪量</th><th class="num">自然搜尋</th><th class="num">Gen AI</th><th class="num">台灣</th>${manualChannels.map(([, label]) => `<th class="num">${html(label)}</th>`).join('')}<th class="l">補登者</th><th data-nosort><span class="sr-only">操作</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
+        ? `<div class="scroll"><table class="stack manual-history" data-sortable><thead><tr><th class="l" aria-sort="descending">月份</th><th class="num">月造訪量</th><th class="num">自然搜尋</th><th class="num">Gen AI</th><th class="num">台灣</th>${manualChannels.map(([, label]) => `<th class="num">${html(label)}</th>`).join('')}<th class="l">補登者</th><th data-nosort><span class="sr-only">操作</span></th></tr></thead><tbody>${rows}</tbody></table></div>`
         : '<p class="note">還沒有補登的月份。</p>'
     }</section>
 ${sheetMonthsSection(site.domain, form)}
@@ -272,14 +284,14 @@ function sheetMonthsSection(domain: string, { sheetMonths: months, sheetMessage 
   const rows = (months ?? []).map(
     ({ month, visits, records }) =>
       `<tr><td class="l">${monthLabel(month)}</td><td class="num">${visits === null ? '—' : vol(visits)}</td><td class="num">${records}</td>
-<td><form class="inline" method="post" action="/site/${html(domain)}/manual/delete-sheet-month" onsubmit="return confirm('刪除 ${monthLabel(month)} 的試算表匯入資料？')">
+<td class="wide bare"><form class="inline" method="post" action="/site/${html(domain)}/manual/delete-sheet-month" onsubmit="return confirm('刪除 ${monthLabel(month)} 的試算表匯入資料？')">
 <input type="hidden" name="month" value="${month}"><button type="submit" class="quiet" aria-label="刪除 ${monthLabel(month)} 的試算表匯入資料">刪除</button></form></td></tr>`,
   );
   return `<section class="block" id="sheet-months"><h2>試算表匯入資料</h2>${flash(undefined, sheetMessage)}
 ${
   rows.length
     ? `<p class="note">刪除會移除本站該月份的所有試算表匯入列，重新匯入後仍然有效。</p>
-<div class="scroll"><table><thead><tr><th class="l">月份</th><th class="num">月造訪量</th><th class="num">匯入筆數</th><th><span class="sr-only">操作</span></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`
+<div class="scroll"><table class="stack manual-history"><thead><tr><th class="l">月份</th><th class="num">月造訪量</th><th class="num">匯入筆數</th><th><span class="sr-only">操作</span></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>`
     : '<p class="note">目前沒有試算表匯入資料。</p>'
 }</section>`;
 }
@@ -297,28 +309,58 @@ export function manageSitesPage(sites: ManagedSite[], message = '', draft?: { do
   return layout(
     '網站與標籤管理',
     { title: '網站與標籤管理', dek: '搜尋網站、修改名稱，或一次替多個網站新增與移除標籤。' },
-    `${message ? `<p class="flash" role="status">${displayHtml(message)}</p>` : ''}
+    `${message && !draft ? `<p class="flash" role="status">${displayHtml(message)}</p>` : ''}
+<div class="toolbar manage-sites-tools"><label class="search-field"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input type="search" id="manage-search" aria-label="搜尋名稱或網域" placeholder="搜尋名稱或網域" autocomplete="off"></label><label class="select-field"><span>標籤</span><select id="manage-topic"><option value="">全部標籤</option>${topics.map((t) => `<option>${html(t)}</option>`).join('')}</select></label><button type="button" id="select-visible">選取搜尋結果</button><a class="manage-action" id="paste-domains" href="#domains">貼上網域</a></div>
+<p class="results-line" id="manage-count" role="status">${sites.length} 個網站</p><p class="note">可跨頁勾選。「選取搜尋結果」會改選前 200 站。</p>
+<div class="scroll"><table class="stack" id="managed-sites" data-sortable><thead><tr><th data-nosort><span class="sr-only">選取</span></th><th class="l" aria-sort="ascending">網站</th><th class="l">網域</th><th class="l">標籤</th><th class="l" data-nosort>編輯</th></tr></thead><tbody>${sites.map((s) => `<tr data-domain="${html(s.domain)}" data-name="${displayHtml(s.name)}" data-topics="${html(JSON.stringify(s.topics))}"><td class="bare"><label class="manage-check"><input type="checkbox" class="site-select" aria-label="選取 ${displayHtml(s.domain)}"></label></td><td class="l" data-v="${displayHtml(s.name)}"><span class="site-identity">${favicon(s.domain, s.name)}<a class="site-name" href="/site/${html(s.domain)}/">${displayHtml(s.name)}</a></span></td><td class="l wide bare" data-v="${html(s.domain)}"><span class="site-domain">${displayHtml(s.domain)}</span></td><td class="l wide bare" data-v="${html(s.topics.join('、'))}"><span class="tags">${s.topics.map((t) => `<span class="tag">${html(t)}</span>`).join('')}</span></td><td class="bare l"><a class="manage-action" href="/site/${html(s.domain)}/edit/" aria-label="編輯 ${displayHtml(s.name)}">編輯</a></td></tr>`).join('')}</tbody></table></div>
+<p class="note" id="manage-empty" hidden>沒有符合條件的網站。請改用其他名稱或標籤。</p>
+<div id="selection-bar" hidden><span id="selection-count" role="status"></span><button type="button" id="clear-selection" class="quiet">清除選取</button><button type="button" class="primary" id="open-bulk">編輯標籤</button></div>
+<dialog open id="bulk-dialog" aria-labelledby="bulk-title">
 <form method="post" action="/sites/" id="bulk-edit">
-<div class="form bulk-form"><label for="domains">選取網域（每行一個，最多 200 個）</label><textarea id="domains" name="domains" rows="4" required>${displayHtml(draft?.domains ?? '')}</textarea>
+<div class="manage-list-head"><h2 id="bulk-title">批次管理標籤</h2><button type="button" class="quiet" data-bulk-close>返回清單</button></div>
+${draft && message ? `<p role="alert" class="flash">${displayHtml(message)}</p>` : ''}
+<div class="bulk-form"><label for="domains">選取網域（每行一個，最多 200 個）</label><textarea id="domains" name="domains" rows="3" required>${displayHtml(draft?.domains ?? '')}</textarea>
 ${tagInput('add', '要加上的標籤', draft?.add ?? '', '加到每個選取的網站，原有標籤保留。')}${tagInput('remove', '要移除的標籤', draft?.remove ?? '', '從每個選取的網站拿掉，沒有這個標籤的網站不受影響。')}
 <p class="note">只加減指定標籤，其他標籤與名稱保持原值。</p>
-<div class="row"><span id="selection-count" role="status"></span><button type="submit">套用至選取網站</button></div></div>
-<div class="toolbar"><label class="search-field"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input type="search" id="manage-search" aria-label="搜尋名稱或網域" placeholder="搜尋名稱或網域" autocomplete="off"></label><label class="select-field"><span>標籤</span><select id="manage-topic"><option value="">全部標籤</option>${topics.map((t) => `<option>${html(t)}</option>`).join('')}</select></label><button type="button" id="select-visible">選取目前結果（最多 200 個）</button><button type="button" id="clear-selection" class="quiet">清除選取</button></div>
-<p class="results-line" id="manage-count" role="status">${sites.length} 個網站</p>
-<div class="scroll"><table data-sortable><thead><tr><th data-nosort><span class="sr-only">選取</span></th><th class="l" aria-sort="ascending">網站</th><th class="l">網域</th><th class="l">標籤</th><th class="l" data-nosort>編輯</th></tr></thead><tbody>${sites.map((s) => `<tr data-domain="${html(s.domain)}" data-name="${displayHtml(s.name)}" data-topics="${html(JSON.stringify(s.topics))}"><td><input type="checkbox" class="site-select" aria-label="選取 ${displayHtml(s.domain)}"></td><td class="l" data-v="${displayHtml(s.name)}"><span class="site-identity">${favicon(s.domain, s.name)}<a class="site-name" href="/site/${html(s.domain)}/">${displayHtml(s.name)}</a></span></td><td class="l" data-v="${html(s.domain)}"><span class="site-domain">${displayHtml(s.domain)}</span></td><td class="l" data-v="${html(s.topics.join('、'))}"><span class="tags">${s.topics.map((t) => `<span class="tag">${html(t)}</span>`).join('')}</span></td><td class="l"><a href="/site/${html(s.domain)}/edit/">編輯</a></td></tr>`).join('')}</tbody></table></div>
-</form>${options(tagsByUse(sites))}${TAG_SCRIPT}
+<div class="bulk-apply"><span id="bulk-count" role="status"></span><button type="submit" class="primary">套用至選取網站</button></div></div>
+</form></dialog>${options(tagsByUse(sites))}${TAG_SCRIPT}
 <script>
 (() => {
  const rows = [...document.querySelectorAll('tr[data-domain]')], field = document.getElementById('domains');
  const selection = () => [...new Set(field.value.split(/[\\s,]+/).filter(Boolean).map(d => { try { return new URL('https://' + d).hostname; } catch { return d; } }))];
- const sync = () => { const selected = new Set(selection()); rows.forEach(r => r.querySelector('input').checked = selected.has(r.dataset.domain)); document.getElementById('selection-count').textContent = '已選取 ' + selected.size + ' 個網站'; };
+ const panel = document.getElementById('bulk-dialog');
+ const bar = document.getElementById('selection-bar');
+ panel.close();
+ const openPanel = () => {
+   panel.showModal();
+   panel.scrollTop = 0;
+   field.focus({preventScroll:true});
+ };
+ document.getElementById('paste-domains').addEventListener('click', event => {event.preventDefault();openPanel();});
+ document.getElementById('open-bulk').addEventListener('click', openPanel);
+ panel.querySelector('[data-bulk-close]').addEventListener('click', () => panel.close());
+ const sync = () => {
+   const selected = new Set(selection());
+   for (const row of rows) {
+     const box = row.querySelector('input');
+     box.checked = selected.has(row.dataset.domain);
+     box.disabled = !box.checked && selected.size >= 200;
+   }
+   bar.hidden = !selected.size;
+   const count = '已選 ' + selected.size + ' 站';
+   document.getElementById('selection-count').textContent = count;
+   document.getElementById('bulk-count').textContent = count;
+   field.setCustomValidity(selected.size > 200 ? '最多選取 200 個網站。' : '');
+ };
  const search = document.getElementById('manage-search'), topic = document.getElementById('manage-topic');
- const filter = () => { let count = 0; rows.forEach(r => { const out = !window.displayDomainText(r.dataset.name + ' ' + r.dataset.domain).toLowerCase().includes(window.displayDomainText(search.value.trim()).toLowerCase()) || (topic.value && !JSON.parse(r.dataset.topics).includes(topic.value)); r.toggleAttribute('data-out', !!out); if (!out) count++; }); document.getElementById('manage-count').textContent = count + ' 個網站'; rows[0]?.closest('table').dispatchEvent(new Event('traffic:rows')); };
+ const filter = () => { let count = 0; rows.forEach(r => { const out = !window.displayDomainText(r.dataset.name + ' ' + r.dataset.domain).toLowerCase().includes(window.displayDomainText(search.value.trim()).toLowerCase()) || (topic.value && !JSON.parse(r.dataset.topics).includes(topic.value)); r.toggleAttribute('data-out', !!out); if (!out) count++; }); document.getElementById('manage-empty').hidden = count > 0; document.getElementById('manage-count').textContent = count + ' 個網站'; rows[0]?.closest('table').dispatchEvent(new Event('traffic:rows')); };
  search.addEventListener('input', filter); topic.addEventListener('change', filter);
  rows.forEach(r => r.querySelector('input').addEventListener('change', e => { const selected = new Set(selection()); if(e.target.checked) selected.add(r.dataset.domain); else selected.delete(r.dataset.domain); field.value = [...selected].map(window.displayDomainText).join('\\n'); sync(); }));
  field.addEventListener('input', sync);
  document.getElementById('select-visible').addEventListener('click', () => { field.value = [...document.querySelectorAll('tr[data-domain]')].filter(r => !r.hasAttribute('data-out')).slice(0, 200).map(r => window.displayDomainText(r.dataset.domain)).join('\\n'); sync(); });
- document.getElementById('clear-selection').addEventListener('click', () => { field.value = ''; sync(); }); sync();
+ document.getElementById('clear-selection').addEventListener('click', () => { field.value = ''; sync(); search.focus(); });
+ sync(); filter();
+ if (panel.querySelector('[role=alert]')) openPanel();
 })();
 </script>`,
     { nav: 'sites' },
