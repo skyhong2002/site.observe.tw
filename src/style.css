@@ -637,10 +637,56 @@ main.wrap {
   display: none;
 }
 .site-search.search-field {
+  position: relative;
   flex: 0 1 11rem;
   margin-inline-start: auto;
   gap: 0;
   padding-inline: 12px 0;
+}
+.site-suggest {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: -1px;
+  z-index: 40;
+  width: max(100%, 300px);
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--axis);
+  border-radius: 10px;
+  background: var(--page);
+  box-shadow: 0 10px 28px var(--shadow-edge);
+  list-style: none;
+}
+.site-suggest[hidden] {
+  display: none;
+}
+.site-suggest a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  color: var(--ink);
+  font-size: 14px;
+}
+.site-suggest :is(strong, span) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.site-suggest strong {
+  flex: none;
+  max-width: 60%;
+  font-weight: 600;
+}
+.site-suggest a > span:last-child {
+  color: var(--muted);
+  font-size: 12px;
+}
+.site-suggest :is([aria-selected="true"], li:hover) a {
+  background: var(--chip);
+  text-decoration: none;
 }
 .site-search button {
   display: grid;
@@ -3094,6 +3140,44 @@ svg .cross {
   .stats.figures > div {
     padding: 0;
   }
+  .site-search .site-suggest {
+    position: fixed;
+    top: 66px;
+    right: 12px;
+    left: 12px;
+    width: auto;
+  }
+  .site-suggest a {
+    min-height: 44px;
+  }
+  /* Each source is one line until opened. */
+  .channel-tiles {
+    gap: 8px;
+  }
+  .channel-tile {
+    padding: 0 14px;
+  }
+  .channel-tile > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 48px;
+    cursor: pointer;
+  }
+  .channel-tile > summary h3 {
+    flex: 1;
+  }
+  .channel-tile > summary::after {
+    content: "";
+    width: 8px;
+    height: 8px;
+    border: solid var(--muted);
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .channel-tile[open] > summary::after {
+    transform: translateY(2px) rotate(225deg);
+  }
   .jump {
     margin-inline: -16px;
     padding-inline: 16px;
@@ -4492,8 +4576,12 @@ a.tag:hover,
     width: 100%;
     max-width: 100%;
   }
-  .report-page:not(.show-all-columns) .ranking-table .spark-cell {
-    display: none;
+  .report-page:not(.show-all-columns) .ranking-table .trend-cell {
+    gap: 6px;
+  }
+  .report-page:not(.show-all-columns) .ranking-table .trend-cell .delta {
+    min-width: 52px;
+    text-align: right;
   }
 }
 
@@ -4850,4 +4938,17 @@ td a.with-logo {
 }
 .site-lines a.site-name {
   margin-bottom: -5px;
+}
+
+.channel-tile > summary {
+  list-style: none;
+}
+.channel-tile > summary::-webkit-details-marker {
+  display: none;
+}
+@media (min-width: 641px) {
+  /* On a desktop the charts are simply there; the summary is only their heading. */
+  .channel-tile > summary {
+    pointer-events: none;
+  }
 }

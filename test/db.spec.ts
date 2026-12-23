@@ -73,6 +73,58 @@ describe.skipIf(!url)('with a database', () => {
       [new Date('2026-10-20T00:00:00Z'), new Date('2026-10-20T00:00:00Z')],
     );
 
+  it('tells the public the same change and rank on every page, rounded only after comparing', async () => {
+    const at = new Date('2026-10-20T00:00:00Z');
+    const site = async (domain: string, name: string, before: number, now: number, share: number) => {
+      for (const [month, visits] of [
+        ['202608', before],
+        ['202609', now],
+      ] as const) {
+        await pool.query('INSERT INTO traffic_months (domain, month, visits, first_seen_at, fetched_at) VALUES (?, ?, ?, ?, ?)', [
+          domain,
+          month,
+          visits,
+          at,
+          at,
+        ]);
+        await pool.query('INSERT INTO traffic_profiles (domain, month, profile, first_seen_at, fetched_at) VALUES (?, ?, ?, ?, ?)', [
+          domain,
+          month,
+          JSON.stringify({ month, countries: [{ code: 'TW', share }], channels: { SearchOrganic: 0.4 } }),
+          at,
+          at,
+        ]);
+      }
+      await pool.query('INSERT INTO site_metadata (domain, name, topics, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)', [
+        domain,
+        name,
+        '["新聞"]',
+        at,
+        'editor@example.com',
+      ]);
+      await pool.query("INSERT INTO watches (requester, domain, kind, requested_at) VALUES ('manual', ?, 'watch', ?)", [domain, at]);
+    };
+    // 14.44m → 14.73m is +2.0%; rounded first it would read 14m → 15m, +7.1%.
+    await site('haifeng.com.tw', '海風', 14_440_000, 14_730_000, 0.96);
+    await site('daoyu.com.tw', '島嶼', 10_000_000, 9_000_000, 0.9);
+    const server = app();
+    const history = (await server.inject('/api/v1/history?month=202609&from=202608')).json();
+    expect(history.total).toBe(2);
+    expect(history.listed['haifeng.com.tw']).toMatchObject({ rank: 1, taiwanVisits: 14, growth: 0.02 });
+    const table = load((await server.inject('/table/?month=202609&from=202608')).body);
+    expect(table('#ranking tbody tr').first().text()).toContain('▲2%');
+    expect(table('.results-line').text()).toContain('2 個網站');
+    // The header's search opens an exact match and lists the rest.
+    const exact = await server.inject(`/search/?q=${encodeURIComponent('海風')}`);
+    expect([exact.statusCode, exact.headers.location]).toEqual([303, '/site/haifeng.com.tw/']);
+    const listed = load((await server.inject('/search/?q=com.tw')).body);
+    expect(listed('#search-results tbody tr')).toHaveLength(2);
+    expect(listed('#search-results .site-name').first().attr('href')).toBe('/site/haifeng.com.tw/');
+    expect(load((await server.inject('/search/?q=nothing')).body)('.empty').text()).toContain('沒有符合「nothing」的網站');
+    expect((await server.inject('/search/suggest?q=dao')).json()).toEqual({ sites: [{ domain: 'daoyu.com.tw', name: '島嶼' }] });
+    await server.close();
+  });
+
   it('fills missing icons by priority and immediately serves a newly discovered domain', async () => {
     const bytes = Buffer.from('ffd8ffe0', 'hex');
     const found = { body: bytes, type: 'image/jpeg' };
@@ -491,6 +543,9 @@ describe.skipIf(!url)('with a database', () => {
     const $ = load(statusPage({ ...base, requests }));
     const rows = $('#status-requests tbody tr');
     expect(rows).toHaveLength(12);
+    expect($('.status-technical:not([open]) #status-requests tbody tr')).toHaveLength(12);
+    expect($('.status-technical > summary').text()).toContain('近 24 小時成功');
+    expect($('.status-overview').text()).not.toContain('HTTP');
     expect(rows.first().text()).toContain('site-15.tw');
     expect(rows.first().text()).toContain('預留・待確認');
     expect(rows.first().text()).not.toContain('已存資料');

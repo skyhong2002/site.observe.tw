@@ -39,8 +39,8 @@
         <button type="button" class="chip-filter" id="all-topics" data-pick-topic="" aria-pressed="false">全部標籤</button>
         <fieldset class="topic-mode" id="topic-mode">
           <legend class="sr-only">標籤比對方式</legend>
-          <label title="同時符合所有已選標籤"><input class="sr-only" type="radio" name="topic-mode" value="and" aria-label="AND（同時符合所有已選標籤）">AND</label>
-          <label title="符合任一已選標籤"><input class="sr-only" type="radio" name="topic-mode" value="or" aria-label="OR（符合任一已選標籤）" checked>OR</label>
+          <label title="同時符合所有已選標籤"><input class="sr-only" type="radio" name="topic-mode" value="and" aria-label="同時（符合所有已選標籤）">同時</label>
+          <label title="符合任一已選標籤"><input class="sr-only" type="radio" name="topic-mode" value="or" aria-label="任一（符合任一已選標籤）" checked>任一</label>
         </fieldset>
       </div>
       <button type="button" class="chip-more" id="topic-more" aria-controls="topic-strip" aria-expanded="false" hidden>更多</button>
@@ -88,8 +88,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 function deltaHtml(d) {
   if (d == null) return '<span class="delta na">—</span>';
   if (d === 'new') return '<span class="delta na" title="比較月份沒有這個網站的資料">無前期</span>';
-  const cls = d > 0.0005 ? 'up' : d < -0.0005 ? 'down' : 'na';
-  const arrow = cls === 'up' ? '+' : cls === 'down' ? '−' : '';
+  if (Math.abs(d) <= 0.0005) return '<span class="delta na">持平</span>';
+  const cls = d > 0 ? 'up' : 'down';
+  const arrow = d > 0 ? '▲' : '▼';
   return `<span class="delta ${cls}">${arrow}${pct(Math.abs(d))}</span>`;
 }
 function radarText(r) {
@@ -134,7 +135,8 @@ const siteHref = (domain) => `/site/${encodeURIComponent(domain)}/`;
 const favicon = (domain, name) =>
   `<span class="favicon" data-letter="${esc([...window.displayDomainText(name).trim()][0]?.toUpperCase() ?? '')}" data-card="${esc(domain)}"${name.trim() && name.trim() !== domain ? ` data-card-name="${esc(name.trim())}"` : ''} data-card-href="${siteHref(domain)}" aria-hidden="true"><img src="/icon/${encodeURIComponent(domain)}?v=2" alt="" width="16" height="16" loading="lazy" onerror="this.remove()"></span>`;
 // Every matching site participates in the same ranking.
-const numberRanks = (rows) => rows.map((r, i) => ({ ...r, rank: i + 1 }));
+// The public list arrives ranked; elsewhere the rows are counted here.
+const numberRanks = (rows) => (state.data.listed ? [...rows].sort((a, b) => (a.rank ?? Infinity) - (b.rank ?? Infinity)) : rows.map((r, i) => ({ ...r, rank: i + 1 })));
 const inSource = (s) => !state.source || (s.src || []).some((r) => (SOURCE_OF[r] ?? r) === state.source);
 /** 台灣造訪量: visits × Taiwan share, null without a share. */
 const twShare = (m) => (m ? m[USED] ?? m[T] : null);
@@ -154,13 +156,15 @@ function row(domain, s) {
   const before = state.from === state.to ? null : s.m[state.from];
   const taiwanNow = twVisits(now);
   const taiwanBefore = twVisits(before);
+  // Public responses carry figures already compared at full precision; comparing the rounded ones again would drift.
+  const listed = state.data.listed?.[domain];
   const change = state.from === state.to || taiwanNow == null ? null
-    : taiwanBefore > 0 ? taiwanNow / taiwanBefore - 1 : before ? null : 'new';
+    : listed?.growth != null ? listed.growth : taiwanBefore > 0 ? taiwanNow / taiwanBefore - 1 : before ? null : 'new';
   const radar = (state.data.radar[domain] || []).at(-1) || null;
   const crux = cruxAt(domain, state.to);
   return {
-    domain, displayDomain: window.displayDomainText(domain), name: window.displayDomainText(s.name || domain), group: s.group, topics: topicsOf(s), visits: now[V], twVisits: taiwanNow, twBasis: now[BASIS] || 0, twShare: twShare(now), twCapped: now[CAPPED] === 1, prev: before ? before[V] : null,
-    change, search: now[S], ai: now[A], twSearch: now[S] != null && twShare(now) != null ? now[S] * twShare(now) : null, twAi: now[A] != null && twShare(now) != null ? now[A] * twShare(now) : null, taiwan: now[T], origin: now[ORIGIN], radar,
+    domain, displayDomain: window.displayDomainText(domain), name: window.displayDomainText(s.name || domain), group: s.group, topics: topicsOf(s), visits: now[V], twVisits: listed ? listed.taiwanVisits : taiwanNow, rank: listed?.rank, twBasis: now[BASIS] || 0, twShare: twShare(now), twCapped: now[CAPPED] === 1, prev: before ? before[V] : null,
+    change, search: now[S], ai: now[A], twSearch: listed ? listed.taiwanSearchVisits : now[S] != null && twShare(now) != null ? now[S] * twShare(now) : null, twAi: listed ? listed.taiwanAiVisits : now[A] != null && twShare(now) != null ? now[A] * twShare(now) : null, taiwan: now[T], origin: now[ORIGIN], radar,
     radarSort: radar ? (radar.rank ?? radar.bucket ?? (radar.gt != null ? radar.gt * 10 : null)) : null,
     crux: crux ? crux[1] : null, cruxMonth: crux ? crux[0] : null,
   };
@@ -432,7 +436,7 @@ let renderVersion = 0;
 async function render() {
   const version = ++renderVersion;
   if (limitedTraffic) {
-    const params = new URLSearchParams({ month: state.to, topic: state.active.join(','), topicMode: state.topicMode, exclude: state.exclude.join(','), source: state.source || '', q: state.query });
+    const params = new URLSearchParams({ month: state.to, from: state.from, topic: state.active.join(','), topicMode: state.topicMode, exclude: state.exclude.join(','), source: state.source || '', q: state.query });
     try {
       const response = await fetch(`/api/v1/history?${params}`);
       if (!response.ok) throw Error('無法取得資料');
@@ -477,7 +481,7 @@ const COLS = [
   { key: 'rank', label: '#', cls: 'rank', sort: (r) => r.rank, dir: 1, title: '排名（依台灣造訪量）' },
   { key: 'name', label: '網站', cls: 'l name-cell', sort: (r) => r.name, dir: 1 },
   { key: 'twVisits', label: '台灣造訪', cls: 'num traffic-cell', sort: (r) => r.twVisits, dir: -1, title: '台灣造訪量 ＝ 造訪量 × 台灣占比；排名依此排序' },
-  { key: 'change', label: '區間變化', cls: 'num change-cell', sort: (r) => (typeof r.change === 'number' ? r.change : null), dir: -1, title: '台灣造訪量與所選比較月份相比' },
+  { key: 'change', label: '變化', cls: 'num change-cell', sort: (r) => (typeof r.change === 'number' ? r.change : null), dir: -1, title: '台灣造訪量與所選比較月份相比' },
   { key: 'topics', label: '標籤', cls: 'l tags-cell', sort: (r) => (r.topics.length ? r.topics.join('、') : null), dir: 1 },
   { key: 'visits', label: '造訪量', cls: 'num traffic-cell', sort: (r) => r.visits, dir: -1, title: '每月造訪估算' },
   { key: 'twSearch', label: '台灣搜尋', cls: 'num', sort: (r) => r.twSearch, dir: -1, title: '台灣自然搜尋造訪（估算）＝ 造訪量 × 自然搜尋占比 × 台灣占比；假設台灣訪客的導流組成與全站相同' },
@@ -504,7 +508,7 @@ function renderResults(scoped = scopedRows()) {
     const stamp = document.getElementById('generated');
     stamp.textContent = coverage.lastUpdatedAt ? `本月資料最後異動 ${new Date(coverage.lastUpdatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })} · 台北時間` : '本月尚無資料異動時間';
   } else { coverageNote.hidden = true; document.getElementById('generated').textContent = '本月尚無資料異動時間'; }
-  document.getElementById('result-count').textContent = `${activeKey() ? `${activeKey()}・` : ''}${query ? `${rows.length.toLocaleString('zh-TW')} 個搜尋結果` : `已收錄 ${rows.length.toLocaleString('zh-TW')} 個網站`}`;
+  document.getElementById('result-count').textContent = `${activeKey() ? `${activeKey()}・` : ''}${query ? `${(limitedTraffic ? state.data.total ?? rows.length : rows.length).toLocaleString('zh-TW')} 個搜尋結果` : limitedTraffic && state.data.total > rows.length ? `前 ${rows.length} 站，共 ${state.data.total.toLocaleString('zh-TW')} 站` : `已收錄 ${rows.length.toLocaleString('zh-TW')} 個網站`}`;
   renderHighlights(query ? [] : rows);
   const host = document.getElementById('sections');
   nearEnd.disconnect();
@@ -527,9 +531,10 @@ function renderHighlights(rows) {
     down && change(down) < -0.0005 ? ['下滑最多', down, deltaHtml(down.change), `台灣造訪 ${visits(down.twVisits)}`] : null,
     ai && aiShare(ai) > 0 ? ['AI 導流占比最高', ai, `<b>${pct(aiShare(ai), 2)}</b>`, '占全部造訪'] : null,
   ].filter(Boolean);
+  const within = limitedTraffic && state.data.total > listed.length ? `前 ${listed.length} 站中` : '';
   // With only a handful of sites the table already says it.
   host.hidden = listed.length < 6 || !cards.length;
-  host.innerHTML = host.hidden ? '' : cards.map(([label, r, value, note]) => `<a href="${siteHref(r.domain)}"><span class="highlight-label">${label}</span>${favicon(r.domain, r.name).replace(/ data-card(-\w+)?="[^"]*"/g, '')}<span class="highlight-name">${esc(r.name)}</span><span class="highlight-value">${value}</span><small>${note}</small></a>`).join('');
+  host.innerHTML = host.hidden ? '' : cards.map(([label, r, value, note]) => `<a href="${siteHref(r.domain)}"><span class="highlight-label">${within}${label}</span>${favicon(r.domain, r.name).replace(/ data-card(-\w+)?="[^"]*"/g, '')}<span class="highlight-name">${esc(r.name)}</span><span class="highlight-value">${value}</span><small>${note}</small></a>`).join('');
 }
 /** Volumes in millions carry an m, so the unit is visible in every cell. */
 /** Visits with a muted unit, for table cells and cards. */
@@ -552,7 +557,7 @@ function rankingRow(r, cal) {
   const cells = {
     rank: r.rank ?? '—',
     name: `<span class="site-identity stacked">${favicon(r.domain, r.name)}<span class="site-lines"><a class="site-name" href="${siteHref(r.domain)}" title="${esc(r.name)} · ${esc(r.displayDomain)}">${esc(r.name)}</a>${r.name !== r.displayDomain || r.origin ? '<span class="site-sub">' : ''}${r.name !== r.displayDomain ? `<span class="site-domain table-lead-extra" title="${esc(r.displayDomain)}">${esc(r.displayDomain)}</span>` : ''}${r.origin === 1 ? '<span class="tag table-lead-extra" title="此月使用試算表數字">表</span>' : r.origin === 2 ? '<span class="tag table-lead-extra" title="Similarweb 免費資料沒有估算，此月使用從 Similarweb 平台補登的數字">人工</span>' : r.origin === 3 ? '<span class="tag table-lead-extra" title="可信社群節點提交的 Similarweb 估算；詳細來源見網站頁">社群</span>' : ''}${r.name !== r.displayDomain || r.origin ? '</span>' : ''}</span></span>`,
-    topics: `<span class="tags" title="${esc(r.topics.join('、'))}">${r.topics.map((t) => `<a class="tag" href="${tagHref(t)}">${esc(t)}</a>`).join('')}</span>`,
+    topics: `<span class="tags" title="${esc(r.topics.join('、'))}">${r.topics.map((t, i) => `<a class="tag${i > 2 ? ' over' : ''}" href="${tagHref(t)}">${esc(t)}</a>`).join('')}${r.topics.length > 3 ? `<span class="tag-rest">+${r.topics.length - 3}</span>` : ''}</span>`,
     twVisits: twCell(r),
     visits: millions(r.visits),
     change: `<span class="trend-cell"><span class="spark-cell" title="近一年台灣造訪趨勢；空心點為比較月份"></span>${deltaHtml(r.change)}</span>`,
@@ -619,7 +624,7 @@ function section(label, topic, rows) {
   more.lastChild.addEventListener('click', () => { state.endless = true; grow(); });
   if (rows.length) grow();
   else { more.hidden = true; el.querySelector('table').classList.add('is-empty'); }
-  if (!rows.length) tbody.innerHTML = `<tr><td colspan="${cols.length}" class="empty"><strong>${state.query ? `排行裡沒有符合「${esc(state.query.trim())}」的網站` : '這個範圍暫無資料'}</strong><p>${state.query ? '可能名稱不同，或這個月還沒有它的資料。' : '請選擇其他月份、來源或標籤。'}</p><p class="empty-actions"><button type="button" data-reset>重設篩選</button>${state.query ? `<a href="/status/collection/?q=${encodeURIComponent(state.query.trim())}">在全部追蹤網站中找</a>` : ''}</p></td></tr>`;
+  if (!rows.length) tbody.innerHTML = `<tr><td colspan="${cols.length}" class="empty"><strong>${state.query ? `排行裡沒有符合「${esc(state.query.trim())}」的網站` : '這個範圍暫無資料'}</strong><p>${state.query ? '可能名稱不同，或這個月還沒有它的資料。' : '請選擇其他月份、來源或標籤。'}</p><p class="empty-actions"><button type="button" data-reset>重設篩選</button>${state.query ? `<a href="/search/?q=${encodeURIComponent(state.query.trim())}">在全部網站中找</a>` : ''}</p></td></tr>`;
   if (topic) {
     const details = document.createElement('section');
     details.className = 'block trajectory';
@@ -855,6 +860,7 @@ async function loadData() {
   } catch {
     document.getElementById('sections').setAttribute('aria-busy', 'false');
     document.getElementById('result-count').textContent = '資料暫時無法載入';
+    for (const id of ['to', 'from']) document.getElementById(id).innerHTML = '<option>無法載入</option>';
     document.getElementById('sections').innerHTML = '<div class="empty"><strong>暫時無法取得流量資料</strong><p>請稍後重試，或先查看<a href="/table/">完整數據</a>。</p><button id="retry" type="button">重新載入</button></div>';
     document.getElementById('retry').addEventListener('click', () => { document.getElementById('retry').disabled = true; loadData(); });
   }

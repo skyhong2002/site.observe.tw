@@ -86,14 +86,14 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(csv.searchParams.get('topicMode')).toBe('or');
       expect(csv.searchParams.get('topic')?.split(',')).toEqual(['新聞', '科技']);
       const mode = page.getByRole('group', { name: '標籤比對方式' });
-      const and = mode.getByRole('radio', { name: /^AND/ });
-      const or = mode.getByRole('radio', { name: /^OR/ });
+      const and = mode.getByRole('radio', { name: /^同時/ });
+      const or = mode.getByRole('radio', { name: /^任一/ });
       expect(await or.isChecked()).toBe(true);
       const filtered = page.waitForRequest((request) => {
         const url = new URL(request.url());
         return url.pathname === '/api/v1/history' && url.searchParams.get('topicMode') === 'and';
       });
-      await mode.getByText('AND', { exact: true }).click();
+      await mode.getByText('同時', { exact: true }).click();
       await filtered;
       await waitForFilter('科技', '已包含', 1);
       expect(await page.locator('.ranking-table tbody tr').getAttribute('data-site')).toBe('site0.tw');

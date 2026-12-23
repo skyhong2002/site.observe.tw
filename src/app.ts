@@ -43,6 +43,7 @@ import {
 import { loadCrux } from './crux.ts';
 import { inTransaction, type Pool, rows } from './db.ts';
 import { collectorPermit, distributedEnabled } from './distributed-collectors.ts';
+import { displayDomainText } from './domain-display.ts';
 import { fetchPolicy } from './fetch-policy.ts';
 import { buildHistory, type History } from './history.ts';
 import { iconDomains, knownIconDomain } from './icon-catalog.ts';
@@ -77,6 +78,7 @@ import {
   rankingPage,
   SITE_CARD_SCRIPT,
   type SitePage,
+  searchPage,
   sectionTabs,
   similarPage,
   siteFooter,
@@ -332,7 +334,8 @@ export function buildApp(
     );
     const compared = reportComparison(kept, previous, includePreviousOnly);
     const queryText = (query.q ?? '').trim().toLowerCase();
-    const placed = limitRows(compared.filter((s) => !queryText || `${s.name} ${s.domain}`.toLowerCase().includes(queryText)));
+    const matched = compared.filter((s) => !queryText || `${s.name} ${s.domain}`.toLowerCase().includes(queryText));
+    const placed = limitRows(matched);
     const show: 'share' | 'change' = query.show === 'change' && from ? 'change' : 'share';
     const unit: 'share' | 'count' | 'tw' = query.unit === 'count' || query.unit === 'tw' ? query.unit : 'share';
     return {
@@ -347,6 +350,8 @@ export function buildApp(
       source,
       sources,
       list: placed,
+      /** Matching sites before the public limit. */
+      total: matched.length,
       coverage: (await coverageFor([month]))[month],
     };
   };
@@ -738,6 +743,7 @@ export function buildApp(
           show: r.show,
           unit: r.unit,
           coverage: r.coverage,
+          total: r.total,
         })
       : rankingPage('', [], [], null, []);
   });
@@ -745,6 +751,49 @@ export function buildApp(
     reply.type('text/html; charset=utf-8');
     return topicsPage(publicTraffic(await allTopics()), request.query.topic);
   });
+  // Finding one site by name or domain, from the header of every page.
+  const findSites = async (raw: unknown) => {
+    const q = collectionSearchText(raw);
+    const text = q.toLocaleLowerCase();
+    const domain = publicDomain(q);
+    const [{ month }, { sites }] = await Promise.all([pickMonth(undefined), tagContext()]);
+    if (!text) return { q, month, exact: null, found: [] };
+    const traffic = new Map((month ? await view(month) : []).map((s) => [s.domain, s]));
+    const at = (site: ManagedSite) => {
+      const name = displayDomainText(site.name).toLocaleLowerCase();
+      const host = displayDomainText(site.domain).toLocaleLowerCase();
+      if (site.domain === domain || host === text || name === text) return 0;
+      if (name.startsWith(text) || host.startsWith(text)) return 1;
+      return name.includes(text) || host.includes(text) || (domain !== null && site.domain.includes(domain)) ? 2 : null;
+    };
+    const found = [...sites.values()]
+      .flatMap((site) => {
+        const order = at(site);
+        const now = traffic.get(site.domain);
+        return order === null
+          ? []
+          : [
+              {
+                domain: site.domain,
+                name: site.name,
+                topics: site.topics,
+                visits: now?.visits ?? null,
+                order,
+              },
+            ];
+      })
+      .sort((a, b) => a.order - b.order || (b.visits ?? -1) - (a.visits ?? -1) || a.domain.localeCompare(b.domain));
+    return { q, month, exact: found.filter((s) => s.order === 0).length === 1 ? found[0].domain : null, found };
+  };
+  app.get<{ Querystring: { q?: string } }>('/search/', async (request, reply) => {
+    const r = await findSites(request.query.q);
+    if (r.exact) return reply.redirect(`/site/${r.exact}/`, 303);
+    reply.type('text/html; charset=utf-8');
+    return searchPage({ q: r.q, month: r.month, total: r.found.length, found: publicTraffic(limitRows(r.found)) });
+  });
+  app.get<{ Querystring: { q?: string } }>('/search/suggest', async (request) => ({
+    sites: (await findSites(request.query.q)).found.slice(0, 8).map((s) => ({ domain: s.domain, name: s.name })),
+  }));
   // /sources/ charted channels across sites for an hour on 2026-10-24; that comparison is the full table's now.
   app.get('/sources/', async (_request, reply) => reply.redirect('/table/', 301));
   // The tags page used to live at /topics/; old links and bookmarks keep working.
@@ -813,6 +862,7 @@ export function buildApp(
             notice: notice === 'add' || notice === 'remove' || notice === 'unavailable' ? notice : undefined,
           }
         : undefined,
+      config.collectionEnabled ? collectionMonth(config) : undefined,
     );
   });
   // Votes, added tags and admin overrides from the site page's tag block; back to the block afterwards.
@@ -947,7 +997,8 @@ export function buildApp(
   });
   app.get<{ Querystring: { error?: string } }>('/login/', async (request, reply) => {
     reply.type('text/html; charset=utf-8');
-    return loginPage(request.query.error, editors.enabled);
+    const user = await editors.currentUser(request);
+    return loginPage(request.query.error, editors.enabled, user && { label: user.name || user.email, admin: editors.isEditor(user.email) });
   });
   // Editors (SITE_ADMIN_EMAILS) add and remove domains by hand.
   const watchBack = (back: unknown) => (typeof back === 'string' && /^\/(?!\/)[^\s\\#]*$/.test(back) ? back : null);
@@ -1272,6 +1323,20 @@ export function buildApp(
     return {
       ...data,
       filterTopics: result?.topics ?? [],
+      total: result?.total ?? 0,
+      // Ranked and compared on the stored figures and rounded last, so every page tells a reader the same change.
+      listed: Object.fromEntries(
+        (result?.list ?? []).map((s) => [
+          s.domain,
+          {
+            rank: s.rank,
+            taiwanVisits: s.taiwanVisits,
+            taiwanSearchVisits: s.taiwanSearchVisits,
+            taiwanAiVisits: s.taiwanAiVisits,
+            growth: s.taiwanVisits !== null && s.prevTaiwanVisits ? s.taiwanVisits / s.prevTaiwanVisits - 1 : null,
+          },
+        ]),
+      ),
       sites: Object.fromEntries(Object.entries(data.sites).filter(([domain]) => domains.has(domain))),
       radar: Object.fromEntries(Object.entries(data.radar).filter(([domain]) => domains.has(domain))),
       crux: Object.fromEntries(Object.entries(data.crux).filter(([domain]) => domains.has(domain))),

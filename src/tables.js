@@ -335,10 +335,109 @@
   // Filters that lie open on a desktop start folded on a phone.
   const wide = matchMedia('(min-width: 641px)');
   const fold = () => {
-    for (const box of document.querySelectorAll('details[data-wide-open]')) box.open = wide.matches;
+    for (const box of document.querySelectorAll('details[data-wide-open]')) {
+      box.open = wide.matches;
+      // A chart's heading is not a control on desktops, so Tab passes it by.
+      if (box.classList.contains('channel-tile')) box.firstElementChild.tabIndex = wide.matches ? -1 : 0;
+    }
   };
   fold();
   wide.addEventListener('change', fold);
+  // The header's search suggests sites while typing; Enter without a choice opens the full results.
+  const finder = document.getElementById('header-search');
+  if (finder) {
+    const input = finder.querySelector('input');
+    const list = document.createElement('ul');
+    list.id = 'site-suggest';
+    list.className = 'site-suggest';
+    list.hidden = true;
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', '符合的網站');
+    finder.append(list);
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'false');
+    input.setAttribute('aria-controls', list.id);
+    let asked = 0;
+    let timer;
+    let at = -1;
+    const close = () => {
+      asked++;
+      list.hidden = true;
+      at = -1;
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+    };
+    const choose = (next) => {
+      const items = [...list.children];
+      at = (next + items.length) % items.length;
+      items.forEach((item, i) => {
+        item.setAttribute('aria-selected', String(i === at));
+      });
+      input.setAttribute('aria-activedescendant', items[at].id);
+    };
+    const option = (site, i) => {
+      const show = window.displayDomainText ?? ((text) => text);
+      const item = document.createElement('li');
+      item.id = `site-suggest-${i}`;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', 'false');
+      const link = document.createElement('a');
+      link.href = `/site/${encodeURIComponent(site.domain)}/`;
+      link.tabIndex = -1;
+      const icon = document.createElement('span');
+      icon.className = 'favicon';
+      icon.dataset.letter = [...show(site.name).trim()][0]?.toUpperCase() ?? '';
+      const image = document.createElement('img');
+      image.src = `/icon/${encodeURIComponent(site.domain)}?v=2`;
+      image.alt = '';
+      image.addEventListener('error', () => image.remove());
+      icon.append(image);
+      const name = document.createElement('strong');
+      name.textContent = show(site.name);
+      const domain = document.createElement('span');
+      domain.textContent = site.name === site.domain ? '' : show(site.domain);
+      link.append(icon, name, domain);
+      item.append(link);
+      return item;
+    };
+    const suggest = async () => {
+      const q = input.value.trim();
+      if (!q) return close();
+      const turn = ++asked;
+      try {
+        const response = await fetch(`/search/suggest?q=${encodeURIComponent(q)}`);
+        const { sites } = await response.json();
+        if (turn !== asked || document.activeElement !== input) return;
+        list.replaceChildren(...sites.map(option));
+        at = -1;
+        input.removeAttribute('aria-activedescendant');
+        list.hidden = !sites.length;
+        input.setAttribute('aria-expanded', String(!list.hidden));
+      } catch {
+        if (turn === asked) close();
+      }
+    };
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(suggest, 140);
+    });
+    input.addEventListener('keydown', (event) => {
+      if (list.hidden || event.isComposing) return;
+      if (event.key === 'ArrowDown') choose(at + 1);
+      else if (event.key === 'ArrowUp') choose(at < 0 ? -1 : at - 1);
+      else if (event.key === 'Enter' && at >= 0) list.children[at].querySelector('a').click();
+      else if (event.key === 'Escape') {
+        event.stopPropagation();
+        close();
+      } else return;
+      event.preventDefault();
+    });
+    // Leave a tapped suggestion time to be followed.
+    finder.addEventListener('focusout', (event) => {
+      if (!finder.contains(event.relatedTarget)) setTimeout(close, 150);
+    });
+  }
   // The part of a long page now under the header, marked in its jump row.
   const jump = document.querySelector('.jump');
   if (jump) {
