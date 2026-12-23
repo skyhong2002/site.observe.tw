@@ -3080,6 +3080,7 @@ svg .cross {
   .select-field select {
     flex: 1;
     width: 100%;
+    max-width: none;
   }
   th,
   td {
@@ -4981,5 +4982,18 @@ td a.with-logo {
   /* On a desktop the charts are simply there; the summary is only their heading. */
   .channel-tile > summary {
     pointer-events: none;
+  }
+}
+/* A name longer than its cell ends in an ellipsis rather than mid-character. */
+td .site-identity:not(.stacked) .site-name {
+  flex-shrink: 1;
+}
+td .site-name {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .js .stack td .site-name {
+    white-space: normal;
   }
 }

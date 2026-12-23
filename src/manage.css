@@ -1944,3 +1944,12 @@
   margin: 0;
   font-variant-numeric: tabular-nums;
 }
+@media (min-width: 641px) {
+  #candidates .table-lead-box {
+    width: auto;
+    max-width: 240px;
+  }
+  #candidates .site-name {
+    max-width: none;
+  }
+}
