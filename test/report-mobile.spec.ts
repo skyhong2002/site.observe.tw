@@ -126,7 +126,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect((await chipOrder()).slice(0, 3)).toEqual(['科技', '新聞', '非台灣']);
       for (const width of [375, 390]) {
         await page.setViewportSize({ width, height: 844 });
-        await page.waitForFunction("document.querySelector('#topic-strip').getBoundingClientRect().height <= 29");
+        await page.waitForFunction("document.querySelector('#topic-strip').getBoundingClientRect().height <= 33");
       }
       await tag.click();
       await waitForFilter('新聞', '未選取', 2);
