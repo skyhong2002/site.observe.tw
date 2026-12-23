@@ -1327,3 +1327,118 @@
     padding: 12px;
   }
 }
+
+/* API reference. Paths and example commands can wrap without changing copied text. */
+.doc-main pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 2;
+}
+.doc-main pre code {
+  white-space: inherit;
+}
+.doc-main .path {
+  color: var(--ink);
+}
+.doc-main .path:hover {
+  color: var(--accent);
+}
+.doc-main .doc-table td small {
+  font-size: 12px;
+}
+.doc-main .doc-rules li + li {
+  margin-top: 6px;
+}
+.doc-main .doc-properties th:first-child {
+  width: 28%;
+}
+.doc-main .doc-properties th:nth-child(2) {
+  width: 18%;
+}
+.doc-main .doc-fields summary {
+  padding: 8px 0;
+}
+.doc-up {
+  display: none;
+}
+.doc-links a {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+}
+@media (max-width: 900px) {
+  .doc-up {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 640px) {
+  .doc-main .doc-table,
+  .doc-table tbody,
+  .doc-table tr,
+  .doc-table td {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  .doc-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .doc-table tbody tr {
+    background: var(--surface);
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--grid);
+  }
+  .doc-table tbody tr:last-child {
+    border: 0;
+  }
+  .doc-table tbody td {
+    background: transparent;
+    padding: 0;
+    border: 0;
+    font-size: 14px;
+  }
+  .doc-properties tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 32%);
+    gap: 6px 10px;
+  }
+  .doc-properties tbody td:nth-child(2) {
+    color: var(--muted);
+    font-size: 12px;
+    text-align: right;
+  }
+  .doc-properties tbody td:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+  .doc-main .doc-endpoint .path {
+    font-size: 14px;
+    flex: 1;
+    min-width: 0;
+  }
+  .doc-main :is(.doc-table a, .doc-example a, .path) {
+    display: inline-flex;
+    min-height: 40px;
+    align-items: center;
+    max-width: 100%;
+  }
+  .doc-main .doc-fields summary {
+    min-height: 40px;
+  }
+  .doc-main pre {
+    padding: 10px;
+    font-size: 13px;
+  }
+  .doc-links {
+    margin-top: 0;
+  }
+  .doc-links a {
+    padding: 6px 9px;
+  }
+}

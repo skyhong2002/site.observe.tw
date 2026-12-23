@@ -278,6 +278,13 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 844 });
         await page.goto(origin + '/api/');
+        await page.locator('.doc-fields summary').first().click();
+        expect(await page.locator('.doc-properties').first().isVisible()).toBe(true);
+        expect(
+          await page
+            .locator('.doc-properties:visible, .doc-main pre:visible')
+            .evaluateAll((els) => els.every((e) => e.scrollWidth <= e.clientWidth)),
+        ).toBe(true);
         expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
         await page.goto(origin + '/descriptions/');
         await page.locator('.data-table').waitFor();
@@ -286,7 +293,8 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         expect(await description.innerText()).toBe('長篇說明及網址 https://example.tw/'.repeat(20));
         expect(await description.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
         expect(await page.locator('.table-lead').count()).toBe(0);
-        await page.getByRole('button', { name: '次數' }).click();
+        if (width > 640) await page.getByRole('button', { name: '次數' }).click();
+        else await page.locator('.stack-sort select').selectOption({ label: '次數：高到低' });
         expect(await page.locator('tbody tr td:nth-child(2)').first().innerText()).toBe('100');
       }
       await page.setViewportSize({ width: 320, height: 844 });

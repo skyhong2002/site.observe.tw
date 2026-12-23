@@ -780,7 +780,7 @@ export function apiDocsPage(origin: string) {
   const endpoint = (e: Endpoint) => {
     const url = `${origin}${e.example}`;
     const params = e.params.length
-      ? `<table class="doc-table"><thead><tr><th>參數</th><th>型別</th><th>說明</th></tr></thead><tbody>${e.params
+      ? `<table class="doc-table doc-properties"><thead><tr><th>參數</th><th>型別</th><th>說明</th></tr></thead><tbody>${e.params
           .map(
             (p) =>
               `<tr><td>${code(p.name)}${p.in === 'path' ? '<small>路徑</small>' : ''}</td><td>${html(p.type)}</td><td>${html(p.desc)}${p.default ? `，預設 ${code(p.default)}` : ''}</td></tr>`,
@@ -788,13 +788,13 @@ export function apiDocsPage(origin: string) {
           .join('')}</tbody></table>`
       : '';
     const fields = e.fields.length
-      ? `<details class="doc-fields"><summary>回應欄位<span>${e.fields.length} 個</span></summary><table class="doc-table"><tbody>${e.fields
+      ? `<details class="doc-fields"><summary>回應欄位<span>${e.fields.length} 個</span></summary><table class="doc-table doc-properties"><thead><tr><th>欄位</th><th>型別</th><th>說明</th></tr></thead><tbody>${e.fields
           .map((f) => `<tr><td>${code(f.name)}</td><td>${html(f.type)}</td><td>${html(f.desc ?? '')}</td></tr>`)
           .join('')}</tbody></table></details>`
       : '';
-    return `<section class="doc-endpoint" id="${anchor(e)}"><h3><span class="method">${e.method ?? 'GET'}</span><span class="path">${html(e.path)}</span></h3>
+    return `<section class="doc-endpoint" id="${anchor(e)}"><h3><span class="method">${e.method ?? 'GET'}</span><a class="path" href="#${anchor(e)}">${html(e.path)}</a></h3>
 <p class="doc-summary">${html(e.summary)}</p>${e.detail ? `<p class="note">${html(e.detail)}</p>` : ''}${params}
-${e.method === 'POST' ? '<p class="note">節點範例、標準化輸入與重試操作見專案 README。請以 Authorization: Bearer 傳送節點 token。</p>' : `<div class="doc-example"><pre><code>curl -s '${html(url)}'</code></pre><a href="${html(e.example)}" rel="noopener">在瀏覽器開啟這個範例 ↗</a></div>`}${fields}</section>`;
+${e.method === 'POST' ? '<p class="note">節點範例、標準化輸入與重試操作見專案 README。請以 Authorization: Bearer 傳送節點 token。</p>' : `<div class="doc-example"><pre><code>curl -s '${html(url)}'</code></pre><a href="${html(e.example)}" rel="noopener">在瀏覽器開啟這個範例 ↗</a></div>`}${fields}<a class="doc-up" href="#list">回端點一覽 ↑</a></section>`;
   };
   const quick = `# 2026 年 9 月的排行，排除「非台灣」，取前 10 名
 curl -s '${origin}/api/v1/rankings?month=202609&exclude=%E9%9D%9E%E5%8F%B0%E7%81%A3' | jq '.sites[:10][] | {rank, name, visits}'
@@ -834,9 +834,10 @@ for s in r.json()["sites"][:10]:
     'API',
     {
       title: '網站雷達 API',
+      json: '/api/v1/',
       dek: '公開取用台灣網站每月的造訪估算、搜尋與 AI 導流、Radar 排名與標籤彙整',
     },
-    `<div class="doc-links"><a href="/api/v1/openapi.json">OpenAPI 3.1 規格</a><a href="/api/v1/">端點索引 JSON</a></div>
+    `<nav class="doc-links" aria-label="快速導覽"><a href="#quick">快速開始</a><a href="#list">端點一覽（${ENDPOINTS.length}）</a><a href="/api/v1/openapi.json">OpenAPI 3.1 規格</a></nav>
 <div class="doc-layout"><div class="doc-main">
 <section class="block" id="rules"><h2>使用規則</h2><ul class="doc-rules">${rules.map((r) => `<li>${r}</li>`).join('')}</ul></section>
 <section class="block" id="quick"><h2>快速開始</h2><p class="note">命令列（curl + jq）</p><pre><code>${html(quick)}</code></pre><p class="note">JavaScript（瀏覽器或 Node 18+）</p><pre><code>${html(js)}</code></pre><p class="note">Python</p><pre><code>${html(py)}</code></pre></section>
@@ -852,5 +853,6 @@ ${groups
   )
   .join('')}
 </div>${toc}</div>`,
+    { method: '<p>詳見<a href="#rules">使用規則</a>。流量為 Similarweb 估算，未提供的數字不當作零。頁尾 JSON 提供各端點的索引。</p>' },
   );
 }
