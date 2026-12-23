@@ -531,14 +531,14 @@ function renderHighlights(rows) {
   const listed = limitedTraffic ? rows.slice(0, 30) : rows;
   const best = (value, better) => listed.reduce((top, r) => { const v = value(r); return v != null && (!top || better(v, value(top))) ? r : top; }, null);
   const change = (r) => (typeof r.change === 'number' ? r.change : null);
-  const aiShare = (r) => (r.ai != null && r.visits ? r.ai / r.visits : null);
+  const aiShare = (r) => state.data.listed?.[r.domain]?.aiShare ?? (r.ai != null && r.visits ? r.ai / r.visits : null);
+  const within = limitedTraffic && state.data.total > listed.length ? `前 ${listed.length} 站中` : '';
   const up = best(change, (a, b) => a > b), down = best(change, (a, b) => a < b), ai = best(aiShare, (a, b) => a > b);
   const cards = [
     up && change(up) > 0.0005 ? ['成長最多', up, deltaHtml(up.change), `台灣造訪 ${visits(up.twVisits)}`] : null,
     down && change(down) < -0.0005 ? ['下滑最多', down, deltaHtml(down.change), `台灣造訪 ${visits(down.twVisits)}`] : null,
-    ai && aiShare(ai) > 0 ? ['AI 導流占比最高', ai, `<b>${pct(aiShare(ai), 2)}</b>`, '占全部造訪'] : null,
+    ai && aiShare(ai) > 0 ? [within ? ' AI 導流占比最高' : 'AI 導流占比最高', ai, `<b>${pct(aiShare(ai), 2)}</b>`, '占全部造訪'] : null,
   ].filter(Boolean);
-  const within = limitedTraffic && state.data.total > listed.length ? `前 ${listed.length} 站中` : '';
   // With only a handful of sites the table already says it.
   host.hidden = listed.length < 6 || !cards.length;
   host.innerHTML = host.hidden ? '' : cards.map(([label, r, value, note]) => `<a href="${siteHref(r.domain)}"><span class="highlight-label">${within}${label}</span>${favicon(r.domain, r.name).replace(/ data-card(-\w+)?="[^"]*"/g, '')}<span class="highlight-name">${esc(r.name)}</span><span class="highlight-value">${value}</span><small>${note}</small></a>`).join('');

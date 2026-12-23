@@ -2295,7 +2295,7 @@ export function watchPage({
   };
   const history = (w: WatchRow) => {
     const last = w.lastSuccessAt
-      ? `最近成功 <time datetime="${w.lastSuccessAt.toISOString()}">${tw(w.lastSuccessAt.toISOString())}</time>`
+      ? `<span class="last-label">最近成功 </span><time datetime="${w.lastSuccessAt.toISOString()}">${tw(w.lastSuccessAt.toISOString())}</time>`
       : '';
     const result = w.failures
       ? `<span class="down" title="${displayHtml(w.lastError)}">失敗 ${w.failures} 次</span>`

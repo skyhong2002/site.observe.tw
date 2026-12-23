@@ -199,7 +199,7 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'listed.<domain>',
         type: 'object',
-        desc: '僅非管理員：month 相對 from 的 rank、taiwanVisits、taiwanSearchVisits、taiwanAiVisits（百萬次）與 growth（台灣造訪變化），以原始值計算後才取兩位有效數字',
+        desc: '僅非管理員：month 相對 from 的 rank、taiwanVisits、taiwanSearchVisits、taiwanAiVisits（百萬次）、aiShare 與 growth（台灣造訪變化），以原始值計算後才取兩位有效數字',
       },
       { name: 'sources', type: 'object[]', desc: '各追蹤來源的網域數（tag、blog、manual）' },
       { name: 'sites', type: 'object', desc: '以網域為鍵' },

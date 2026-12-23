@@ -142,8 +142,11 @@ function missingCell(e: CollectionEntry) {
     <div class="phone-gap">${status}<div>${count}<p>${html(fields.join('、'))}</p></div></div>`;
 }
 
-function schedulingNote(policy?: FetchPolicy) {
+/** `nodes`: how many collectors each keep their own allowance; the single site-wide figures do not apply then. */
+function schedulingNote(policy?: FetchPolicy, nodes = 0) {
   if (!policy) return '';
+  if (nodes)
+    return `<details class="collection-schedule"><summary><strong>Similarweb：${nodes} 個節點分別收集</strong></summary><p>每個節點有自己的速率與等待時間，沒有單一的全站上限；逐站依收集優先順序分派。各節點現況見<a href="/status/">總覽</a>的技術細節。</p></details>`;
   const reason =
     (
       {
@@ -174,7 +177,8 @@ export function collectionPage(
     expedite = { enabled: false },
     search = '',
     unupdated = false,
-  }: { expedite?: { enabled: boolean; notice?: 'add' | 'remove' }; search?: string; unupdated?: boolean } = {},
+    nodes = 0,
+  }: { expedite?: { enabled: boolean; notice?: 'add' | 'remove' }; search?: string; unupdated?: boolean; nodes?: number } = {},
 ) {
   const { month, summary } = collection;
   source = validCollectionSource(source);
@@ -290,7 +294,7 @@ export function collectionPage(
       <span>有造訪量<strong>${summary.withVisits}</strong></span>
       <a href="/status/collection/?month=${month}&state=manual-needed">需人工補登<strong>${summary.manualNeeded}</strong></a>
     </div>
-    <div class="collection-info"><details class="collection-counts"><summary>進度說明</summary><p>統計當月全部追蹤網站。未完成的 ${summary.total - summary.complete} 站中，${summary.missingVisits} 站缺造訪量，${summary.partial} 站有造訪量但缺其他欄位。需人工補登是指無法再自動補齊的網站，可能已有部分資料。時間均為台北時間。</p></details>${editor ? priorities : ''}${schedulingNote(policy)}</div>`
+    <div class="collection-info"><details class="collection-counts"><summary>進度說明</summary><p>統計當月全部追蹤網站。未完成的 ${summary.total - summary.complete} 站中，${summary.missingVisits} 站缺造訪量，${summary.partial} 站有造訪量但缺其他欄位。需人工補登是指無法再自動補齊的網站，可能已有部分資料。時間均為台北時間。</p></details>${editor ? priorities : ''}${schedulingNote(policy, nodes)}</div>`
         : ''
     }
     <section class="collection-list" aria-label="逐站缺漏">${controls}${filtered.length && source === 'none' ? '<p class="note">只列出當月尚無自動、人工或可信社群資料的網站。</p>' : ''}${filtered.length ? collectionLine('collection-entries', `${filtered.length} 站`) : ''}${totalPages > 1 ? pagination('逐站缺漏上方分頁') : ''}${table(`<th class="l">網站</th><th class="l">狀態／缺漏</th><th class="l"${sort === 'crux' ? ' aria-sort="ascending"' : ''}><a class="collection-sort${sort === 'crux' ? ' active' : ''}" href="${html(query(1, 'crux'))}" title="Chrome UX Report 最新一期的台灣級距">Chrome 台灣<span aria-hidden="true">${sort === 'crux' ? '↑' : '↕'}</span></a></th><th class="l">資料來源</th>${timeHeader('updated', '最新更新')}${timeHeader('request', '最近抓取')}<th class="l">最早可重試</th>${editor ? '<th class="l">優先級</th><th class="l">操作</th>' : ''}`, rows, empty, editor ? 9 : 7, 'collection-entries', { sortable: false, className: 'collection-table compact-list' })}${filtered.length > count ? pagination('逐站缺漏下方分頁') : ''}</section>

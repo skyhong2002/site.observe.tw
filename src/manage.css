@@ -2421,3 +2421,10 @@ main:has(#manage-empty:not([hidden])) :is(.list-line:has(#manage-count), .table-
     line-height: 1.65;
   }
 }
+
+@media (min-width: 641px) {
+  /* The column's heading says it already. */
+  .last-label {
+    display: none;
+  }
+}
