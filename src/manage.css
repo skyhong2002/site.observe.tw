@@ -2158,3 +2158,34 @@
     padding-inline: 8px;
   }
 }
+
+.tech-actions details {
+  color: var(--muted);
+  font-size: 13px;
+}
+.tech-actions details[open] {
+  flex-basis: 100%;
+}
+.tech-actions summary {
+  cursor: pointer;
+  min-height: 24px;
+}
+@media (max-width: 640px) {
+  .tech-actions summary {
+    line-height: 40px;
+  }
+  .tech-explorer .block:has(#tech-sites) {
+    margin-top: 12px;
+  }
+  .tech-explorer .tech-results:has([data-table-count="tech-sites"]) {
+    margin-bottom: 6px;
+    gap: 8px;
+  }
+  .tech-explorer .tech-results:has([data-table-count="tech-sites"]) .tech-search {
+    flex: 1 1 186px;
+    min-width: 0;
+  }
+  .tech-explorer .tech-results .tech-search input {
+    min-width: 0;
+  }
+}

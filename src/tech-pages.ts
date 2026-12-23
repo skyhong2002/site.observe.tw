@@ -357,12 +357,15 @@ export function techDomainPage(
           : !record.detections.length
             ? '首頁未出現清單內的技術特徵，仍可能使用其他工具。'
             : '';
-  const actions = `<div class="tech-actions">${check}${manualAction}${nextStep ? '<a href="/tech/?view=sites">查看其他網站</a>' : ''}</div>`;
+  const diagnostics = record?.httpStatus
+    ? `<details><summary>技術細節</summary>最近嘗試 ${tw(record.lastAttemptAt)} · HTTP ${record.httpStatus}</details>`
+    : '';
+  const actions = `<div class="tech-actions">${check}${manualAction}${nextStep ? '<a href="/tech/?view=sites">查看其他網站</a>' : ''}${diagnostics}</div>`;
   const evidence = record?.observedAt
     ? `<p class="note">${record.status === 'failed' || record.status === 'blocked' ? '以下為上次成功的結果。' : ''}${tw(record.observedAt)}${record.sourceUrl ? ` · <a href="${html(record.sourceUrl)}" rel="noopener nofollow">${displayHtml(record.sourceUrl)}</a>` : ''}</p>`
     : '';
   const body = `<div class="tech-detail">
-    ${record ? `<div class="stats">${stat('最近檢查', STATUS_LABEL[record.status], record.errorCode ? (ERROR_LABEL[record.errorCode] ?? html(record.errorCode)) : '')}${stat('自動辨識技術', record.observedAt ? String(record.detections.length) : '')}${stat('結果時間', record.observedAt ? twDate(record.observedAt) : '', record.origin === 'blog' ? '來自 blog.observe.tw' : '')}${stat('最近嘗試', twDate(record.lastAttemptAt), record.httpStatus ? `HTTP ${record.httpStatus}` : '')}</div>` : '<h2>還沒檢查過</h2>'}
+    ${record ? `<div class="stats">${stat('最近檢查', STATUS_LABEL[record.status], record.errorCode ? (ERROR_LABEL[record.errorCode] ?? html(record.errorCode)) : '')}${stat('自動辨識技術', record.observedAt ? String(record.detections.length) : '')}${stat('結果時間', record.observedAt ? twDate(record.observedAt) : '', record.origin === 'blog' ? '來自 blog.observe.tw' : '')}${stat('最近嘗試', twDate(record.lastAttemptAt))}</div>` : '<h2>還沒檢查過</h2>'}
     ${nextStep ? `<p class="tech-guidance">${nextStep}</p>` : ''}${actions}
     ${
       record?.detections.length

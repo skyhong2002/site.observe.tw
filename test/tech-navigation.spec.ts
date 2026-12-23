@@ -112,6 +112,8 @@ describe('technology navigation', () => {
     expect(blocked('#tech-detections').length).toBe(0);
     const saved = load(techDomainPage('example.tw', null, { ...record, status: 'blocked' }, true, viewer));
     expect(saved('.tech-detail').text()).toContain('上次成功的結果');
+    expect(saved('.stats').text()).not.toContain('HTTP');
+    expect(saved('.tech-actions details:not([open])').text()).toContain('HTTP 200');
     expect(saved('#tech-detections').text()).toContain('Google Tag Manager');
     const editor = load(techDomainPage('example.tw', null, null, false, { ...viewer, signedIn: true, editor: true }));
     expect(editor('.tech-guidance').text()).toContain('不會自動檢查');
