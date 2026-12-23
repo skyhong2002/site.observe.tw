@@ -318,6 +318,11 @@ export function buildApp(
           .filter(Boolean),
       ),
     ].filter((t) => !wanted.includes(t));
+    // What choosing each tag would list now: sites carrying it, less those another excluded tag leaves out.
+    const chips = topics.map(({ topic: tag }) => ({
+      topic: tag,
+      sites: list.filter((s) => s.topics.includes(tag) && !s.topics.some((t) => t !== tag && exclude.includes(t))).length,
+    }));
     const matchesTopics = (tags: string[]) =>
       !wanted.length || (query.topicMode === 'or' ? wanted.some((t) => tags.includes(t)) : wanted.every((t) => tags.includes(t)));
     const kept = list.filter((s) => matchesTopics(s.topics) && !s.topics.some((t) => exclude.includes(t)));
@@ -345,6 +350,7 @@ export function buildApp(
       show,
       unit,
       topics,
+      chips,
       topic,
       exclude,
       source,
@@ -738,7 +744,7 @@ export function buildApp(
     const r = publicTraffic(await rankingFor({ ...request.query, exclude: request.query.exclude ?? DEFAULT_EXCLUDE.join(',') }));
     reply.type('text/html; charset=utf-8');
     return r
-      ? rankingPage(r.month, r.months, r.topics, r.topic, r.list, r.source, r.sources, r.exclude, {
+      ? rankingPage(r.month, r.months, r.chips, r.topic, r.list, r.source, r.sources, r.exclude, {
           from: r.from,
           show: r.show,
           unit: r.unit,
@@ -1339,7 +1345,7 @@ export function buildApp(
     const domains = new Set(result?.list.map((s) => s.domain) ?? []);
     return {
       ...data,
-      filterTopics: result?.topics ?? [],
+      filterTopics: result?.chips ?? [],
       total: result?.total ?? 0,
       // Ranked and compared on the stored figures and rounded last, so every page tells a reader the same change.
       listed: Object.fromEntries(

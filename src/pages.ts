@@ -37,9 +37,11 @@ const signed = (n: number | null) =>
     : Math.abs(n) <= 0.0005
       ? '<span class="delta na">持平</span>'
       : `<span class="delta ${n < 0 ? 'down' : 'up'}">${n < 0 ? '▼' : '▲'}${pct(Math.abs(n))}</span>`;
+/** A figure nobody has reported: never blank, which could pass for zero or for a page still loading. */
+export const UNKNOWN = '<span class="unknown" title="未知，不是 0">—</span>';
 /** A cell whose sort value differs from what it shows (tables.js sorts by data-v). */
 export const sortCell = (cls: string, value: number | string | null, shown: string) =>
-  `<td class="${cls}"${value === null ? '' : ` data-v="${html(value)}"`}>${shown}</td>`;
+  `<td class="${cls}"${value === null ? '' : ` data-v="${html(value)}"`}>${shown || (/\bnum\b/.test(cls) ? UNKNOWN : '')}</td>`;
 /**
  * Visits at four significant digits: a whole number under a thousand, then k
  * below a million, m below ten billion and b beyond (437, 12.34k, 757.3m,
@@ -47,7 +49,7 @@ export const sortCell = (cls: string, value: number | string | null, shown: stri
  */
 export function visitParts(millions: number): [string, string] {
   const n = limitedTraffic() ? twoDigits(millions * 1e6) : millions * 1e6;
-  const [v, unit] = n >= 1e10 ? [n / 1e9, 'b'] : n >= 1e6 ? [n / 1e6, 'm'] : n >= 1e3 ? [n / 1e3, 'k'] : [n, ''];
+  const [v, unit] = n >= (limitedTraffic() ? 1e9 : 1e10) ? [n / 1e9, 'b'] : n >= 1e6 ? [n / 1e6, 'm'] : n >= 1e3 ? [n / 1e3, 'k'] : [n, ''];
   if (limitedTraffic()) return [String(twoDigits(v)), unit];
   if (!unit) return [String(Math.round(v)), ''];
   const r = Number(v.toPrecision(4));
@@ -58,6 +60,15 @@ export const vol = (millions: number | null) => {
   if (millions === null) return '';
   const [v, unit] = visitParts(millions);
   return unit ? `${v}<span class="unit">${unit}</span>` : v;
+};
+/** The same visits the way they are said in Taiwan, 約 5,300 萬 or 約 1.3 億, beside a page's main figures. */
+export const wan = (millions: number) => {
+  const n = Number((millions * 1e6).toPrecision(2));
+  return n >= 1e8
+    ? `約 ${(n / 1e8).toLocaleString('en-US')} 億次`
+    : n >= 1e4
+      ? `約 ${(n / 1e4).toLocaleString('en-US')} 萬次`
+      : `約 ${n.toLocaleString('en-US')} 次`;
 };
 /** Visits as plain text, for titles, tooltips and form values. */
 export const volText = (millions: number | null) => (millions === null ? '' : visitParts(millions).join(''));
@@ -197,11 +208,9 @@ export function siteCrumbs(site: { domain: string; name: string }, leaf?: string
   return leaf ? [['流量排行', '/'], [site.name, `/site/${site.domain}/`], [leaf]] : [['流量排行', '/'], [site.name]];
 }
 
-function breadcrumbs(nav: Nav, crumbs?: Masthead['breadcrumbs']) {
-  const section = SECTIONS.find(([, views]) => views.some(([key]) => key === nav));
-  const view = section?.[1].find(([key]) => key === nav);
-  const root = NAV.find(([, , keys]) => keys.includes(nav));
-  const trail = crumbs ?? (section && view && root ? [[section[0], root[0]], [view[2]]] : []);
+function breadcrumbs(crumbs?: Masthead['breadcrumbs']) {
+  // A section's own views are its tabs, which already say where the reader is.
+  const trail = crumbs ?? [];
   if (!trail.length) return '';
   return `<nav class="breadcrumbs" aria-label="麵包屑"><ol>${trail
     .map(
@@ -409,7 +418,7 @@ export function layout(
   return `<!doctype html><html lang="zh-Hant-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${displayHtml(title)}｜網站雷達</title>${BRAND_HEAD}<link rel="stylesheet" href="${STYLE_HREF}">${JS_FLAG}<script src="${TABLES_HREF}" defer></script></head><body>
 ${siteHeader(nav, search)}
-<main class="wrap" id="main">${breadcrumbs(nav, head.breadcrumbs)}<div class="page-head"><div><h1>${displayHtml(head.title)}</h1><p class="dek">${head.dek ? head.dek.replace(/。$/, '') : ''}${plain ? '' : `${head.dek ? '<span class="sep" aria-hidden="true">·</span>' : ''}${METHOD_LINK}`}</p></div>${
+<main class="wrap" id="main">${breadcrumbs(head.breadcrumbs)}<div class="page-head"><div><h1>${displayHtml(head.title)}</h1><p class="dek">${head.dek ? head.dek.replace(/。$/, '') : ''}${plain ? '' : `${head.dek ? '<span class="sep" aria-hidden="true">·</span>' : ''}${METHOD_LINK}`}</p></div>${
     head.actions ? `<div class="page-actions">${head.actions}</div>` : ''
   }</div>${head.tabs ?? sectionTabs(nav)}${head.toolbar ? `<div class="toolbar">${head.toolbar}</div>` : ''}
 ${body}</main>
@@ -621,6 +630,18 @@ export function rankingPage(
         )}`
       : ''
   }${show === 'change' ? '<input type="hidden" name="show" value="change">' : ''}${unit !== 'share' ? `<input type="hidden" name="unit" value="${unit}">` : ''}${topic ? `<input type="hidden" name="topic" value="${html(topic)}">` : ''}<input type="hidden" name="exclude" value="${html(exclude.join(','))}">${source ? `<input type="hidden" name="source" value="${html(source)}">` : ''}<noscript><button type="submit">套用</button></noscript></form>`;
+  // The chosen tags in words, each with its opposite and a way out.
+  const applied =
+    topic || exclude.length
+      ? `<div class="applied"><span>${[...(topic ? [[topic, true] as const] : []), ...exclude.map((t) => [t, false] as const)]
+          .map(([t, on]) => {
+            const rest = exclude.filter((x) => x !== t);
+            const flip = on ? tableHref({ topic: null, exclude: [...rest, t] }) : tableHref({ topic: t, exclude: rest });
+            const drop = on ? tableHref({ topic: null }) : tableHref({ exclude: rest });
+            return `<span class="applied-item${on ? '' : ' excluded'}"><a href="${html(flip)}" title="改為${on ? '不含' : '只看'}「${html(t)}」">${on ? '只看' : '不含'} ${html(t)}</a><a href="${html(drop)}" aria-label="取消${on ? '只看' : '不含'}${html(t)}">✕</a></span>`;
+          })
+          .join('')}</span></div>`
+      : '';
   const views = `${toggle('數值', [
     [
       '占比 %',
@@ -726,7 +747,7 @@ export function rankingPage(
           s.topics.join('、'),
           tagLinks(s.topics, (t) => `/#topic=${encodeURIComponent(t)}`, 3),
         )}
-${taiwanVisitsCell(s)}${volCell(s.visits)}${sourced ? visitsSourceCell(s.visitsSource) : ''}${sortCell('num', s.growth, signed(s.growth))}<td class="num more">${s.prevRank ?? ''}</td>
+${taiwanVisitsCell(s)}${volCell(s.visits)}${sourced ? visitsSourceCell(s.visitsSource) : ''}${sortCell('num', s.growth, signed(s.growth))}<td class="num more">${s.prevRank ?? UNKNOWN}</td>
 ${shareCols.map((c) => shareCell(s, c).replace('<td class="num"', '<td class="num more"')).join('')}</tr>`,
     )
     .join('');
@@ -745,7 +766,7 @@ ${shareCols.map((c) => shareCell(s, c).replace('<td class="num"', '<td class="nu
       actions: month ? `<a href="${csv}">下載 CSV</a>` : '',
       toolbar: month ? filters : '',
     },
-    `${coverage ? `<p class="coverage-note is-low">${coverage.withVisits} / ${coverage.tracked} 個追蹤網站有資料，${coverage.complete} 個完整。以下為已取得資料的排行，缺漏不代表零。<a href="/status/collection/?month=${month}">收集進度</a></p>` : ''}${month ? `<details class="refine" data-wide-open open><summary>數值、來源與標籤<span>${[{ share: '占比', tw: '台灣次數', count: '全球次數' }[unit], show === 'change' ? '差距' : '當月', topic ? html(topic) : ''].filter(Boolean).join('・')}</span></summary><div class="toolbar">${views}</div><div class="chip-rows">${chips}</div></details>` : ''}<section class="block"><p class="results-line" data-table-count="ranking" data-total="${list.length}">${html(topic ?? '全部網站')}${exclude.length ? `・排除 ${html(exclude.join('、'))}` : ''}・${total > list.length ? `共 ${total} 個網站，公開頁顯示前 ${list.length} 個` : `${list.length} 個網站`}${sourceNote ? `・${sourceNote}` : ''}</p>
+    `${coverage ? `<p class="coverage-note is-low">${coverage.withVisits} / ${coverage.tracked} 個追蹤網站有資料，${coverage.complete} 個完整。以下為已取得資料的排行，缺漏不代表零。<a href="/status/collection/?month=${month}">收集進度</a></p>` : ''}${month ? `<details class="refine" data-wide-open open><summary>數值、來源與標籤<span>${[{ share: '占比', tw: '台灣次數', count: '全球次數' }[unit], show === 'change' ? '差距' : '當月', topic ? html(topic) : ''].filter(Boolean).join('・')}</span></summary><div class="toolbar">${views}</div><div class="chip-rows">${applied}${chips}</div></details>` : ''}<section class="block"><p class="results-line" data-table-count="ranking" data-total="${list.length}">${html(topic ?? '全部網站')}${exclude.length ? `・排除 ${html(exclude.join('、'))}` : ''}・${total > list.length ? `共 ${total} 個網站，公開頁顯示前 ${list.length} 個` : `${list.length} 個網站`}${sourceNote ? `・${sourceNote}` : ''}</p>
 ${table(
   `<th class="rank" aria-sort="ascending" title="名次（依台灣造訪量）">#</th><th class="l">網站</th><th class="l">標籤</th><th class="num" title="台灣造訪量 ＝ 流量 × 台灣占比；名次依此排序">台灣造訪</th><th class="num">流量</th>${sourced ? '<th class="l" title="流量數字不是 Similarweb 自己的時，標出來源">來源</th>' : ''}<th class="num" data-short="成長" title="全球流量與比較月份相比">流量成長</th><th class="num" title="比較月份的名次">${prevHead}</th>${shareCols
     .map((c) => `<th class="num" title="${html(c.title)}">${c.head}${unit === 'share' ? ' %' : ''}${show === 'change' ? ' ±' : ''}</th>`)
@@ -757,7 +778,7 @@ ${table(
   (sourced ? 8 : 7) + shareCols.length,
   'ranking',
 )}
-<p class="note table-note">名次依「台灣造訪」排列，沒有台灣占比的網站在最後。空白是未知，不是零。<a href="#method">各欄怎麼算</a></p></section>`,
+<p class="note table-note">名次依「台灣造訪」排列，沒有台灣占比的網站在最後。「—」是未知，不是零。<a href="#method">各欄怎麼算</a></p></section>`,
     {
       nav: 'table',
       method: `${TRAFFIC_METHOD}${methodPart('各欄怎麼算', `<p>名次依「台灣造訪」（流量 × 台灣占比；沒有台灣占比的網站排在最後）。台灣造訪、流量與次數都是每月造訪次數，k、m、b 分別是千、百萬、十億。成長與「${prevHead}」名次都與${from ? ` ${monthLong(from)} ` : '前一個月'}比較。流量之後各欄是導流來源（台灣是台灣訪客）：「占比 %」是占全站造訪的比例（Similarweb 的導流組成不分國家）；「台灣次數」是台灣造訪 × 比例，屬於估算，假設台灣訪客的導流組成與全站相同，台灣占比低的網站誤差較大；「全球次數」是流量 × 比例（搜尋即試算表的「搜尋S」）${show === 'change' ? `；目前顯示與 ${from ? monthLong(from) : ''} 的差距，${unit === 'share' ? '▲1.2 表示多 1.2 個百分點' : '▲ 為增加的造訪次數'}` : ''}。直接、社群等來源只有 Similarweb 有，搜尋、AI、台灣在 Similarweb 沒有的月份用試算表；Similarweb 每月只給最新一個月的組成。點表頭可排序。</p>`)}`,
@@ -822,7 +843,7 @@ export function topicsPage(data: TopicOverview, topic?: string) {
         dek: `這個標籤的所有網站與累計流量（${period}）`,
         actions: `<a href="/#topic=${encodeURIComponent(selected.topic)}">本月排行</a>`,
       },
-      `<div class="stats">${statCard('網站數', String(selected.sites), `${selected.sitesWithData} 個有流量資料`)}${statCard('累計造訪', vol(selected.visits), '加總所有已知月份')}${statCard('流量最大的網站', leader ? `<a href="/site/${html(leader.domain)}/" title="${displayHtml(leader.name)}">${displayHtml(leader.name)}</a>` : '', leader && topShare(1) !== null ? `占 ${pct(topShare(1))}` : '')}${statCard('前 5 大網站占比', pct(topShare(5)), known.length > 5 ? `其餘 ${known.length - 5} 個網站占 ${pct(1 - (topShare(5) as number))}` : '')}${statCard('搜尋占比', pct(selected.searchShare, 1))}${statCard('AI 占比', pct(selected.aiShare, 2))}</div>
+      `<div class="stats">${statCard('網站數', String(selected.sites), `${selected.sitesWithData} 個有流量資料`)}${statCard('累計造訪', vol(selected.visits), selected.visits === null ? '加總所有已知月份' : `${wan(selected.visits)}，加總所有已知月份`)}${statCard('流量最大的網站', leader ? `<a href="/site/${html(leader.domain)}/" title="${displayHtml(leader.name)}">${displayHtml(leader.name)}</a>` : '', leader && topShare(1) !== null ? `占 ${pct(topShare(1))}` : '')}${statCard('前 5 大網站占比', pct(topShare(5)), known.length > 5 ? `其餘 ${known.length - 5} 個網站占 ${pct(1 - (topShare(5) as number))}` : '')}${statCard('搜尋占比', pct(selected.searchShare, 1))}${statCard('AI 占比', pct(selected.aiShare, 2))}</div>
 ${
   pairs.length
     ? section(
@@ -1494,7 +1515,7 @@ export function sitePage(
     .reverse()
     .map(
       (m) =>
-        `<tr><td class="l" data-v="${m.month}">${monthLabel(m.month)}</td>${sortCell('num', m.similarweb, m.noEstimate ? '<span class="muted" title="Similarweb 回傳 0，表示這個月沒有估算">無估算</span>' : vol(m.similarweb))}${hasManual ? volCell(m.manual ?? null) : ''}${known('community') ? volCell(m.community ?? null) : ''}${known('sheet') ? volCell(m.sheet) : ''}<td class="num">${pct(m.searchShare)}</td><td class="num">${pct(m.aiShare, 2)}</td><td class="num">${pct(m.taiwanShare)}</td></tr>`,
+        `<tr><td class="l" data-v="${m.month}">${monthLabel(m.month)}</td>${sortCell('num', m.similarweb, m.noEstimate ? '<span class="muted" title="Similarweb 回傳 0，表示這個月沒有估算">無估算</span>' : vol(m.similarweb))}${hasManual ? volCell(m.manual ?? null) : ''}${known('community') ? volCell(m.community ?? null) : ''}${known('sheet') ? volCell(m.sheet) : ''}<td class="num">${pct(m.searchShare) || UNKNOWN}</td><td class="num">${pct(m.aiShare, 2) || UNKNOWN}</td><td class="num">${pct(m.taiwanShare) || UNKNOWN}</td></tr>`,
     )
     .join('');
   const radarRows = [...site.radar]
@@ -1524,7 +1545,7 @@ export function sitePage(
       : ''
   }<section class="site-hero" id="visits" aria-label="每月造訪"><div class="hero-figure">${
     latest
-      ? `<p class="hero-label">${monthLong(latest.month)}造訪量</p><p class="hero-value">${vol(now)}</p>${
+      ? `<p class="hero-label">${monthLong(latest.month)}造訪量</p><p class="hero-value">${vol(now)}<small>${wan(now as number)}</small></p>${
           growth === null
             ? '<p class="hero-change muted">沒有前一個月可以比較</p>'
             : `<p class="hero-change">${signed(growth)}<span class="muted">比 ${monthLabel(shiftMonth(latest.month, -1))}（${volText(before as number)}）</span></p>`
@@ -1588,21 +1609,51 @@ export function sitePage(
       '沒有月份資料。',
       5 + Number(hasManual) + Number(known('community')) + Number(known('sheet')),
       '',
-      { phoneRows: 6, className: 'month-table' },
+      // Five short columns fit a phone as a table; more of them read better as a list.
+      { phoneRows: 6, className: 'month-table', stack: hasManual || known('community') || known('sheet') },
     )}`,
     ' id="months"',
   );
+  /** The newest place in words, with the earlier ones behind it. */
+  const place = (title: string, value: string, at: string, note: string, history: string) =>
+    `<div class="chart-box place"><h3>${title}</h3><p class="place-now"><b>${value}</b> <span class="muted">${at}</span></p><p class="note">${note}</p><details data-wide-open open><summary>歷次紀錄</summary>${history}</details></div>`;
   const popularity =
-    cruxRows || radarRows
+    cruxNow || radarNow
       ? section(
           '其他熱門度',
           `<div class="charts">${
-            cruxRows
-              ? `<div><h3>Chrome 台灣熱門度</h3><p class="note">依台灣 Chrome 使用者的造訪次數，只有「前 N 名」級距，不能換算成造訪量。</p>${table('<th class="l" aria-sort="descending" data-time>月份</th><th class="l">級距</th><th class="l" title="同一網域取各子網域中最好的名次">取得名次的網址</th>', cruxRows, '', 3, '', { className: 'line-table' })}</div>`
+            cruxNow
+              ? place(
+                  'Chrome 台灣',
+                  cruxLabel(cruxNow.rank),
+                  monthLabel(cruxNow.month),
+                  `依台灣 Chrome 使用者的造訪次數，只有「前 N 名」級距，不能換算成造訪量。取自 ${displayHtml(cruxNow.host.replace(/^https?:\/\//, ''))}。`,
+                  table(
+                    '<th class="l" aria-sort="descending" data-time>月份</th><th class="l">級距</th><th class="l" title="同一網域取各子網域中最好的名次">取得名次的網址</th>',
+                    cruxRows,
+                    '',
+                    3,
+                    '',
+                    { className: 'line-table' },
+                  ),
+                )
               : ''
           }${
-            radarRows
-              ? `<div><h3>Cloudflare Radar 全球排名</h3><p class="note">依 DNS 查詢；前 100 名才有名次，其餘只有級距。</p>${table('<th class="l" aria-sort="descending" data-time>資料日期</th><th class="l">排名</th><th class="l">抓取時間</th>', radarRows, '', 3, '', { className: 'line-table' })}</div>`
+            radarNow
+              ? place(
+                  'Cloudflare Radar 全球',
+                  radarLabel(radarNow),
+                  twDate(radarNow.dateEnd),
+                  '依 DNS 查詢；前 100 名才有名次，其餘只有級距。',
+                  table(
+                    '<th class="l" aria-sort="descending" data-time>資料日期</th><th class="l">排名</th><th class="l">抓取時間</th>',
+                    radarRows,
+                    '',
+                    3,
+                    '',
+                    { className: 'line-table' },
+                  ),
+                )
               : ''
           }</div>`,
           ' id="popularity"',
@@ -2102,7 +2153,7 @@ export function loginPage(error: string | undefined, enabled: boolean, user?: { 
     denied ? '沒有編輯權限' : '登入',
     {
       title: denied ? '這個頁面限管理員使用' : '登入網站雷達',
-      dek: '瀏覽所有資料都不需要登入',
+      dek: '公開資料不需要登入就能看',
     },
     `<div class="gate">${message ? notice(error === 'cancelled' ? 'info' : denied ? 'warn' : 'error', html(message)) : ''}${
       enabled

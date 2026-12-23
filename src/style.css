@@ -92,6 +92,9 @@ html {
   scroll-padding-top: 24px;
 }
 body {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
   margin: 0;
   color: var(--ink);
   font:
@@ -872,6 +875,18 @@ th button {
 th button:hover {
   color: var(--ink);
 }
+/* The arrow's slot sits before a figure's heading, so headings and figures share their right edge. */
+th.num button {
+  display: inline-flex;
+  flex-direction: row-reverse;
+  align-items: center;
+}
+th.num .arrow {
+  margin: 0 4px 0 0;
+}
+.unknown {
+  color: var(--muted);
+}
 th .arrow {
   margin-left: 4px;
   color: var(--muted);
@@ -1444,6 +1459,78 @@ td .tags {
 .report-meta .mobile-columns {
   margin: 0 0 0 auto;
 }
+/* The applied filters in words: turn one round, or take it away. */
+.applied,
+.applied > span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.applied {
+  margin: 0 0 10px;
+}
+.applied:not(:has(.applied-item, #reset:not([hidden]))) {
+  display: none;
+}
+.applied-item {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--accent);
+  font-size: 13px;
+}
+.applied-item.excluded {
+  border-color: var(--down);
+  color: var(--down);
+}
+.applied-item > :is(a, button) {
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: inherit;
+  font-size: inherit;
+  line-height: 22px;
+}
+.applied-item > :last-child {
+  padding-inline: 8px;
+  border-left: 1px solid currentColor;
+}
+.applied-item > :is(a, button):hover {
+  background: var(--chip);
+  text-decoration: none;
+}
+#applied-text {
+  overflow: hidden;
+  margin-left: auto;
+  padding-inline: 12px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.place-now {
+  margin: 8px 0 4px;
+}
+.place-now b {
+  font-size: 22px;
+  font-weight: 600;
+}
+.place details > summary {
+  margin: 10px 0;
+  color: var(--ink-2);
+  font-size: 13px;
+  cursor: pointer;
+}
+@media (min-width: 641px) {
+  .place details > summary {
+    display: none;
+  }
+}
 /* What moved most in the ranking shown, above it. */
 .highlights {
   display: grid;
@@ -1544,6 +1631,9 @@ td .tags {
 }
 .spark-cell .line {
   stroke-width: 1.5;
+}
+.spark-cell .dot {
+  stroke: none;
 }
 .empty {
   text-align: center;
@@ -1908,6 +1998,14 @@ section.block h2 small {
   line-height: 1.15;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
+}
+.hero-value small {
+  display: block;
+  color: var(--ink-2);
+  font-size: 15px;
+  font-weight: 400;
+  letter-spacing: 0;
+  line-height: 1.5;
 }
 .hero-value .unit {
   margin-left: 3px;
@@ -2503,6 +2601,7 @@ form.inline {
 /* The method note opens on demand; the footer holds the secondary pages. */
 /* The method note and, for developers, the same data as JSON share the page's last line. */
 .page-foot {
+  margin-bottom: 24px;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -2551,7 +2650,7 @@ details.method[open] {
   padding-bottom: 12px;
 }
 .site-footer {
-  margin-top: 24px;
+  margin-top: auto;
   background: var(--surface);
   border-top: 1px solid var(--grid);
   font-size: 14px;
@@ -3012,9 +3111,18 @@ svg .cross {
     font-size: 28px;
   }
   .page-head {
-    flex-direction: column;
-    align-items: flex-start;
-    padding: 0 0 14px;
+    flex-flow: row wrap;
+    align-items: baseline;
+    gap: 2px 16px;
+    padding: 0 0 12px;
+  }
+  .page-head > :first-child {
+    flex: 1 1 100%;
+  }
+  /* The page's actions share the line of the method link. */
+  .page-head:has(.method-link) > .page-actions {
+    margin: -30px 0 0 auto;
+    padding: 4px 0;
   }
   main.wrap {
     padding-top: 16px;
@@ -3150,6 +3258,29 @@ svg .cross {
   }
   .site-suggest a {
     min-height: 44px;
+  }
+  .month-table:not(.stack) {
+    font-size: 13px;
+  }
+  .month-table:not(.stack) :is(th, td) {
+    padding-inline: 5px;
+  }
+  .month-table:not(.stack) :is(th, td):first-child {
+    padding-left: 12px;
+  }
+  .month-table:not(.stack) :is(th, td):last-child {
+    padding-right: 12px;
+  }
+  .month-table:not(.stack) .arrow:not(.active) {
+    display: none;
+  }
+  .month-table:not(.stack) :is(.table-lead, .table-lead-box) {
+    position: static;
+    width: auto;
+  }
+  .applied-item > :is(a, button) {
+    min-height: 40px;
+    line-height: 34px;
   }
   .js .stack.month-table tbody tr {
     grid-template-columns: repeat(4, minmax(0, 1fr));

@@ -13,7 +13,7 @@
 <!--header-->
 <main id="main" class="wrap report-main" tabindex="-1">
   <div class="page-head">
-    <div><h1>網站流量排行</h1><p class="dek">每月 Similarweb 造訪估算，依流量排名，可與任一月份比較<span class="sep" aria-hidden="true">·</span><!--method--></p></div>
+    <div><h1>網站流量排行</h1><p class="dek">依台灣造訪估算排名，數字是 Similarweb 每月估算<span class="sep" aria-hidden="true">·</span><!--method--></p></div>
     <div class="page-actions"><a id="csv" href="/api/v1/rankings.csv">下載 CSV</a></div>
   </div>
   <!--tabs-->
@@ -28,11 +28,11 @@
       <summary id="coverage-summary">收集進度</summary>
       <p id="coverage-detail"></p>
     </details>
-    <button id="reset" type="button" class="quiet" hidden>重設篩選</button>
     <label class="mobile-columns"><input id="more-columns" type="checkbox"> 顯示所有欄位</label>
   </div>
-  <details class="mobile-filter-drawer" open><summary>依來源與標籤篩選</summary>
+  <details class="mobile-filter-drawer" open><summary>篩選<span id="applied-text"></span></summary>
   <div class="chip-rows" id="chips" hidden>
+    <div class="applied"><span id="applied"></span><button id="reset" type="button" class="quiet" hidden>重設篩選</button></div>
     <nav class="chip-row" id="source-chips" aria-label="追蹤來源"></nav>
     <nav class="chip-row" id="topic-chips" aria-label="網站標籤">
       <div id="topic-strip">
@@ -76,7 +76,7 @@ const limitedTraffic = /*limited-traffic*/false;
 const trafficDigits = /*traffic-digits*/4;
 function visitParts(millions) {
   const n = Number((millions * 1e6).toPrecision(trafficDigits));
-  const [v, unit] = n >= 1e10 ? [n / 1e9, 'b'] : n >= 1e6 ? [n / 1e6, 'm'] : n >= 1e3 ? [n / 1e3, 'k'] : [n, ''];
+  const [v, unit] = n >= (trafficDigits === 2 ? 1e9 : 1e10) ? [n / 1e9, 'b'] : n >= 1e6 ? [n / 1e6, 'm'] : n >= 1e3 ? [n / 1e3, 'k'] : [n, ''];
   if (trafficDigits === 2) return [String(Number(v.toPrecision(2))), unit];
   if (!unit) return [String(Math.round(v)), ''];
   const r = Number(v.toPrecision(4));
@@ -422,6 +422,12 @@ function renderChips(topics, sources) {
   document.getElementById('source-chips').innerHTML = `${chip('source', '', '全部來源', { on: !state.source })}${state.data.sources
     .map((o) => chip('source', o.source, SOURCE_LABEL[o.source] ?? o.source, { count: sources.get(o.source) ?? 0, on: state.source === o.source, hint: state.source === o.source ? '再按一次取消' : '' }))
     .join('')}`;
+  // The selection in words. Each part can be turned round or taken away here, without stepping through the chip's states.
+  const applied = [...state.active.map((t) => [t, true]), ...state.exclude.map((t) => [t, false])];
+  document.getElementById('applied').innerHTML = applied
+    .map(([t, on]) => `<span class="applied-item${on ? '' : ' excluded'}"><button type="button" data-flip-topic="${esc(t)}" title="改為${on ? '不含' : '只看'}「${esc(t)}」">${on ? '只看' : '不含'} ${esc(t)}</button><button type="button" data-drop-topic="${esc(t)}" aria-label="取消${on ? '只看' : '不含'}${esc(t)}">✕</button></span>`)
+    .join('');
+  document.getElementById('applied-text').textContent = [state.source ? SOURCE_LABEL[state.source] ?? state.source : '', ...applied.map(([t, on]) => `${on ? '只看' : '不含'} ${t}`)].filter(Boolean).join('・');
   allTopics.setAttribute('aria-pressed', String(!state.active.length && !state.exclude.length));
   topicMode.querySelector(`input[value="${state.topicMode}"]`).checked = true;
   for (const button of topicButtons) button.remove();
@@ -454,7 +460,8 @@ async function render() {
   fillSelects();
   const all = rowsFor(null);
   const counts = new Map();
-  for (const r of all) for (const t of r.topics) counts.set(t, (counts.get(t) || 0) + 1);
+  // As on the server: what choosing the tag would list, less the sites another excluded tag leaves out.
+  for (const r of all) for (const t of r.topics) counts.set(t, (counts.get(t) || 0) + (r.topics.some((x) => x !== t && state.exclude.includes(x)) ? 0 : 1));
   if (limitedTraffic) {
     counts.clear();
     for (const item of state.data.filterTopics || []) counts.set(item.topic, item.sites);
@@ -560,13 +567,13 @@ function rankingRow(r, cal) {
     topics: `<span class="tags" title="${esc(r.topics.join('、'))}">${r.topics.map((t, i) => `<a class="tag${i > 2 ? ' over' : ''}" href="${tagHref(t)}">${esc(t)}</a>`).join('')}${r.topics.length > 3 ? `<span class="tag-rest">+${r.topics.length - 3}</span>` : ''}</span>`,
     twVisits: twCell(r),
     visits: millions(r.visits),
-    change: `<span class="trend-cell"><span class="spark-cell" title="近一年台灣造訪趨勢；空心點為比較月份"></span>${deltaHtml(r.change)}</span>`,
+    change: `<span class="trend-cell"><span class="spark-cell" title="近一年台灣造訪走勢，各站刻度不同；空心點是比較月份"></span>${deltaHtml(r.change)}</span>`,
     twSearch: twCell(r, r.twSearch), twAi: twCell(r, r.twAi), taiwan: pct(r.taiwan), radar: radarText(r.radar) || '—',
     crux: r.crux == null ? '—' : r.cruxMonth === state.to ? cruxText(r.crux) : `<span title="${esc(`${monthLabel(r.cruxMonth)} 的資料`)}">${cruxText(r.crux)}</span>`,
   };
   tr.innerHTML = COLS.map((c) => `<td class="${c.cls}">${cells[c.key]}</td>`).join('');
   const pts = cal.map((k) => ({ key: k, value: twVisits(state.data.sites[r.domain].m[k]) }));
-  tr.querySelector('.spark-cell').append(lineChart(pts, { width: 64, height: 24, pad: { t: 3, r: 3, b: 3, l: 3 }, mark: state.from, label: '台灣造訪' }));
+  tr.querySelector('.spark-cell').append(lineChart(pts, { width: 64, height: 24, pad: { t: 3, r: 3, b: 3, l: 3 }, mark: state.from === state.data.months[state.data.months.indexOf(state.to) - 1] ? null : state.from, yMin0: false, label: '台灣造訪' }));
   return tr;
 }
 const nearEnd = new IntersectionObserver((entries) => {
@@ -777,6 +784,17 @@ document.addEventListener('click', (ev) => {
   const top = ev.target.closest('.bump [data-top]');
   if (top) { state.bumpTop = Number(top.dataset.top); drawBumps(); writeHash(); return; }
   if (ev.target.closest('[data-reset]')) { document.getElementById('reset').click(); return; }
+  const change = ev.target.closest('[data-flip-topic], [data-drop-topic]');
+  if (change) {
+    const topic = change.dataset.flipTopic ?? change.dataset.dropTopic;
+    const wasActive = state.active.includes(topic);
+    state.active = state.active.filter((t) => t !== topic);
+    state.exclude = state.exclude.filter((t) => t !== topic);
+    if ('flipTopic' in change.dataset) (wasActive ? state.exclude : state.active).push(topic);
+    resetList();
+    render();
+    return;
+  }
   const pick = ev.target.closest('[data-pick-topic], [data-pick-source]');
   if (pick) {
     // Cycle: neutral -> inclusion -> exclusion -> neutral. 「全部標籤」 clears all tag filters.
