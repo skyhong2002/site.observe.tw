@@ -146,6 +146,7 @@
     display: block;
   }
   .status-counts dt {
+    text-wrap: balance;
     min-height: 3.3em;
   }
   .status-dashboard :is(a, summary) {
@@ -156,6 +157,20 @@
   .status-dashboard summary {
     display: list-item;
     line-height: 40px;
+  }
+  .js #status-requests tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .js #status-requests .site-identity {
+    max-width: 100%;
+  }
+  .js #status-requests .site-name {
+    flex-shrink: 1;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .js .status-diagnostics .stack tbody td.bare {
+    order: -1;
   }
   .status-dashboard .status-request-detail {
     width: 100%;
