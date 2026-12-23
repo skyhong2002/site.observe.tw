@@ -401,7 +401,7 @@ export function techDomainPage(
     },
     `${flash}${body}${mailSection}${manual.length ? section('人工確認的技術', `<p class="note">管理員依公開佐證確認，與自動掃描分開；版本與信心不由自動規則推定。</p><ul>${manual.map((r) => `<li>${html(r.name)} · ${twDate(r.observedAt)} · <a href="${html(r.sourceUrl)}" rel="noopener nofollow">公開佐證</a></li>`).join('')}</ul>`) : ''}`,
     {
-      nav: 'tech',
+      nav: known ? 'table' : 'tech',
       method: `${techMethod(PRODUCTS.size)}${record ? methodPart('偵測到的技術', '<p>「依據」是哪一類規則比對到，不是頁面內容。</p>') : ''}`,
     },
   );

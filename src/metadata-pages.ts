@@ -161,7 +161,7 @@ ${tagInput('topics', '標籤', draft?.topics ?? site.baseTopics.join(', '), '點
 <p class="note edit-votes">${additional.length ? `另有 ${additional.length} 個標籤由投票或 AI 判定而顯示：${additional.map(html).join('、')}。` : ''}<a href="/site/${html(site.domain)}/#tags">查看標籤投票</a></p>
 <div class="form-actions"><button type="submit" class="primary">儲存變更</button><span data-edit-state role="status"></span></div><details class="tag-help"><summary>編輯說明</summary><p>名稱留空會沿用試算表。這裡調整的是網站的固定標籤，匯入試算表不會覆蓋設定；讀者提議與管理員顯示設定可到網站的標籤區操作。</p></details>
 </form>${options(suggestions)}${TAG_SCRIPT}`,
-    { nav: 'sites' },
+    { nav: 'table' },
   );
 }
 
@@ -274,7 +274,7 @@ ${manualChannels.map(([key, label]) => field(key, label, 'Marketing channels →
     }</section>
 ${sheetMonthsSection(site.domain, form)}
 ${MANUAL_FORM_SCRIPT}<script type="module" src="${OCR_IMPORTER}"></script>`,
-    { nav: 'sites' },
+    { nav: 'table' },
   );
 }
 
