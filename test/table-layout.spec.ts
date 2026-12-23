@@ -87,7 +87,7 @@ it('lists only sites without automatic or manual data in the selected month', ()
     entries: [entries[0], { ...entries[1], hasAutomatic: true }, { ...entries[2], hasManual: true }, { ...entries[3], hasCommunity: true }],
   };
   const page = load(collectionPage(fixture, ['202610'], false, 'all', 0, 1, '', 'none'));
-  expect(page('h1').text()).toBe('2026/10 逐站進度');
+  expect(page('h1').text()).toBe('2026/10 逐站進度（完整 11 欄）');
   expect(page('#collection-entries tbody tr')).toHaveLength(1);
   expect(page('#collection-entries th')).toHaveLength(7);
   expect(page('.collection-action, .priority-form, select[name=priority], .collection-overview')).toHaveLength(0);
@@ -290,9 +290,8 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.locator('.table-more:visible button').click();
       expect(await page.locator('#collection-entries tbody tr:visible').count()).toBe(21);
       expect(await page.locator('.priority-form [name=page]').first().inputValue()).toBe('2');
-      await page.locator('.manage-filter summary').click();
-      await page.locator('.manage-filter select[name=sort]').selectOption('request-desc');
-      await page.getByRole('button', { name: '套用' }).click();
+      await page.locator('.collection-line select[name=sort]').selectOption('request-desc');
+      await page.waitForURL(/sort=request-desc/);
       expect(new URL(page.url()).searchParams.get('sort')).toBe('request-desc');
       await page.setViewportSize({ width: 1280, height: 844 });
       await page.getByRole('link', { name: '最近抓取', exact: true }).click();
@@ -304,7 +303,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(new URL(page.url()).searchParams.get('sort')).toBe('request-asc');
       expect(await page.locator('th[aria-sort=ascending]').innerText()).toContain('最近抓取');
       await page.goto(origin + '/status/collection/?state=complete');
-      expect(await page.locator('.empty').innerText()).toBe('沒有符合條件的網域。');
+      expect(await page.locator('.empty').innerText()).toContain('沒有符合條件的網域');
+      expect(await page.locator('.empty a.button').getAttribute('href')).toContain('state=all');
+      expect(await page.locator('.manage-filter, .collection-line, #collection-entries').count()).toBe(0);
       expect(await page.locator('.pagination').count()).toBe(0);
       expect(await page.locator('.pagination a').count()).toBe(0);
       for (const width of [1280, 390, 320]) {

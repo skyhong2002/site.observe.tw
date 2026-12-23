@@ -1,6 +1,7 @@
 import {
   chipRow,
   displayHtml,
+  emptyState,
   favicon,
   html,
   layout,
@@ -260,14 +261,22 @@ export function techPage(o: TechOverview, view?: unknown) {
   const noSites = !c.sites && !f.source;
   const noEvidence = !measured && !f.source && !f.category;
   const emptySites = noSites
-    ? '還沒有追蹤網站。<a href="/watch/">查看追蹤名單</a>'
-    : `沒有符合條件的網站。<a href="${link({ status: null, category: null })}">清除結果與類別篩選</a> · <a href="/tech/?view=sites">所有網站</a>`;
+    ? emptyState('還沒有追蹤網站', '加入追蹤後，可以在這裡查看各站的技術紀錄。', '<a class="button" href="/watch/">查看追蹤名單</a>')
+    : emptyState(
+        '沒有符合條件的網站',
+        '目前的技術、來源或檢查條件下沒有相符的網站。',
+        '<a class="button" href="/tech/?view=sites">查看所有網站</a>',
+      );
   const emptyCatalog = noEvidence
-    ? `<h2>還沒有技術資料</h2><p>${noSites ? '還沒有追蹤網站。<a href="/watch/">查看追蹤名單</a>' : '追蹤中的網站尚無成功掃描或人工佐證。<a href="/tech/?view=sites">查看檢查狀態</a>'}</p>`
-    : '<p>沒有符合條件的技術。<a href="/tech/">清除篩選</a> · <a href="/tech/?view=sites">查看網站清單</a></p>';
+    ? emptyState(
+        '還沒有技術資料',
+        noSites ? '還沒有追蹤網站。' : '追蹤中的網站尚無成功掃描或人工佐證。',
+        noSites ? '<a class="button" href="/watch/">查看追蹤名單</a>' : '<a class="button" href="/tech/?view=sites">查看檢查狀態</a>',
+      )
+    : emptyState('沒有符合條件的技術', '目前的來源、類別或名稱下沒有符合的技術。', '<a class="button" href="/tech/">清除篩選</a>');
   const content = showingSites
     ? `${f.status === 'blocked' && o.sites.length ? '<p class="note blocked-guidance">首頁拒絕讀取時，仍會保留上次成功的結果。點選網站可查看原因與佐證。本站不繞過防護。</p>' : ''}${noSites ? '' : filters}
-      ${section('網站清單', `<div class="tech-results"><p data-table-count="tech-sites" data-total="${o.sites.length}" role="status">${chosen ? CATEGORY_LABEL[chosen.category] + ' · ' : ''}${o.sites.length.toLocaleString('en-US')} 個網站</p>${o.sites.length ? search('tech-sites', '搜尋網站名稱或網域') : ''}</div>${table(`<th class="l">網站</th><th class="l">已知技術</th><th class="l">最近檢查</th><th class="l">結果日期</th>${showMail ? '<th class="l">DNS 郵件線索</th>' : ''}`, siteRows, emptySites, showMail ? 5 : 4, 'tech-sites', { className: 'compact-list' })}`)}`
+      ${section('網站清單', `${o.sites.length ? `<div class="tech-results">${search('tech-sites', '搜尋網站名稱或網域')}</div><p class="manage-count" data-table-count="tech-sites" data-total="${o.sites.length}" role="status">${chosen ? CATEGORY_LABEL[chosen.category] + ' · ' : ''}${o.sites.length.toLocaleString('en-US')} 個網站</p>` : ''}${table(`<th class="l">網站</th><th class="l">已知技術</th><th class="l">最近檢查</th><th class="l">結果日期</th>${showMail ? '<th class="l">DNS 郵件線索</th>' : ''}`, siteRows, emptySites, showMail ? 5 : 4, 'tech-sites', { className: 'compact-list', order: '技術總數多到少' })}`)}`
     : !technologies.length
       ? `${noSites ? '' : filters}<section class="tech-guidance" data-tech-empty>${emptyCatalog}</section>`
       : `${filters}${section('技術一覽', `<div class="tech-results"><p data-table-count="tech-catalog" data-total="${technologies.length}" role="status">${technologies.length} 項技術 · 網站數 / 比例</p>${search('tech-catalog', '搜尋技術，例如 WordPress')}<label class="tech-sort">排序 <select data-tech-sort aria-label="技術排序"><option value="count">網站數最多</option><option value="name">名稱 A–Z</option></select></label></div><ul id="tech-catalog" class="tech-catalog" aria-label="技術，依網站數排序">${techRows}</ul><div data-tech-empty hidden>${emptyCatalog}</div>`)}`;
@@ -352,7 +361,7 @@ export function techDomainPage(
         ? '這次未能讀取首頁。請稍後再試，或查看其他網站的技術。'
         : !record
           ? known
-            ? '此站已在追蹤清單，會依序自動檢查。'
+            ? '此站在追蹤清單中，尚無自動檢查紀錄。'
             : '這個網域不在任何追蹤清單裡，不會自動檢查。'
           : !record.detections.length
             ? '首頁未出現清單內的技術特徵，仍可能使用其他工具。'
@@ -360,13 +369,13 @@ export function techDomainPage(
   const diagnostics = record?.httpStatus
     ? `<details><summary>技術細節</summary>最近嘗試 ${tw(record.lastAttemptAt)} · HTTP ${record.httpStatus}</details>`
     : '';
-  const actions = `<div class="tech-actions">${check}${manualAction}${nextStep ? '<a href="/tech/?view=sites">查看其他網站</a>' : ''}${diagnostics}</div>`;
+  const actions = `<div class="tech-actions">${check}${manualAction}${diagnostics}</div>`;
   const evidence = record?.observedAt
     ? `<p class="note">${record.status === 'failed' || record.status === 'blocked' ? '以下為上次成功的結果。' : ''}${tw(record.observedAt)}${record.sourceUrl ? ` · <a href="${html(record.sourceUrl)}" rel="noopener nofollow">${displayHtml(record.sourceUrl)}</a>` : ''}</p>`
     : '';
   const body = `<div class="tech-detail">
-    ${record ? `<div class="stats">${stat('最近檢查', STATUS_LABEL[record.status], record.errorCode ? (ERROR_LABEL[record.errorCode] ?? html(record.errorCode)) : '')}${stat('自動辨識技術', record.observedAt ? String(record.detections.length) : '')}${stat('結果時間', record.observedAt ? twDate(record.observedAt) : '', record.origin === 'blog' ? '來自 blog.observe.tw' : '')}${stat('最近嘗試', twDate(record.lastAttemptAt))}</div>` : '<h2>還沒檢查過</h2>'}
-    ${nextStep ? `<p class="tech-guidance">${nextStep}</p>` : ''}${actions}
+    ${record ? `<div class="stats">${stat('最近檢查', STATUS_LABEL[record.status], record.errorCode ? (ERROR_LABEL[record.errorCode] ?? html(record.errorCode)) : '')}${stat('自動辨識技術', record.observedAt ? String(record.detections.length) : '')}${stat('結果時間', record.observedAt ? twDate(record.observedAt) : '', record.origin === 'blog' ? '來自 blog.observe.tw' : '')}${stat('最近嘗試', twDate(record.lastAttemptAt))}</div>` : ''}
+    ${nextStep && !record?.detections.length ? `<div class="tech-guidance">${emptyState(!record ? '還沒檢查過' : '尚無自動辨識的技術', nextStep, '<a class="button" href="/tech/?view=sites">查看其他網站</a>')}</div>` : nextStep ? `<p class="tech-guidance">${nextStep}</p>` : ''}${actions}
     ${
       record?.detections.length
         ? section(
@@ -378,6 +387,7 @@ export function techDomainPage(
                 '',
                 5,
                 'tech-detections',
+                { order: '類別、技術名稱' },
               ),
           )
         : evidence

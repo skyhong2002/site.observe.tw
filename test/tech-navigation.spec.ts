@@ -1,5 +1,6 @@
 import { load } from 'cheerio';
 import { describe, expect, it } from 'vitest';
+import { manualTechPage } from '../src/tech-manual.ts';
 import { techDomainPage, techOverview, techPage } from '../src/tech-pages.ts';
 import type { TechRecord } from '../src/tech-scan.ts';
 
@@ -120,4 +121,23 @@ describe('technology navigation', () => {
     expect(editor('.tech-actions a[href$="/manual/"]').length).toBe(1);
     expect(editor('.tech-actions form').attr('action')).toBe('/tech/example.tw/check');
   });
+});
+
+it('separates a confirmed deletion from saving and hides it before a manual record exists', () => {
+  expect(load(manualTechPage('example.tw', []))('[value=delete]')).toHaveLength(0);
+  const $ = load(
+    manualTechPage('example.tw', [
+      {
+        id: 'gtm',
+        name: 'Google Tag Manager',
+        category: 'analytics',
+        observedAt: '2026-10-26T00:00:00Z',
+        sourceUrl: 'https://example.tw/',
+        source: 'manual',
+        version: 'unknown',
+      },
+    ]),
+  );
+  expect($('.tech-manual [value=delete]')).toHaveLength(0);
+  expect($('.tech-manual + form [name=action][value=delete]').closest('form').attr('onsubmit')).toContain('confirm');
 });

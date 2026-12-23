@@ -1,8 +1,9 @@
 import type { Collection } from './collection.ts';
+import { collectionLine } from './collection-pages.ts';
 import type { Pool } from './db.ts';
 import { type ManagedSite, managedSites } from './metadata.ts';
 import { monthView, type SiteMonth } from './metrics.ts';
-import { chipRow, domainSearch, favicon, html, layout, notice, SOURCE_LABEL, sourceOf, table, vol } from './pages.ts';
+import { chipRow, domainSearch, emptyState, favicon, html, layout, notice, SOURCE_LABEL, sourceOf, table, vol } from './pages.ts';
 import { limitRows } from './traffic-access.ts';
 
 export interface CollectionReportQuery {
@@ -269,47 +270,49 @@ export function collectionReportPage(
   ]
     .filter(Boolean)
     .join(' · ');
-  const form = `<form class="manage-filter" method="get">${keep}${domainSearch(query.q)}<details><summary>篩選與排序${scope ? ' · ' + html(scope) : ''}</summary><div class="toolbar">${select(
-    'month',
-    '報表月份',
-    months.map((m) => [m, label(m)]),
-    month,
-  )}${select(
-    'from',
-    '比較月份',
-    months.filter((m) => m < month).map((m) => [m, label(m)]),
-    from,
-  )}${select(
-    'source',
-    '當月資料',
-    [
-      ['none', '尚無自動、人工或社群資料'],
-      ['all', '全部'],
-      ['automatic', '含自動資料'],
-      ['manual', '含人工補登'],
-      ['community', '含可信社群'],
-    ],
-    source,
-  )}${select(
-    'needs',
-    '報表欄位',
-    [
-      ['all', '全部狀況'],
-      ['report', '全部待補'],
-      ['empty', '完全沒有資料'],
-      ['partial', '缺部分欄位'],
-      ['visits', '缺造訪量'],
-    ],
-    needs,
-  )}${select(
-    'sort',
-    '排序',
-    SORTS.flatMap(([value, text]) => [
-      [`${value}-desc`, `${text}：高到低`],
-      [`${value}-asc`, `${text}：低到高`],
-    ]),
-    sort,
-  )}<button type="submit">套用</button></div><div class="chip-rows">${chips}</div></details>${q || wanted.length || watchSource || query.priority || (query.state && query.state !== 'all') ? `<a href="/status/collection/?month=${month}&amp;view=report&amp;source=all&amp;needs=report">清除條件</a>` : ''}</form>`;
+  const form = !matches.length
+    ? ''
+    : `<form id="report-filter" class="manage-filter" method="get">${keep}${domainSearch(query.q)}<details><summary>篩選與排序${scope ? ' · ' + html(scope) : ''}</summary><div class="toolbar">${select(
+        'month',
+        '報表月份',
+        months.map((m) => [m, label(m)]),
+        month,
+      )}${select(
+        'from',
+        '比較月份',
+        months.filter((m) => m < month).map((m) => [m, label(m)]),
+        from,
+      )}${select(
+        'source',
+        '當月資料',
+        [
+          ['none', '尚無自動、人工或社群資料'],
+          ['all', '全部'],
+          ['automatic', '含自動資料'],
+          ['manual', '含人工補登'],
+          ['community', '含可信社群'],
+        ],
+        source,
+      )}${select(
+        'needs',
+        '報表欄位',
+        [
+          ['all', '全部狀況'],
+          ['report', '全部待補'],
+          ['empty', '完全沒有資料'],
+          ['partial', '缺部分欄位'],
+          ['visits', '缺造訪量'],
+        ],
+        needs,
+      )}${select(
+        'sort',
+        '排序',
+        SORTS.flatMap(([value, text]) => [
+          [`${value}-desc`, `${text}：${value === 'name' || value === 'topicText' ? '降冪' : '高到低'}`],
+          [`${value}-asc`, `${text}：${value === 'name' || value === 'topicText' ? '升冪' : '低到高'}`],
+        ]),
+        sort,
+      )}<button type="submit">套用</button></div><div class="chip-rows">${chips}</div></details>${q || wanted.length || watchSource || query.priority || (query.state && query.state !== 'all') ? `<a href="/status/collection/?month=${month}&amp;view=report&amp;source=all&amp;needs=report">清除條件</a>` : ''}</form>`;
   const numeric = (value: number | null) => (value === null ? '<span class="muted">—</span>' : vol(value));
   const numberHeader = (value: string, text: string) =>
     `<th class="num"${key === value ? ` aria-sort="${direction === 'asc' ? 'ascending' : 'descending'}"` : ''}><a href="${html(href({ sort: `${value}-${key === value && direction === 'desc' ? 'asc' : 'desc'}` }))}">${text} ↕</a></th>`;
@@ -349,22 +352,35 @@ export function collectionReportPage(
     source: watchSource,
     q: query.q ?? '',
   });
+  const emptyResult = !data.entries.length
+    ? emptyState('這個月還沒有追蹤網站', '尚未建立本月的收集名單。', '<a class="button" href="/watch/">查看追蹤名單</a>')
+    : data.entries.some((e) => e.missing.length)
+      ? emptyState(
+          '目前沒有符合條件的網站',
+          '這組搜尋與篩選條件下沒有符合的報表資料。',
+          `<a class="button" href="/status/collection/?month=${month}&amp;view=report&amp;source=all&amp;needs=report&amp;exclude=">查看本月全部待補資料</a>`,
+        )
+      : emptyState(
+          '本月報表欄位已齊全',
+          '所有網站都有四項報表資料。',
+          `<a class="button" href="/status/collection/?month=${month}&amp;state=all">查看逐站進度</a>`,
+        );
   const pager = `<nav class="pagination" aria-label="待補資料分頁"><span>符合條件 ${matches.length} 個 · 第 ${page} / ${pages} 頁</span><span>${page > 1 ? `<a href="${html(href({ page: page - 1 }))}">上一頁</a>` : ''} ${page < pages ? `<a href="${html(href({ page: page + 1 }))}">下一頁</a>` : ''}</span></nav>`;
   return layout(
     '待補資料',
     {
-      title: `${label(month)} 待補資料`,
-      dek: `只看報表 ${reportKeys.length} 項，<a href="/status/collection/?month=${month}${query.q ? '&amp;q=' + encodeURIComponent(query.q) : ''}">逐站進度</a>另查互動與其他渠道。${sort === 'prevVisits-desc' ? `按 ${label(from)} 估計造訪量由高到低排列。` : `比較月為 ${label(from)}，造訪量為估算值。`}`,
+      title: `${label(month)} 待補資料（報表 ${reportKeys.length} 欄）`,
+      dek: `<a href="/status/collection/?month=${month}${query.q ? '&amp;q=' + encodeURIComponent(query.q) : ''}">逐站進度</a>另查互動與其他渠道。${sort === 'prevVisits-desc' ? `按 ${label(from)} 估計造訪量由高到低排列。` : `比較月為 ${label(from)}，造訪量為估算值。`}`,
       actions: `<a href="/api/v1/rankings.csv?${html(csvParams.toString())}">下載<span class="report-action-detail">報表</span> CSV</a><a href="/#${html(reportHash.toString())}"><span class="report-action-detail">查看</span>流量報表</a>`,
     },
     `${editor && query.saved ? notice('ok', `已儲存 ${html(query.saved)} 的優先級。`) : ''}${form}
     ${
       beforeExclusions.length
         ? `${gapLinks}${scopeNote}
-    <p class="results-line" role="status">符合條件 ${matches.length} 個網站${visible.length < matches.length ? `，公開頁顯示前 ${visible.length} 個` : ''}</p>`
+    ${matches.length ? collectionLine('report-collection', `${matches.length} 個網站${visible.length < matches.length ? `，公開頁顯示前 ${visible.length} 個` : ''}`) : ''}`
         : ''
     }
-    ${pages > 1 ? pager : ''}${table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 造訪`)}${numberHeader('prevSearchVisits', '搜尋造訪')}${numberHeader('prevAiVisits', 'AI')}<th class="l">缺漏</th>${editor ? '<th class="l">操作</th>' : ''}`, rows, !data.entries.length ? '這個月還沒有追蹤網站。<a href="/watch/">查看追蹤名單</a>' : `目前沒有符合條件的網站。<a href="/status/collection/?month=${month}&view=report&source=all&needs=report&exclude=">查看本月全部待補資料</a>`, editor ? 7 : 6, 'report-collection', { sortable: false, className: 'report-collection-table compact-list' })}${pages > 1 ? pager : ''}`,
+    ${pages > 1 ? pager : ''}${table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 造訪`)}${numberHeader('prevSearchVisits', '搜尋造訪')}${numberHeader('prevAiVisits', 'AI')}<th class="l">缺漏</th>${editor ? '<th class="l">操作</th>' : ''}`, rows, emptyResult, editor ? 7 : 6, 'report-collection', { sortable: false, className: 'report-collection-table compact-list' })}${pages > 1 ? pager : ''}`,
     {
       nav: 'missing',
       method:

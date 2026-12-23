@@ -1,6 +1,6 @@
 import { type Pool, rows } from './db.ts';
 import { EditError } from './metadata.ts';
-import { html, layout, notice, tw } from './pages.ts';
+import { html, layout, notice, twDate } from './pages.ts';
 import { publicDomain } from './similarweb.ts';
 import { PRODUCTS, type TechCategory } from './tech.ts';
 
@@ -123,9 +123,9 @@ export function manualTechPage(domain: string, records: ManualTech[], error = ''
   <div class="field"><label for="observed">觀察日期</label><input id="observed" type="date" name="observedAt" required min="2000-01-01" max="${new Date().toISOString().slice(0, 10)}" value="${html(typed('observedAt', first?.observedAt.slice(0, 10) ?? new Date().toISOString().slice(0, 10)))}"></div>
   <p class="note">只補登已確認的技術。版本保持未知。自動掃描結果與阻擋狀態都會保留。</p>
   <div class="form-actions"><button type="submit" class="primary">儲存人工確認</button>
-  <button name="action" value="delete" class="quiet" formnovalidate onclick="return confirm('刪除此站全部人工確認紀錄？')">刪除人工確認</button></div>
-  ${first ? `<p class="note">最近確認：${tw(first.observedAt)}</p>` : ''}
+  </div>
 </section></form>
+${first ? `<form class="tech-delete" method="post" onsubmit="return confirm('刪除此站全部人工確認紀錄？')"><span>已確認 ${records.length} 項技術 · 觀察日期 ${twDate(first.observedAt)}</span><button type="submit" name="action" value="delete" class="quiet">刪除人工確認</button></form>` : ''}
 <script>
 (() => {
  const field = document.getElementById('products');

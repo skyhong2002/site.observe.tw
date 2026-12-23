@@ -1446,7 +1446,7 @@
     line-height: 24px;
   }
   .collection-table tbody td {
-    padding-block: 5px;
+    padding-block: 3px;
   }
 }
 
@@ -2197,13 +2197,11 @@
   .tech-explorer .block:has(#tech-sites) {
     margin-top: 12px;
   }
-  .tech-explorer .tech-results:has([data-table-count="tech-sites"]) {
-    margin-bottom: 6px;
-    gap: 8px;
-  }
-  .tech-explorer .tech-results:has([data-table-count="tech-sites"]) .tech-search {
-    flex: 1 1 186px;
+  .tech-explorer .tech-results .tech-search {
+    flex: 1 1 100%;
+    width: 100%;
     min-width: 0;
+    order: -1;
   }
   .tech-explorer .tech-results .tech-search input {
     min-width: 0;
@@ -2218,4 +2216,121 @@
     grid-template-columns: 1.7fr 0.8fr 1.1fr 1fr;
     gap: 6px;
   }
+}
+
+.tech-delete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 32px;
+  padding-top: 18px;
+  border-top: 1px solid var(--grid);
+  color: var(--muted);
+  font-size: 14px;
+}
+.tech-delete button {
+  color: var(--warn);
+  min-height: 40px;
+}
+.tech-guidance:has(.empty) {
+  padding: 0;
+  border: 0;
+  background: none;
+}
+.collection-line .results-line {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.collection-line {
+  margin-block: 10px;
+}
+.collection-actions .manage-action:not(.is-complete),
+.report-collection-table .manage-action,
+#candidates .candidate-watch button {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+}
+.collection-actions button {
+  background: var(--page);
+  color: var(--ink-2);
+}
+.collection-actions .manage-action:hover,
+.report-collection-table .manage-action:hover,
+#candidates .candidate-watch button:hover {
+  filter: brightness(0.92);
+}
+@media (min-width: 641px) {
+  #collection-entries :is(.collection-actions a, button, summary, .priority-form select),
+  #candidates .candidate-watch :is(a, button),
+  #report-collection :is(.manage-action, summary),
+  #managed-sites :is(.manage-action, .manage-check),
+  .watch-table .quiet {
+    min-height: 32px;
+  }
+  #candidates .candidate-watch a {
+    display: inline-flex;
+    align-items: center;
+  }
+  #managed-sites .manage-check {
+    width: 100%;
+  }
+  #candidates .candidate-watch {
+    gap: 8px;
+  }
+  .collection-line:has(+ .pagination) {
+    display: none;
+  }
+}
+@media (max-width: 640px) {
+  .manage-filter .domain-search,
+  .manage-sites-tools .search-field {
+    flex: 1 1 100%;
+    width: 100%;
+    max-width: none;
+    min-width: 0;
+  }
+  .manage-sites-tools .search-field input {
+    width: 100%;
+    min-width: 0;
+  }
+  .manage-sites-tools #manage-topic {
+    max-width: 100%;
+  }
+  .list-line:has(.manage-count, #manage-count),
+  .collection-line {
+    font-size: 14px;
+    gap: 8px;
+  }
+  .list-line:has(.manage-count, #manage-count) .stack-sort,
+  .collection-line .stack-sort {
+    max-width: 66%;
+  }
+  .list-line:has(.manage-count, #manage-count) .select-field,
+  .collection-line .select-field {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .list-line:has(.manage-count, #manage-count) select,
+  .collection-line select {
+    min-width: 0;
+    min-height: 40px;
+    max-width: 100%;
+  }
+  .manage-count {
+    overflow-wrap: anywhere;
+  }
+  #manage-count {
+    margin: 0;
+  }
+  main:has(#managed-sites) .list-line + .note {
+    display: none;
+  }
+}
+main:has(#manage-empty:not([hidden])) :is(.list-line:has(#manage-count), .table-frame:has(#managed-sites), #manage-count + .note) {
+  display: none;
+}
+.tech-explorer:has([data-tech-empty]:not([hidden])) .tech-sort {
+  display: none;
 }
