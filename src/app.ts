@@ -1054,6 +1054,7 @@ export function buildApp(
                 : null;
     reply.type('text/html; charset=utf-8');
     return watchPage({
+      targetMonth: collectionMonth(config),
       editor,
       loginEnabled: editors.enabled,
       signedIn: !!user,

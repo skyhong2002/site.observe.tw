@@ -821,8 +821,8 @@ describe.skipIf(!url)('with a database', () => {
     );
     // Both sites now carry 非台灣: the pages leave them out until told otherwise; the API leaves nothing out unless asked.
     const fresh = app();
-    expect((await fresh.inject('/table/?month=202609')).body).toContain('排除 非台灣');
-    expect((await fresh.inject('/table/?month=202609&exclude=')).body).not.toContain('排除 非台灣');
+    expect((await fresh.inject('/table/?month=202609')).body).toContain('不含 非台灣');
+    expect((await fresh.inject('/table/?month=202609&exclude=')).body).not.toContain('不含 非台灣');
     expect((await fresh.inject('/api/v1/rankings?month=202609')).json().exclude).toEqual([]);
     await fresh.close();
     await server.close();

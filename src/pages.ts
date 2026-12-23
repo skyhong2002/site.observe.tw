@@ -2382,7 +2382,7 @@ const clueBadge = (clue: Candidate['clue']) =>
   clue
     ? `<span class="tag clue" title="${clue === 'tw' ? '.tw 網域' : '簡介是繁體中文'}">${clue === 'tw' ? '台灣網域' : '繁中簡介'}</span>`
     : '';
-const addedFlash = (n: number) => (n > 0 ? notice('ok', `已加入 ${n} 個網域，已排進抓取佇列。`) : '');
+const addedFlash = (n: number) => (n > 0 ? notice('ok', `已加入 ${n} 個網域。`) : '');
 const candidateWatchAction = (domain: string, back: string, note: string) =>
   `<div class="candidate-watch"><form class="inline add-watch" method="post" action="/watch/"><input type="hidden" name="back" value="${html(back)}"><input type="hidden" name="domain" value="${html(domain)}"><input type="hidden" name="tagMode" value="auto"><input type="hidden" name="note" value="${html(note)}"><button type="submit" class="quiet">加入追蹤</button></form><a href="/watch/?${html(new URLSearchParams({ domain, back, note }).toString())}" aria-label="調整 ${html(domain)} 的標籤">調整標籤</a></div>`;
 /** Add buttons post in the background and turn into a note, so the page keeps its place; without JavaScript the form submits and returns here. */
