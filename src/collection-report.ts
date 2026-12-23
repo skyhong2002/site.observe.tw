@@ -265,7 +265,7 @@ export function collectionReportPage(
       : source === 'all'
         ? ''
         : { automatic: '含自動資料', manual: '含人工補登', community: '含可信社群' }[source],
-    ({ report: '全部待補', empty: '完全沒有資料', partial: '缺部分欄位', visits: '缺造訪量' } as Record<string, string>)[needs],
+    ({ report: '還缺欄位', empty: '完全沒有資料', partial: '缺部分欄位', visits: '缺造訪量' } as Record<string, string>)[needs],
     SOURCE_LABEL[watchSource] ?? watchSource,
     query.state &&
       query.state !== 'all' &&
@@ -313,7 +313,7 @@ export function collectionReportPage(
         '報表欄位',
         [
           ['all', '全部狀況'],
-          ['report', '全部待補'],
+          ['report', '還缺欄位'],
           ['empty', '完全沒有資料'],
           ['partial', '缺部分欄位'],
           ['visits', '缺造訪量'],
@@ -373,7 +373,7 @@ export function collectionReportPage(
       ? emptyState(
           '目前沒有符合條件的網站',
           '這組搜尋與篩選條件下沒有符合的報表資料。',
-          `<a class="button" href="/status/collection/?month=${month}&amp;view=report&amp;source=all&amp;needs=report&amp;exclude=">查看本月全部待補資料</a>`,
+          `<a class="button" href="/status/collection/?month=${month}&amp;view=report&amp;source=all&amp;needs=report&amp;exclude=">查看本月還缺欄位的網站</a>`,
         )
       : emptyState(
           '本月報表欄位已齊全',
