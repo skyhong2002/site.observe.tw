@@ -1,6 +1,6 @@
 import { type Pool, rows } from './db.ts';
 import { EditError } from './metadata.ts';
-import { html, layout, tw } from './pages.ts';
+import { html, layout, notice, tw } from './pages.ts';
 import { publicDomain } from './similarweb.ts';
 import { PRODUCTS, type TechCategory } from './tech.ts';
 
@@ -105,7 +105,7 @@ export function manualTechPage(domain: string, records: ManualTech[], error = ''
       dek: `為 ${html(domain)} 記錄有公開佐證的技術，與首頁自動掃描分開保存。`,
       actions: `<a href="/tech/${html(domain)}/">返回技術資料</a>`,
     },
-    `${error ? `<p class="flash" role="alert">${html(error)} 填寫的內容還在，修正後再儲存。</p>` : ''}
+    `${error ? notice('error', `${html(error)} 填寫的內容還在，修正後再儲存。`) : ''}
 <form method="post" class="tech-manual">
 <section class="tech-products">
   <h2>選擇技術</h2>

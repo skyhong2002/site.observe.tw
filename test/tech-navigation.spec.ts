@@ -81,6 +81,25 @@ describe('technology navigation', () => {
     expect($('.tech-lookup-row').text()).toContain('暫時無法計算比例');
     expect($('.tech-lookup input[name=domain]').length).toBe(1);
   });
+  it('distinguishes an empty installation from an empty result and offers a next step', () => {
+    const initial = load(techPage(techOverview([], new Map(), new Map(), new Map(), {})));
+    expect(initial('[data-tech-empty]').text()).toContain('還沒有技術資料');
+    expect(initial('[data-tech-empty] a').attr('href')).toBe('/watch/');
+    expect(initial('[data-tech-search]')).toHaveLength(0);
+    const filtered = load(techPage(overview({ source: 'empty' })));
+    expect(filtered('[data-tech-empty]').text()).toContain('沒有符合條件的技術');
+    expect(filtered('[data-tech-empty] a').first().attr('href')).toBe('/tech/');
+  });
+  it('uses site navigation only for known domains and reserves management tabs for administrators', () => {
+    const page = (known: boolean, editor: boolean) =>
+      load(techDomainPage('example.tw', '範例', null, known, { loginEnabled: true, signedIn: true, editor }));
+    const $ = page(true, false);
+    expect($('.breadcrumbs a').last().attr('href')).toBe('/site/example.tw/');
+    expect($('.subnav [aria-current=page]').text()).toBe('網站技術');
+    expect($('.subnav a')).toHaveLength(3);
+    expect(page(true, true)('.subnav a')).toHaveLength(5);
+    expect(page(false, false)('.subnav a').first().attr('href')).toBe('/tech/');
+  });
   it('distinguishes missing evidence from zero and restricts the editor action', () => {
     const viewer = { loginEnabled: true, signedIn: false };
     const record = records.get('example.tw')!;

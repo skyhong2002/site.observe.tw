@@ -726,11 +726,39 @@
   min-height: 30px;
   cursor: pointer;
 }
+#managed-sites td:first-child {
+  padding: 0;
+}
 .manage-check input {
   accent-color: var(--chip-on);
   margin: 0;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
+  cursor: pointer;
+}
+.manage-check input:disabled {
+  cursor: not-allowed;
+}
+.edit-votes {
+  overflow-wrap: anywhere;
+}
+.edit-votes a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  white-space: nowrap;
+}
+@media (max-width: 640px) {
+  .edit-votes a,
+  #manual-error a,
+  #manage-empty a {
+    display: inline-flex;
+    align-items: center;
+    min-height: 40px;
+  }
+  .edit-form .tag-help summary {
+    padding-block: 8px;
+  }
 }
 #selection-bar:not([hidden]),
 .bulk-apply {
@@ -982,14 +1010,15 @@
   }
 }
 @media (max-width: 640px) {
-  main:has(.manual-workspace, .edit-form) .subnav {
+  main:has(.manual-workspace, .edit-form, .tech-detail) .subnav:has(a:nth-child(5)) {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr)) minmax(0, 1.25fr) minmax(0, 1fr);
+    gap: 2px;
     width: 100%;
   }
-  main:has(.manual-workspace, .edit-form) .subnav a {
+  main:has(.manual-workspace, .edit-form, .tech-detail) .subnav:has(a:nth-child(5)) a {
     justify-content: center;
-    padding: 0 2px;
+    padding: 0;
     height: 40px;
     font-size: clamp(12px, 3.6vw, 14px);
   }
@@ -1267,15 +1296,8 @@
   .js #tech-sites td {
     padding: 0;
   }
-  .js #tech-sites tbody tr {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .js #tech-sites .site-identity {
     max-width: 100%;
-  }
-  .js #tech-sites .site-name {
-    white-space: normal;
-    overflow-wrap: anywhere;
   }
   .js :is(#tech-sites, #tech-detections) :is(a.tag, .site-name) {
     display: inline-flex;
@@ -1531,7 +1553,7 @@
     border: 1px solid var(--grid);
     border-radius: 8px;
   }
-  .js .compact-list.stack tbody tr:not(.expanded) .site-domain {
+  .js .compact-list.stack tbody tr:not(.expanded):has(.row-more) .site-domain {
     display: none;
   }
   .js .compact-list.stack tbody tr:not(.expanded) :is(.site-name, .collection-site a, .report-site a) {
@@ -1796,5 +1818,98 @@
   .js #report-collection .tags {
     max-width: 100%;
     flex-wrap: wrap;
+  }
+}
+
+.tech-rest {
+  display: none;
+}
+.tech-guidance h2 {
+  font-size: 18px;
+  margin: 0;
+}
+.tech-guidance p {
+  margin: 6px 0;
+}
+@media (max-width: 640px) {
+  .js #tech-sites tbody tr:not(.expanded) td.tech-tools:not(.no-value) {
+    display: block;
+    grid-row: 2;
+    margin: 0;
+  }
+  .js #tech-sites tbody tr:not(.expanded) .tech-tools .tags {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .js #tech-sites tbody tr:not(.expanded) .tech-tools .muted,
+  .js #tech-sites tbody tr:not(.expanded) .tech-tools .tag + .tag ~ .tag {
+    display: none;
+  }
+  .js #tech-sites tbody tr:not(.expanded) .tech-tools .tag {
+    display: block;
+    flex: 0 1 auto;
+    min-width: 0;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    overflow: hidden;
+    line-height: 38px;
+    min-height: 40px;
+  }
+  .js #tech-sites tbody tr:not(.expanded) .tech-rest {
+    display: block;
+    flex: none;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .js #tech-sites tbody tr:not(.expanded) .site-name {
+    display: block;
+  }
+  .js #tech-sites tbody tr:not(:has(.row-more)) td.table-lead {
+    min-height: 40px;
+  }
+  .js #tech-sites tbody tr:not(:has(.row-more)) {
+    grid-template-columns: minmax(0, 1fr) auto 0;
+  }
+  .js #tech-sites tbody tr:not(:has(.row-more)) .site-lines .site-domain {
+    display: block;
+    white-space: nowrap;
+  }
+  .js #tech-sites tbody tr.expanded td.tech-tools {
+    grid-column: 1 / -1;
+  }
+}
+
+.manage-sites-tools[data-empty] > :not(#paste-domains),
+.manage-sites-tools[data-empty] + #manage-count {
+  display: none;
+}
+@media (max-width: 640px) {
+  main:has(
+      .compact-list,
+      #candidates,
+      #managed-sites,
+      .tech-explorer,
+      .tech-detail,
+      .tech-manual,
+      .manage-filter,
+      .manual-workspace,
+      .edit-form
+    )
+    :is(
+      .subnav a,
+      .table-more button,
+      .stack-sort select,
+      .manage-sites-tools select,
+      .tech-search input,
+      .tech-lookup input,
+      .tech-products input
+    ) {
+    min-height: 40px;
+  }
+  .js #tech-detections tbody tr {
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .js #tech-sites tbody tr:not(.expanded) .tag {
+    padding-block: 0;
   }
 }

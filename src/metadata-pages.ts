@@ -12,7 +12,7 @@ import { breakdownFields, breakdownTotals } from './manual-breakdowns.ts';
 import { MANUAL_FORM_SCRIPT } from './manual-form-script.ts';
 import { OCR_IMPORTER, OCR_STYLE } from './manual-ocr.ts';
 import type { ManagedSite } from './metadata.ts';
-import { displayHtml, favicon, html, layout, siteCrumbs, siteTabs, vol, volText } from './pages.ts';
+import { displayHtml, favicon, html, layout, notice, siteCrumbs, siteTabs, vol, volText } from './pages.ts';
 
 export interface ManualForm {
   months: ManualMonth[];
@@ -37,11 +37,7 @@ const millions = (n: number) => volText(n / 1e6);
 /** How a share is written back into the form: 0.3645 → "36.45". */
 const percentInput = (n: number | null) => (n === null ? '' : String(Math.round(n * 1e4) / 100));
 const flash = (error?: string, message?: string) =>
-  error
-    ? `<p class="flash" role="alert">${displayHtml(error)}</p>`
-    : message
-      ? `<p class="flash" role="status">${displayHtml(message)}</p>`
-      : '';
+  error ? notice('error', displayHtml(error)) : message ? notice('ok', displayHtml(message)) : '';
 /** The site's own head on every page of it, with the sub-pages as tabs. */
 const siteHead = (site: Pick<ManagedSite, 'domain' | 'name'>, tab: 'edit' | 'manual', actions = '') => ({
   title: site.name,
@@ -153,6 +149,7 @@ export function editSitePage(
   draft?: { name?: string; topics?: string; revision?: string },
   message = '',
 ) {
+  const additional = site.topics.filter((tag) => !site.baseTopics.includes(tag));
   return layout(
     `名稱與標籤・${site.name}`,
     siteHead(site, 'edit', '<a href="/sites/">批次管理標籤</a>'),
@@ -161,7 +158,8 @@ export function editSitePage(
 <input type="hidden" name="revision" value="${html(draft?.revision ?? site.revision)}">
 <div class="field edit-name"><label for="site-name">網站名稱</label><input id="site-name" name="name" maxlength="128" value="${displayHtml(draft?.name ?? site.name)}"></div>
 ${tagInput('topics', '標籤', draft?.topics ?? site.baseTopics.join(', '), '點選加入或移除，儲存後生效。')}
-<div class="form-actions"><button type="submit" class="primary">儲存變更</button><span data-edit-state role="status"></span><a href="/site/${html(site.domain)}/#tags">查看標籤投票</a></div><details class="tag-help"><summary>編輯說明</summary><p>名稱留空會沿用試算表。這裡調整的是編輯清單，匯入試算表不會覆蓋設定；讀者提議與管理員顯示設定可到網站的標籤區操作。</p></details>
+<p class="note edit-votes">${additional.length ? `另有 ${additional.length} 個標籤由投票或 AI 判定而顯示：${additional.map(html).join('、')}。` : ''}<a href="/site/${html(site.domain)}/#tags">查看標籤投票</a></p>
+<div class="form-actions"><button type="submit" class="primary">儲存變更</button><span data-edit-state role="status"></span></div><details class="tag-help"><summary>編輯說明</summary><p>名稱留空會沿用試算表。這裡調整的是網站的固定標籤，匯入試算表不會覆蓋設定；讀者提議與管理員顯示設定可到網站的標籤區操作。</p></details>
 </form>${options(suggestions)}${TAG_SCRIPT}`,
     { nav: 'sites' },
   );
@@ -211,7 +209,7 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
   return layout(
     `人工補登・${site.name}`,
     siteHead(site, 'manual', form.sheetMonths?.length ? '<a href="#sheet-months">管理試算表匯入資料</a>' : ''),
-    `${form.error ? `<p class="flash" id="manual-error" role="alert" tabindex="-1"><b>尚未儲存。</b>${html(form.error)} 已填內容仍保留，請修正後再按儲存。${(form.errorFields ?? []).map((key) => `<a href="#manual-${html(key)}">前往欄位</a>`).join('　')}</p>` : flash(undefined, form.message)}
+    `${form.error ? notice('error', `<b>尚未儲存。</b>${html(form.error)} 已填內容仍保留，請修正後再按儲存。${(form.errorFields ?? []).map((key) => `<a href="#manual-${html(key)}">前往欄位</a>`).join('　')}`, ' id="manual-error" tabindex="-1"') : flash(undefined, form.message)}
 <link rel="stylesheet" href="${OCR_STYLE}">
 <section class="block manual-workspace">
 <div class="manual-intro"><div><h2>對照截圖補登</h2><p class="note">可直接填寫，或選取截圖後核對辨識結果。</p></div><a href="${html(proUrl(site.domain))}" rel="noopener">開啟 Similarweb ↗</a></div>
@@ -309,16 +307,16 @@ export function manageSitesPage(sites: ManagedSite[], message = '', draft?: { do
   return layout(
     '網站與標籤管理',
     { title: '網站與標籤管理', dek: '搜尋網站、修改名稱，或一次替多個網站新增與移除標籤。' },
-    `${message && !draft ? `<p class="flash" role="status">${displayHtml(message)}</p>` : ''}
-<div class="toolbar manage-sites-tools"><label class="search-field"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input type="search" id="manage-search" aria-label="搜尋名稱或網域" placeholder="搜尋名稱或網域" autocomplete="off"></label><label class="select-field"><span>標籤</span><select id="manage-topic"><option value="">全部標籤</option>${topics.map((t) => `<option>${html(t)}</option>`).join('')}</select></label><button type="button" id="select-visible">選取搜尋結果</button><a class="manage-action" id="paste-domains" href="#domains">貼上網域</a></div>
-<p class="results-line" id="manage-count" role="status">${sites.length} 個網站</p><p class="note">可跨頁勾選。「選取搜尋結果」會改選前 200 站。</p>
-<div class="scroll"><table class="stack" id="managed-sites" data-sortable><thead><tr><th data-nosort><span class="sr-only">選取</span></th><th class="l" aria-sort="ascending">網站</th><th class="l">網域</th><th class="l">標籤</th><th class="l" data-nosort>編輯</th></tr></thead><tbody>${sites.map((s) => `<tr data-domain="${html(s.domain)}" data-name="${displayHtml(s.name)}" data-topics="${html(JSON.stringify(s.topics))}"><td class="bare"><label class="manage-check"><input type="checkbox" class="site-select" aria-label="選取 ${displayHtml(s.domain)}"></label></td><td class="l" data-v="${displayHtml(s.name)}"><span class="site-identity">${favicon(s.domain, s.name)}<a class="site-name" href="/site/${html(s.domain)}/">${displayHtml(s.name)}</a></span></td><td class="l wide bare" data-v="${html(s.domain)}"><span class="site-domain">${displayHtml(s.domain)}</span></td><td class="l wide bare" data-v="${html(s.topics.join('、'))}"><span class="tags">${s.topics.map((t) => `<span class="tag">${html(t)}</span>`).join('')}</span></td><td class="bare l"><a class="manage-action" href="/site/${html(s.domain)}/edit/" aria-label="編輯 ${displayHtml(s.name)}">編輯</a></td></tr>`).join('')}</tbody></table></div>
-<p class="note" id="manage-empty" hidden>沒有符合條件的網站。請改用其他名稱或標籤。</p>
+    `${message && !draft ? notice('ok', displayHtml(message)) : ''}
+<div class="toolbar manage-sites-tools"${sites.length ? '' : ' data-empty'}><label class="search-field"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input type="search" id="manage-search" aria-label="搜尋名稱或網域" placeholder="搜尋名稱或網域" autocomplete="off"></label><label class="select-field"><span>標籤</span><select id="manage-topic"><option value="">全部標籤</option>${topics.map((t) => `<option>${html(t)}</option>`).join('')}</select></label><button type="button" id="select-visible">選取搜尋結果</button><a class="manage-action" id="paste-domains" href="#domains">貼上網域</a></div>
+<p class="results-line" id="manage-count" role="status">${sites.length} 個網站</p>${sites.length ? `<p class="note">可跨頁勾選。${sites.length > 200 ? '「選取搜尋結果」會改選前 200 站。' : ''}</p>` : ''}
+<div class="scroll"${sites.length ? '' : ' hidden'}><table class="stack" id="managed-sites" data-sortable><thead><tr><th data-nosort><span class="sr-only">選取</span></th><th class="l" aria-sort="ascending">網站</th><th class="l">網域</th><th class="l">標籤</th><th class="l" data-nosort>編輯</th></tr></thead><tbody>${sites.map((s) => `<tr data-domain="${html(s.domain)}" data-name="${displayHtml(s.name)}" data-topics="${html(JSON.stringify(s.topics))}"><td class="bare"><label class="manage-check"><input type="checkbox" class="site-select" aria-label="選取 ${displayHtml(s.domain)}"></label></td><td class="l" data-v="${displayHtml(s.name)}"><span class="site-identity">${favicon(s.domain, s.name)}<a class="site-name" href="/site/${html(s.domain)}/">${displayHtml(s.name)}</a></span></td><td class="l wide bare" data-v="${html(s.domain)}"><span class="site-domain">${displayHtml(s.domain)}</span></td><td class="l wide bare" data-v="${html(s.topics.join('、'))}"><span class="tags" title="${html(s.topics.join('、'))}">${s.topics.map((t, i) => `<span class="tag${i >= 3 ? ' over' : ''}">${html(t)}</span>`).join('')}${s.topics.length > 3 ? `<span class="tag-rest">+${s.topics.length - 3}</span>` : ''}</span></td><td class="bare l"><a class="manage-action" href="/site/${html(s.domain)}/edit/" aria-label="編輯 ${displayHtml(s.name)}">編輯</a></td></tr>`).join('')}</tbody></table></div>
+<p class="note" id="manage-empty"${sites.length ? ' hidden' : ''}>${sites.length ? '沒有符合條件的網站。請改用其他名稱或標籤。' : '還沒有可管理的網站。<a href="/watch/">先加入追蹤</a>'}</p>
 <div id="selection-bar" hidden><span id="selection-count" role="status"></span><button type="button" id="clear-selection" class="quiet">清除選取</button><button type="button" class="primary" id="open-bulk">編輯標籤</button></div>
 <dialog open id="bulk-dialog" aria-labelledby="bulk-title">
 <form method="post" action="/sites/" id="bulk-edit">
 <div class="manage-list-head"><h2 id="bulk-title">批次管理標籤</h2><button type="button" class="quiet" data-bulk-close>返回清單</button></div>
-${draft && message ? `<p role="alert" class="flash">${displayHtml(message)}</p>` : ''}
+${draft && message ? notice('error', displayHtml(message)) : ''}
 <div class="bulk-form"><label for="domains">選取網域（每行一個，最多 200 個）</label><textarea id="domains" name="domains" rows="3" required>${displayHtml(draft?.domains ?? '')}</textarea>
 ${tagInput('add', '要加上的標籤', draft?.add ?? '', '加到每個選取的網站，原有標籤保留。')}${tagInput('remove', '要移除的標籤', draft?.remove ?? '', '從每個選取的網站拿掉，沒有這個標籤的網站不受影響。')}
 <p class="note">只加減指定標籤，其他標籤與名稱保持原值。</p>

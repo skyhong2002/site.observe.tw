@@ -776,6 +776,8 @@ const anchor = (e: Endpoint) => `api-${e.id}`;
 const code = (s: string) => `<code>${html(s)}</code>`;
 
 export function apiDocsPage(origin: string) {
+  const description = (text: string) =>
+    html(text.replaceAll('編輯者', '管理員').replaceAll('由編輯於', '由管理員於').replaceAll('編輯清單', '管理員指定的標籤清單'));
   const groups = [...new Set(ENDPOINTS.map((e) => e.group))];
   const endpoint = (e: Endpoint) => {
     const url = `${origin}${e.example}`;
@@ -783,17 +785,17 @@ export function apiDocsPage(origin: string) {
       ? `<table class="doc-table doc-properties"><thead><tr><th>參數</th><th>型別</th><th>說明</th></tr></thead><tbody>${e.params
           .map(
             (p) =>
-              `<tr><td>${code(p.name)}${p.in === 'path' ? '<small>路徑</small>' : ''}</td><td>${html(p.type)}</td><td>${html(p.desc)}${p.default ? `，預設 ${code(p.default)}` : ''}</td></tr>`,
+              `<tr><td>${code(p.name)}${p.in === 'path' ? '<small>路徑</small>' : ''}</td><td>${html(p.type)}</td><td>${description(p.desc)}${p.default ? `，預設 ${code(p.default)}` : ''}</td></tr>`,
           )
           .join('')}</tbody></table>`
       : '';
     const fields = e.fields.length
       ? `<details class="doc-fields"><summary>回應欄位<span>${e.fields.length} 個</span></summary><table class="doc-table doc-properties"><thead><tr><th>欄位</th><th>型別</th><th>說明</th></tr></thead><tbody>${e.fields
-          .map((f) => `<tr><td>${code(f.name)}</td><td>${html(f.type)}</td><td>${html(f.desc ?? '')}</td></tr>`)
+          .map((f) => `<tr><td>${code(f.name)}</td><td>${html(f.type)}</td><td>${description(f.desc ?? '')}</td></tr>`)
           .join('')}</tbody></table></details>`
       : '';
     return `<section class="doc-endpoint" id="${anchor(e)}"><h3><span class="method">${e.method ?? 'GET'}</span><a class="path" href="#${anchor(e)}">${html(e.path)}</a></h3>
-<p class="doc-summary">${html(e.summary)}</p>${e.detail ? `<p class="note">${html(e.detail)}</p>` : ''}${params}
+<p class="doc-summary">${html(e.summary)}</p>${e.detail ? `<p class="note">${description(e.detail)}</p>` : ''}${params}
 ${e.method === 'POST' ? '<p class="note">節點範例、標準化輸入與重試操作見專案 README。請以 Authorization: Bearer 傳送節點 token。</p>' : `<div class="doc-example"><pre><code>curl -s '${html(url)}'</code></pre><a href="${html(e.example)}" rel="noopener">在瀏覽器開啟這個範例 ↗</a></div>`}${fields}<a class="doc-up" href="#list">回端點一覽 ↑</a></section>`;
   };
   const quick = `# 2026 年 9 月的排行，排除「非台灣」，取前 10 名

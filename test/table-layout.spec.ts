@@ -64,6 +64,23 @@ const collection: Collection = {
   },
 };
 
+it('explains additional visible tags without adding them to the saved fixed tags', () => {
+  const site = {
+    domain: 'test.tw',
+    name: '測試',
+    topics: ['新聞', '科技', '體育', '直播', '影片'],
+    baseTopics: ['新聞', '科技', '體育'],
+    revision: 1,
+    custom: true,
+  };
+  const $ = load(editSitePage(site, site.topics));
+  expect($('.edit-votes').text()).toContain('另有 2 個標籤由投票或 AI 判定而顯示：直播、影片');
+  expect($('.edit-votes a').attr('href')).toBe('/site/test.tw/#tags');
+  expect($('[name=topics]').text()).not.toContain('直播');
+  const list = load(manageSitesPage([site]));
+  expect(list('#managed-sites .tag:not(.over)')).toHaveLength(3);
+  expect(list('#managed-sites .tag-rest').text()).toBe('+2');
+});
 it('lists only sites without automatic or manual data in the selected month', () => {
   const fixture = {
     ...collection,
@@ -350,6 +367,20 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         return route.abort();
       });
       await page.goto('https://example.tw/sites/');
+      expect(
+        await page
+          .locator('.manage-check')
+          .first()
+          .evaluate((e) => Math.min(e.clientWidth, e.clientHeight)),
+      ).toBeGreaterThanOrEqual(40);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      expect(
+        await page
+          .locator('.site-select')
+          .first()
+          .evaluate((e) => Math.min(e.offsetWidth, e.offsetHeight)),
+      ).toBeGreaterThanOrEqual(24);
+      await page.setViewportSize({ width: 320, height: 844 });
       expect(await page.locator('#selection-bar').isVisible()).toBe(false);
       await page.locator('.site-select').first().check();
       await page.locator('#manage-search').fill('site-110.');

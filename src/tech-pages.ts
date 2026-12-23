@@ -5,10 +5,13 @@ import {
   html,
   layout,
   methodPart,
+  notice,
   pills,
   SOURCE_LABEL,
   section,
   siteCell,
+  siteCrumbs,
+  siteTabs,
   sortCell,
   table,
   tableDescription,
@@ -149,8 +152,8 @@ export function techOverview(
   };
 }
 
-const techChip = (d: { id: string; name: string; version: string }, escapedHref = `/tech/?technology=${encodeURIComponent(d.id)}`) =>
-  `<a class="tag" href="${escapedHref}">${html(d.name)}${d.version !== 'unknown' ? ` ${html(d.version)}` : ''}</a>`;
+const techChip = (d: { id: string; name: string; version?: string }, escapedHref = `/tech/?technology=${encodeURIComponent(d.id)}`) =>
+  `<a class="tag" href="${escapedHref}">${html(d.name)}${d.version && d.version !== 'unknown' ? ` ${html(d.version)}` : ''}</a>`;
 const mailNames = (mail: DnsMail | null) => mail?.providers.map((provider) => MAIL_PROVIDER_LABEL[provider]).join('、') ?? '';
 
 export function techPage(o: TechOverview, view?: unknown) {
@@ -209,23 +212,27 @@ export function techPage(o: TechOverview, view?: unknown) {
   const showMail = !chosen && !f.category && o.sites.some((site) => site.dnsMail?.providers.length);
   const mailCell = (site: TechSite) => {
     const names = mailNames(site.dnsMail);
-    return showMail ? sortCell('l wide', names, names ? `MX 指向 ${html(names)}` : '') : '';
+    return showMail ? sortCell('l wide more', names, names ? `MX 指向 ${html(names)}` : '') : '';
   };
   const siteRows = o.sites
-    .map(
-      (s) =>
-        `<tr>${siteCell(s.domain, s.name, '', true).replace(` href="/site/${html(s.domain)}/"`, ` href="/tech/${html(s.domain)}/"`)}<td class="l wide bare"><span class="tags">${s.manual.length ? '<span class="muted">含人工確認</span>' : ''}${s.detections
-          .filter((d) => !f.category || d.category === f.category)
-          .sort((a, b) => Number(b.id === f.technology) - Number(a.id === f.technology))
-          .map((d) =>
-            d.id === f.technology
-              ? `<span class="tag tech-selected">${html(d.name)}${d.version !== 'unknown' ? ` ${html(d.version)}` : ''}</span>`
-              : techChip(d, link({ technology: d.id, category: null, status: null })),
-          )
-          .join(
-            '',
-          )}</span></td><td class="l"><span class="tech-state ${s.status ?? 'unchecked'}">${s.status ? STATUS_LABEL[s.status] : '尚未檢查'}</span></td>${sortCell('l', s.observedAt ?? '', s.observedAt ? twDate(s.observedAt) : '')}${mailCell(s)}</tr>`,
-    )
+    .map((s) => {
+      const detections = s.detections
+        .filter((d) => !f.category || d.category === f.category)
+        .sort((a, b) => Number(b.id === f.technology) - Number(a.id === f.technology));
+      const chips = detections
+        .map((d) =>
+          d.id === f.technology
+            ? `<span class="tag tech-selected">${html(d.name)}${d.version !== 'unknown' ? ` ${html(d.version)}` : ''}</span>`
+            : techChip(d, link({ technology: d.id, category: null, status: null })),
+        )
+        .join('');
+      const extra = detections.length > 2 ? `<span class="tech-rest">+${detections.length - 2}</span>` : '';
+      const lead = siteCell(s.domain, s.name, '', true).replace(` href="/site/${html(s.domain)}/"`, ` href="/tech/${html(s.domain)}/"`);
+      return `<tr>${lead}
+        <td class="l wide bare more tech-tools"><span class="tags">${s.manual.length ? '<span class="muted">含人工確認</span>' : ''}${chips}${extra}</span></td>
+        <td class="l bare compact-state"><span class="tech-state ${s.status ?? 'unchecked'}">${s.status ? STATUS_LABEL[s.status] : '尚未檢查'}</span></td>
+        ${sortCell('l wide more', s.observedAt ?? '', s.observedAt ? twDate(s.observedAt) : '')}${mailCell(s)}</tr>`;
+    })
     .join('');
   const browseLink = (() => {
     const p = new URLSearchParams();
@@ -250,10 +257,20 @@ export function techPage(o: TechOverview, view?: unknown) {
   ]);
   const lookup =
     '<form method="get" action="/tech/lookup" class="domain-search tech-lookup"><label class="search-field"><input type="text" name="domain" required inputmode="url" aria-label="查詢其他網域的技術" placeholder="例如 example.tw"></label><button type="submit">查詢網域</button></form>';
+  const noSites = !c.sites && !f.source;
+  const noEvidence = !measured && !f.source && !f.category;
+  const emptySites = noSites
+    ? '還沒有追蹤網站。<a href="/watch/">查看追蹤名單</a>'
+    : `沒有符合條件的網站。<a href="${link({ status: null, category: null })}">清除結果與類別篩選</a> · <a href="/tech/?view=sites">所有網站</a>`;
+  const emptyCatalog = noEvidence
+    ? `<h2>還沒有技術資料</h2><p>${noSites ? '還沒有追蹤網站。<a href="/watch/">查看追蹤名單</a>' : '追蹤中的網站尚無成功掃描或人工佐證。<a href="/tech/?view=sites">查看檢查狀態</a>'}</p>`
+    : '<p>沒有符合條件的技術。<a href="/tech/">清除篩選</a> · <a href="/tech/?view=sites">查看網站清單</a></p>';
   const content = showingSites
-    ? `${chosen ? `<div class="tech-selection"><span>${CATEGORY_LABEL[chosen.category]}</span><p>找到 <b>${o.sites.length.toLocaleString('en-US')}</b> 個網站使用這項技術。</p></div>` : ''}${f.status === 'blocked' ? '<p class="note blocked-guidance">首頁拒絕讀取時，仍會保留上次成功的結果。點選網站可查看原因與佐證。本站不繞過防護。</p>' : ''}${filters}
-      ${section('網站清單', `<div class="tech-results"><p data-table-count="tech-sites" data-total="${o.sites.length}" role="status">${o.sites.length.toLocaleString('en-US')} 個網站</p>${search('tech-sites', '搜尋網站名稱或網域')}</div>${table(`<th class="l">網站</th><th class="l">已知技術</th><th class="l">最近檢查</th><th class="l">結果日期</th>${showMail ? '<th class="l">DNS 郵件線索</th>' : ''}`, siteRows, `沒有符合條件的網站。<a href="${link({ status: null, category: null })}">清除結果與類別篩選</a> · <a href="/tech/?view=sites">所有網站</a>`, showMail ? 5 : 4, 'tech-sites')}`)}`
-    : `${filters}${section('技術一覽', `<div class="tech-results"><p data-table-count="tech-catalog" data-total="${technologies.length}" role="status">${technologies.length} 項技術 · 網站數 / 比例</p>${search('tech-catalog', '搜尋技術，例如 WordPress')}<label class="tech-sort">排序 <select data-tech-sort aria-label="技術排序"><option value="count">網站數最多</option><option value="name">名稱 A–Z</option></select></label></div><ul id="tech-catalog" class="tech-catalog" aria-label="技術，依網站數排序">${techRows}</ul><p data-tech-empty${technologies.length ? ' hidden' : ''}>沒有符合條件的技術。<a href="/tech/">重新瀏覽</a> · <a href="/tech/?view=sites">查看網站清單</a></p>`)}`;
+    ? `${f.status === 'blocked' && o.sites.length ? '<p class="note blocked-guidance">首頁拒絕讀取時，仍會保留上次成功的結果。點選網站可查看原因與佐證。本站不繞過防護。</p>' : ''}${noSites ? '' : filters}
+      ${section('網站清單', `<div class="tech-results"><p data-table-count="tech-sites" data-total="${o.sites.length}" role="status">${chosen ? CATEGORY_LABEL[chosen.category] + ' · ' : ''}${o.sites.length.toLocaleString('en-US')} 個網站</p>${o.sites.length ? search('tech-sites', '搜尋網站名稱或網域') : ''}</div>${table(`<th class="l">網站</th><th class="l">已知技術</th><th class="l">最近檢查</th><th class="l">結果日期</th>${showMail ? '<th class="l">DNS 郵件線索</th>' : ''}`, siteRows, emptySites, showMail ? 5 : 4, 'tech-sites', { className: 'compact-list' })}`)}`
+    : !technologies.length
+      ? `${noSites ? '' : filters}<section class="tech-guidance" data-tech-empty>${emptyCatalog}</section>`
+      : `${filters}${section('技術一覽', `<div class="tech-results"><p data-table-count="tech-catalog" data-total="${technologies.length}" role="status">${technologies.length} 項技術 · 網站數 / 比例</p>${search('tech-catalog', '搜尋技術，例如 WordPress')}<label class="tech-sort">排序 <select data-tech-sort aria-label="技術排序"><option value="count">網站數最多</option><option value="name">名稱 A–Z</option></select></label></div><ul id="tech-catalog" class="tech-catalog" aria-label="技術，依網站數排序">${techRows}</ul><div data-tech-empty hidden>${emptyCatalog}</div>`)}`;
   return layout(
     heading,
     {
@@ -263,7 +280,7 @@ export function techPage(o: TechOverview, view?: unknown) {
       json: `/api/v1/tech${link({}).slice('/tech/'.length)}`,
       tabs: navigation,
     },
-    `<div class="tech-explorer">${content}<div class="tech-lookup-row"><p class="note">${showingSites ? '找不到網站？也可以直接查詢網域。' : !measured ? '尚無掃描結果或人工佐證，暫時無法計算比例。' : `比例以有掃描結果或人工佐證的 ${measured} 站為分母。一個網站可使用多項技術。`}</p>${lookup}</div></div>`,
+    `<div class="tech-explorer">${content}<div class="tech-lookup-row"><p class="note">${showingSites ? '找不到網站？也可以直接查詢網域。' : noEvidence ? '也可以直接輸入網域，查看已知技術。' : !measured ? '此來源暫時無法計算比例。' : `比例以有掃描結果或人工佐證的 ${measured} 站為分母。一個網站可使用多項技術。`}</p>${lookup}</div></div>`,
     {
       nav: 'tech',
       method: `${techMethod(PRODUCTS.size)}${methodPart('技術', `<p>每項技術出現在幾個網站的首頁；比例的分母是此來源有成功掃描或人工佐證的 ${(c.withEvidence ?? c.withSnapshot).toLocaleString('en-US')} 個網站。一個網站可能使用多項技術。網站數與比例不受檢查結果篩選影響。</p>`)}`,
@@ -290,7 +307,7 @@ const detectionRows = (r: TechRecord) =>
     .sort((a, b) => CATEGORIES.indexOf(a.category) - CATEGORIES.indexOf(b.category) || a.name.localeCompare(b.name))
     .map(
       (d) =>
-        `<tr><td class="l" data-v="${html(d.name)}">${techChip(d)}</td><td class="l" data-v="${CATEGORIES.indexOf(d.category)}">${CATEGORY_LABEL[d.category] ?? html(d.category)}</td><td class="l">${d.version === 'unknown' ? '<span class="muted">不明</span>' : html(d.version)}</td>${sortCell('num', d.confidence, `${Math.round(d.confidence * 100)}%`)}<td class="l wide prose-cell">${tableDescription(
+        `<tr><td class="l" data-v="${html(d.name)}">${techChip({ id: d.id, name: d.name })}</td><td class="l" data-v="${CATEGORIES.indexOf(d.category)}">${CATEGORY_LABEL[d.category] ?? html(d.category)}</td><td class="l">${d.version === 'unknown' ? '<span class="muted">不明</span>' : html(d.version)}</td>${sortCell('num', d.confidence, `${Math.round(d.confidence * 100)}%`)}<td class="l wide prose-cell">${tableDescription(
           d.evidence.map((e) => (e.kind === 'generator' ? `meta generator：${e.value}` : (EVIDENCE_LABEL[e.value] ?? e.value))).join('、'),
         )}</td></tr>`,
     )
@@ -311,7 +328,13 @@ export function techDomainPage(
     : viewer.loginEnabled
       ? `<a href="/auth/google?next=${encodeURIComponent(`/tech/${domain}/`)}">登入後${record ? '重新檢查' : '立即檢查'}</a>`
       : '';
-  const flash = viewer.message && MESSAGES[viewer.message] ? `<p class="flash" role="status">${MESSAGES[viewer.message]}</p>` : '';
+  const flash =
+    viewer.message && MESSAGES[viewer.message]
+      ? notice(
+          viewer.message === 'checked' ? 'ok' : viewer.message === 'recent' ? 'info' : viewer.message === 'no_rules' ? 'error' : 'warn',
+          MESSAGES[viewer.message],
+        )
+      : '';
   const stat = (label: string, value: string, sub = '') =>
     `<div><span>${label}</span><b>${value || '—'}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
   const mail = record?.dnsMail;
@@ -324,7 +347,7 @@ export function techDomainPage(
   const manualAction = viewer.editor ? `<a class="manage-action" href="/tech/${html(domain)}/manual/">人工確認技術</a>` : '';
   const nextStep =
     record?.status === 'blocked'
-      ? '網站拒絕讀取首頁。本站不繞過防護。若有公開佐證，可交由編輯補登。'
+      ? '網站拒絕讀取首頁。本站不繞過防護。若有公開佐證，可交由管理員補登。'
       : record?.status === 'failed'
         ? '這次未能讀取首頁。請稍後再試，或查看其他網站的技術。'
         : !record
@@ -361,15 +384,19 @@ export function techDomainPage(
     `${title} 的網站技術`,
     {
       title,
-      breadcrumbs: [['網站技術', '/tech/'], ['所有網站', '/tech/?view=sites'], [title]],
-      tabs: pills('技術導覽', [
-        ['/tech/', '技術總覽', false],
-        ['/tech/?view=sites', '所有網站', true],
-      ]),
-      dek: `${favicon(domain, title)}<a href="https://${html(domain)}/" rel="noopener">${displayHtml(domain)} ↗</a>${known ? `<span class="sep" aria-hidden="true">·</span><a href="/site/${html(domain)}/">流量資料</a>` : ''}`,
+      breadcrumbs: known
+        ? siteCrumbs({ domain, name: title }, '網站技術')
+        : [['網站技術', '/tech/'], ['所有網站', '/tech/?view=sites'], [title]],
+      tabs: known
+        ? siteTabs(domain, 'tech', !!viewer.editor)
+        : pills('技術導覽', [
+            ['/tech/', '技術總覽', false],
+            ['/tech/?view=sites', '所有網站', true],
+          ]),
+      dek: `${favicon(domain, title)}<a href="https://${html(domain)}/" rel="noopener">${displayHtml(domain)} ↗</a>`,
       json: `/api/v1/tech/${html(domain)}`,
     },
-    `${flash}${body}${mailSection}${manual.length ? section('人工確認的技術', `<p class="note">編輯依公開佐證確認，與自動掃描分開；版本與信心不由自動規則推定。</p><ul>${manual.map((r) => `<li>${html(r.name)} · ${twDate(r.observedAt)} · <a href="${html(r.sourceUrl)}" rel="noopener nofollow">公開佐證</a></li>`).join('')}</ul>`) : ''}`,
+    `${flash}${body}${mailSection}${manual.length ? section('人工確認的技術', `<p class="note">管理員依公開佐證確認，與自動掃描分開；版本與信心不由自動規則推定。</p><ul>${manual.map((r) => `<li>${html(r.name)} · ${twDate(r.observedAt)} · <a href="${html(r.sourceUrl)}" rel="noopener nofollow">公開佐證</a></li>`).join('')}</ul>`) : ''}`,
     {
       nav: 'tech',
       method: `${techMethod(PRODUCTS.size)}${record ? methodPart('偵測到的技術', '<p>「依據」是哪一類規則比對到，不是頁面內容。</p>') : ''}`,
