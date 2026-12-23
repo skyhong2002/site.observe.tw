@@ -2413,3 +2413,7 @@ main:has(#manage-empty:not([hidden])) :is(.list-line:has(#manage-count), .table-
     display: none;
   }
 }
+
+.collection-totals {
+  margin-top: 12px;
+}

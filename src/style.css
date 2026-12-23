@@ -5344,6 +5344,11 @@ td .site-name {
 td > details > summary {
   line-height: 24px;
 }
+@media (min-width: 641px) {
+  #report-collection .report-missing summary {
+    line-height: 32px;
+  }
+}
 .scroll td:has(> details) {
   vertical-align: middle;
 }
