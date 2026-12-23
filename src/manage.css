@@ -1474,9 +1474,47 @@
   color: var(--muted);
   margin: 0 0 10px;
 }
-.watch-scope:not(:has(span:not(:empty))),
-.watch-brief {
-  display: none;
+.watch-brief.late,
+.status-manual {
+  color: var(--warn);
+}
+.status-manual {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  font-size: 14px;
+}
+.manage-count,
+.watch-history {
+  font-size: 14px;
+  color: var(--muted);
+}
+.manage-count {
+  margin: 0 0 10px;
+}
+.manage-list-head {
+  justify-content: space-between;
+}
+.manage-list-head p {
+  margin: 0;
+}
+.manage-sources {
+  gap: 6px;
+}
+.manage-sources a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+}
+@media (max-width: 640px) {
+  .manage-sources a {
+    padding-inline: 7px;
+    font-size: 13px;
+  }
+  .list-line > .manage-count {
+    margin: 0;
+  }
 }
 .watch-skipped {
   margin: 0 0 20px;
@@ -1577,16 +1615,8 @@
   .js .compact-list.stack tbody tr.expanded td.more {
     order: 2;
   }
-  .js #status-requests tbody tr:not(.expanded) .status-http,
-  .js .watch-table tbody tr:not(.expanded) .watch-full {
+  .js #status-requests tbody tr:not(.expanded) .status-http {
     display: none;
-  }
-  .js .watch-table tbody tr:not(.expanded) .watch-brief {
-    display: inline;
-  }
-  .js .watch-table tbody tr.expanded .watch-full::before {
-    content: "最近狀態 ";
-    color: var(--muted);
   }
   .js .watch-table tbody td.compact-metric[data-label]::before {
     display: inline;
@@ -1962,16 +1992,6 @@
   .candidate-list .manage-list-head,
   .block:has(#manual-watches, #source-watches) .manage-list-head {
     margin-bottom: 6px;
-  }
-  .candidate-list .manage-list-head h2,
-  .block:has(#manual-watches, #source-watches) .manage-list-head h2 {
-    width: auto;
-    font-size: 17px;
-  }
-  .candidate-list .manage-list-head .search-field,
-  .block:has(#manual-watches, #source-watches) .manage-list-head .search-field {
-    flex: 1 1 155px;
-    min-width: 0;
   }
   .candidate-list .note {
     margin-block: 6px;

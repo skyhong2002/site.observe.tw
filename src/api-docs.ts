@@ -475,7 +475,12 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'collection',
         type: 'object | null',
-        desc: '月份收集摘要：month、total、complete、withVisits、partial、missingVisits、manualNeeded、waitingRetry、eligible、priorities（各級 total、complete）',
+        desc: '月份收集摘要：month、total、complete、withVisits、partial、missingVisits、manualNeeded、waitingRetry、latestRetryAt（等待自動重試的網站中，最晚的可重試時間，ISO 時間或 null）、eligible、priorities（各級 total、complete）',
+      },
+      {
+        name: 'throughput',
+        type: 'object | null',
+        desc: 'success24h 是近 24 小時成功儲存目標月份資料的相異站數。conditionalCompletionAt 以全部未完整站數除以此速度估算，沒有進度時為 null，不含重試或限速等待。狀態頁另考慮 latestRetryAt 和可恢復時間，需人工補登的網站不會自動完成。',
       },
       { name: 'coolingDownUntil', type: 'string (ISO 時間) | null', desc: '被 Similarweb 拒絕後暫停到何時' },
       {

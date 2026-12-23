@@ -76,15 +76,41 @@ it('shows the full watch totals, labels the public subset and safely lists skipp
       editor: null,
       loginEnabled: true,
       manual: rows,
-      others: [],
-      list: { requester: 'tag', rows },
+      targetMonth: '202611',
+      others: [
+        { requester: 'blog', domains: 19 },
+        { requester: 'tag', domains: 48 },
+      ],
+      list: {
+        requester: 'tag',
+        rows: rows.map((row, i) => ({
+          ...row,
+          latestMonth: ['202611', '202610', '202512'][i] ?? null,
+          latestVisits: i < 3 ? 100 : null,
+          lastSuccessAt: new Date(),
+        })),
+      },
       totals: { manual: 57, list: 48 },
       flash: '已加入 2 個網域，1 行略過。',
       skipped: ['bad <img>'],
     }),
   );
-  expect($('.manage-list-head h2').first().text()).toBe('手動追蹤 57 個');
-  expect($('#list h2').text()).toBe('媒體 48 個');
+  expect(
+    $('.manage-sources a')
+      .toArray()
+      .map((a) => $(a).text()),
+  ).toEqual(['手動追蹤 57', '媒體 48', '部落格 19']);
+  expect($('.manage-sources [aria-current]').attr('href')).toBe('/watch/?list=tag');
+  expect($('#manual-watches')).toHaveLength(0);
+  expect(
+    $('#source-watches .compact-state')
+      .slice(0, 4)
+      .toArray()
+      .map((c) => $(c).text()),
+  ).toEqual(['已有 11 月', '仍為 10 月', '仍為 2025/12', '尚無資料']);
+  expect($('#source-watches .watch-brief.late')).toHaveLength(2);
+  expect($('#source-watches').text()).not.toContain('已更新');
+  expect($('#list [href*="unupdated"]').attr('href')).toBe('/status/collection/?unupdated=1');
   expect($('.watch-scope').first().text()).toContain('公開頁顯示前 30 個');
   expect($('.watch-skipped li').text()).toBe('bad <img>');
   expect($('.watch-skipped img')).toHaveLength(0);

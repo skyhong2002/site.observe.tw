@@ -16,8 +16,10 @@ import {
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
 import { fetchPolicy } from '../src/fetch-policy.ts';
 import { parseManualDetails, setManualMonth } from '../src/manual.ts';
+import { statusPage } from '../src/pages.ts';
 import { dueDomains, loadCandidates, runConfig, runOnce } from '../src/scheduler.ts';
 import { type TrafficProfile, trafficChannels } from '../src/similarweb.ts';
+import { serviceStatus } from '../src/status.ts';
 import { saveTraffic } from '../src/store.ts';
 
 const at = new Date('2026-11-10T10:00:00Z');
@@ -510,7 +512,7 @@ describe.skipIf(!url)('monthly collection database', () => {
       const watchPage = await app.inject({ url: '/watch/', headers: { cookie } });
       const globalSearch = '<form id="header-search" class="site-search search-field" action="/search/" method="get" role="search"';
       expect(watchPage.body).toContain(globalSearch);
-      expect(watchPage.body).toContain('name="unupdated" value="1"');
+      expect(load(watchPage.body)('#list [href*="unupdated"]')).toHaveLength(0);
       expect((await app.inject('/')).body).toContain(globalSearch);
       expect((await app.inject('/tag/')).body).toContain(globalSearch);
       const q = 'https://www.a.tw/news/';
@@ -605,6 +607,28 @@ describe.skipIf(!url)('monthly collection database', () => {
     const after = await loadCollection(pool, distributed, '202610', at);
     expect(after.entries.find((e) => e.domain === 'b.tw')).toMatchObject({ priorityOverride: 0, expeditedAt: null });
     expect(after.queue.map((e) => e.domain)).toEqual(['a.tw']);
+  });
+  it('keeps automatic completion after the last retry and separates manual work', async () => {
+    await watch('later.tw', 'sooner.tw', 'manual.tw');
+    await syncCollections(pool, config(), at);
+    await recordCollectionAttempt(pool, '202610', 'sooner.tw', new Date(at.getTime() - DAY), 'response');
+    await recordCollectionAttempt(pool, '202610', 'later.tw', at, 'response');
+    for (let i = 0; i < 3; i++) await recordCollectionAttempt(pool, '202610', 'manual.tw', at, 'no-data');
+    const base = await serviceStatus(pool, config(), at);
+    expect(base.collection).toMatchObject({ manualNeeded: 1, waitingRetry: 2, latestRetryAt: '2026-11-13T10:00:00.000Z' });
+    const status = {
+      ...base,
+      policy: { ...base.policy, reason: null, resumeAt: null },
+      contributors: { ...base.contributors, local: null, nodes: [] },
+    };
+    const next = (eta: string | null) =>
+      load(statusPage({ ...status, throughput: { ...base.throughput!, conditionalCompletionAt: eta } }))('.status-collection');
+    expect(next(null).text()).toContain('無法估算');
+    const early = next('2026-11-10T14:00:00Z');
+    expect(early.text().replace(/\s+/g, ' ')).toContain('自動收集最快 11/13 18:00 後完成');
+    expect(early.find('.status-manual').text()).toContain('1 站需人工補登，不會自動完成');
+    expect(early.find('.status-manual').attr('href')).toContain('state=manual-needed');
+    expect(next('2026-11-14T14:00:00Z').text().replace(/\s+/g, ' ')).toContain('最快 11/14 22:00 後完成');
   });
   it('retries missing data with a durable delay and a monthly attempt budget, but does not penalize refusals', async () => {
     await watch('retry.tw');
