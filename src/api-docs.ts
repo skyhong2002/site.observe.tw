@@ -818,6 +818,7 @@ r = requests.get("${origin}/api/v1/topics/all", params={"topic": "新聞"})
 for s in r.json()["sites"][:10]:
     print(s["name"], s["visits"])`;
   const rules = [
+    '網頁上的「搜尋造訪」是試算表和 CSV 的「搜尋S」，以造訪量乘上自然搜尋占比估算。',
     '未登入或已登入的非管理員，流量數值只提供兩位有效數字、國家只提供台灣，導流來源只提供自然搜尋、直接、連入、社群與 AI。',
     '非管理員的網站清單在任何篩選條件下最多回傳 30 筆，不提供載入更多；CSV 也適用。只有登入的管理員可查看完整資料與全部筆數。',
     `基底網址 ${code(origin)}，查詢使用 ${code('GET')}，回傳 UTF-8 JSON（CSV 與圖示除外），不需要 API 金鑰。社群上傳使用 POST，必須提供節點 Bearer token。`,

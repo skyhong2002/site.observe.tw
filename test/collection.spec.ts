@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { load } from 'cheerio';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import {
@@ -106,6 +107,54 @@ describe.skipIf(!url)('monthly collection database', () => {
     }) as unknown as typeof fetch;
     return { sent, request };
   };
+  it('prioritises missing reports by comparison traffic and removes a saved report without marking all fields complete', async () => {
+    const domains = ['first.tw', 'second.tw', 'third.tw'];
+    await watch(...domains);
+    await syncCollections(pool, config(), at);
+    for (const [i, domain] of domains.entries()) await save(domain, '202609', (3 - i) * 1000000);
+    await save('first.tw', '202610', 60100000, null);
+    const origin = 'https://example.tw';
+    const cookie = 'site_session=report-editor';
+    await pool.query('INSERT INTO sessions (token_hash,email,created_at,expires_at) VALUES (?,?,NOW(),DATE_ADD(NOW(),INTERVAL 1 DAY))', [
+      createHash('sha256').update('report-editor').digest('hex'),
+      'editor@example.tw',
+    ]);
+    const app = buildApp(pool, {
+      config: config(),
+      login: { clientId: 'id', clientSecret: 'secret', origin, admins: new Set(['editor@example.tw']) },
+      logger: false,
+    });
+    try {
+      const report = async () =>
+        load((await app.inject({ url: '/status/collection/?month=202610&view=report&source=all&needs=report', headers: { cookie } })).body);
+      const before = await report();
+      expect(
+        before('.report-site a')
+          .map((_, site) => before(site).text())
+          .get(),
+      ).toEqual(domains);
+      const manual = before('#report-collection .manage-action').first().attr('href')!;
+      expect(manual).toBe('/site/first.tw/manual/?month=202610');
+      const response = await app.inject({
+        method: 'POST',
+        url: manual.split('?')[0],
+        headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded' },
+        payload: new URLSearchParams({ month: '202610', visits: '60.10M', taiwan: '61.57', search: '25', ai: '0.2' }).toString(),
+      });
+      expect(response.statusCode).toBe(303);
+      const after = await report();
+      expect(
+        after('.report-site a')
+          .map((_, site) => after(site).text())
+          .get(),
+      ).toEqual(domains.slice(1));
+      expect(after('.report-scope').text()).toContain('報表已齊 1 站');
+      const progress = load((await app.inject('/status/collection/?month=202610&q=first.tw')).body);
+      expect(progress('.collection-missing-count').first().text()).toMatch(/完整欄位缺 [1-9]／11/);
+    } finally {
+      await app.close();
+    }
+  });
   it('filters missing report sites by tags and exports both selected months including prior-only websites', async () => {
     await watch('current.tw', 'missing.tw', 'other.tw');
     await save('current.tw', '202608', 4_000_000);
