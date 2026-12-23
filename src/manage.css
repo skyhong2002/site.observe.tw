@@ -2189,3 +2189,13 @@
     min-width: 0;
   }
 }
+
+@media (max-width: 355px) {
+  .report-action-detail {
+    display: none;
+  }
+  .status-counts {
+    grid-template-columns: 1.7fr 0.8fr 1.1fr 1fr;
+    gap: 6px;
+  }
+}

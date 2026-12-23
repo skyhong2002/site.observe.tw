@@ -100,7 +100,12 @@ function requestCell(e: CollectionEntry) {
     )[e.lastRequestOutcome ?? ''] ??
     e.lastRequestOutcome ??
     '結果未記錄';
-  return `<details class="collection-request"><summary>${stamp(e.lastRequestAt)}<span class="collection-http ${e.lastRequestOutcome === 'refused' || e.lastRequestOutcome === 'error' ? 'is-error' : ''}" title="${html(outcome)}">${e.lastRequestHttpStatus === 200 ? html(outcome) : (e.lastRequestHttpStatus ?? '—')}</span></summary><div>${html(outcome)}${e.lastRequestHttpStatus && e.lastRequestHttpStatus !== 200 ? ` · HTTP ${e.lastRequestHttpStatus}` : ''}</div></details>`;
+  const code = e.lastRequestHttpStatus;
+  const badge =
+    code && code !== 200
+      ? `<span class="collection-http ${e.lastRequestOutcome === 'refused' || e.lastRequestOutcome === 'error' ? 'is-error' : ''}">${code}</span>`
+      : '';
+  return `<details class="collection-request"><summary title="${html(outcome)}">${stamp(e.lastRequestAt)}${badge}</summary><div>${html(outcome)}${badge ? ` · HTTP ${code}` : ''}</div></details>`;
 }
 
 function missingCell(e: CollectionEntry) {

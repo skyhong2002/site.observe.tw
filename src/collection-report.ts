@@ -167,9 +167,12 @@ export function collectionReportPage(
   const gapLink = (key: string, label: string, count: number) =>
     `<a href="${html(href({ source: 'all', needs: key }))}"${selectedGap === key ? ' aria-current="true"' : ''}>${label} <b>${count}</b></a>`;
   const gapLinks = `<nav class="report-gaps" aria-label="待補範圍">${gapLink('report', '全部待補', empty.length + partial.length)}${gapLink('empty', '完全沒有資料', empty.length)}${gapLink('partial', '缺部分欄位', partial.length)}</nav>`;
-  const exclusion = excluded.length
-    ? `已排除「${html(excluded.join('、'))}」${omitted.size} 站，其中 ${[...omitted].filter((entry) => entry.missing.length).length} 站待補。<a href="${html(href({ exclude: '' }))}">全部納入</a>`
-    : '未排除任何標籤。';
+  const exclusion =
+    excluded.length && omitted.size
+      ? `已排除「${html(excluded.join('、'))}」${omitted.size} 站，其中 ${[...omitted].filter((entry) => entry.missing.length).length} 站待補。<a href="${html(href({ exclude: '' }))}">全部納入</a>`
+      : excluded.length
+        ? `排除「${html(excluded.join('、'))}」不影響目前結果。<a href="${html(href({ exclude: '' }))}">取消排除</a>`
+        : '未排除任何標籤。';
   // A full collection can lack a report value (and vice versa). Compare actual overlaps, never subtract unrelated totals.
   const compare = (state: 'missing' | 'manual-needed', label: string) => {
     const incomplete = beforeExclusions.filter((entry) => (state === 'missing' ? !entry.complete : entry.status === state));
@@ -352,17 +355,16 @@ export function collectionReportPage(
     {
       title: `${label(month)} 待補資料`,
       dek: `只看報表 ${reportKeys.length} 項，<a href="/status/collection/?month=${month}${query.q ? '&amp;q=' + encodeURIComponent(query.q) : ''}">逐站進度</a>另查互動與其他渠道。${sort === 'prevVisits-desc' ? `按 ${label(from)} 估計造訪量由高到低排列。` : `比較月為 ${label(from)}，造訪量為估算值。`}`,
-      actions: `<a href="/api/v1/rankings.csv?${html(csvParams.toString())}">下載報表 CSV</a><a href="/#${html(reportHash.toString())}">查看流量報表</a>`,
+      actions: `<a href="/api/v1/rankings.csv?${html(csvParams.toString())}">下載<span class="report-action-detail">報表</span> CSV</a><a href="/#${html(reportHash.toString())}"><span class="report-action-detail">查看</span>流量報表</a>`,
     },
     `${editor && query.saved ? notice('ok', `已儲存 ${html(query.saved)} 的優先級。`) : ''}${form}
     ${
-      data.entries.length
+      beforeExclusions.length
         ? `${gapLinks}${scopeNote}
     <p class="results-line" role="status">符合條件 ${matches.length} 個網站${visible.length < matches.length ? `，公開頁顯示前 ${visible.length} 個` : ''}</p>`
         : ''
     }
-    ${pages > 1 ? pager : ''}${table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 造訪`)}${numberHeader('prevSearchVisits', '搜尋造訪')}${numberHeader('prevAiVisits', 'AI')}<th class="l">缺漏</th>${editor ? '<th class="l">操作</th>' : ''}`, rows, !data.entries.length ? '這個月還沒有追蹤網站。<a href="/watch/">查看追蹤名單</a>' : `目前沒有符合條件的網站。<a href="/status/collection/?month=${month}&view=report&source=all&needs=report&exclude=">查看本月全部待補資料</a>`, editor ? 7 : 6, 'report-collection', { sortable: false, className: 'report-collection-table compact-list' })}${pages > 1 ? pager : ''}
-`,
+    ${pages > 1 ? pager : ''}${table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 造訪`)}${numberHeader('prevSearchVisits', '搜尋造訪')}${numberHeader('prevAiVisits', 'AI')}<th class="l">缺漏</th>${editor ? '<th class="l">操作</th>' : ''}`, rows, !data.entries.length ? '這個月還沒有追蹤網站。<a href="/watch/">查看追蹤名單</a>' : `目前沒有符合條件的網站。<a href="/status/collection/?month=${month}&view=report&source=all&needs=report&exclude=">查看本月全部待補資料</a>`, editor ? 7 : 6, 'report-collection', { sortable: false, className: 'report-collection-table compact-list' })}${pages > 1 ? pager : ''}`,
     {
       nav: 'missing',
       method:
