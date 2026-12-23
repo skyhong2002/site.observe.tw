@@ -594,7 +594,8 @@ export function rankingPage(
             .join(''),
         )}`
       : ''
-  }${toggle('數值', [
+  }${show === 'change' ? '<input type="hidden" name="show" value="change">' : ''}${unit !== 'share' ? `<input type="hidden" name="unit" value="${unit}">` : ''}${topic ? `<input type="hidden" name="topic" value="${html(topic)}">` : ''}<input type="hidden" name="exclude" value="${html(exclude.join(','))}">${source ? `<input type="hidden" name="source" value="${html(source)}">` : ''}<noscript><button type="submit">套用</button></noscript></form>`;
+  const views = `${toggle('數值', [
     [
       '占比 %',
       tableHref({ unit: 'share' }),
@@ -610,7 +611,7 @@ export function rankingPage(
           ['差距', tableHref({ show: 'change' }), show === 'change', '與比較月份相差多少'],
         ])
       : ''
-  }${show === 'change' ? '<input type="hidden" name="show" value="change">' : ''}${unit !== 'share' ? `<input type="hidden" name="unit" value="${unit}">` : ''}${topic ? `<input type="hidden" name="topic" value="${html(topic)}">` : ''}<input type="hidden" name="exclude" value="${html(exclude.join(','))}">${source ? `<input type="hidden" name="source" value="${html(source)}">` : ''}<noscript><button type="submit">套用</button></noscript></form>`;
+  }`;
   const chips = `${chipRow(
     '追蹤來源',
     { href: html(tableHref({ source: null })), text: '全部來源', on: !source },
@@ -718,7 +719,7 @@ ${shareCols.map((c) => shareCell(s, c).replace('<td class="num"', '<td class="nu
       actions: month ? `<a href="${csv}">下載 CSV</a>` : '',
       toolbar: month ? filters : '',
     },
-    `${coverage ? `<p class="coverage-note is-low">${coverage.withVisits} / ${coverage.tracked} 個追蹤網站有資料，${coverage.complete} 個完整。以下為已取得資料的排行，缺漏不代表零。<a href="/status/collection/?month=${month}">收集進度</a></p>` : ''}${month ? `<div class="chip-rows">${chips}</div>` : ''}<section class="block"><p class="results-line" data-table-count="ranking" data-total="${list.length}">${html(topic ?? '全部網站')}${exclude.length ? `・排除 ${html(exclude.join('、'))}` : ''}・${list.length} 個網站${sourceNote ? `・${sourceNote}` : ''}</p>
+    `${coverage ? `<p class="coverage-note is-low">${coverage.withVisits} / ${coverage.tracked} 個追蹤網站有資料，${coverage.complete} 個完整。以下為已取得資料的排行，缺漏不代表零。<a href="/status/collection/?month=${month}">收集進度</a></p>` : ''}${month ? `<details class="refine" data-wide-open open><summary>數值、來源與標籤<span>${[{ share: '占比', tw: '台灣次數', count: '全球次數' }[unit], show === 'change' ? '差距' : '當月', topic ? html(topic) : ''].filter(Boolean).join('・')}</span></summary><div class="toolbar">${views}</div><div class="chip-rows">${chips}</div></details>` : ''}<section class="block"><p class="results-line" data-table-count="ranking" data-total="${list.length}">${html(topic ?? '全部網站')}${exclude.length ? `・排除 ${html(exclude.join('、'))}` : ''}・${list.length} 個網站${sourceNote ? `・${sourceNote}` : ''}</p>
 ${table(
   `<th class="rank" aria-sort="ascending" title="名次（依台灣造訪量）">#</th><th class="l">網站</th><th class="l">標籤</th><th class="num" title="台灣造訪量 ＝ 流量 × 台灣占比；名次依此排序">台灣造訪</th><th class="num">流量</th>${sourced ? '<th class="l" title="流量數字不是 Similarweb 自己的時，標出來源">來源</th>' : ''}<th class="num">成長</th><th class="num" title="比較月份的名次">${prevHead}</th>${shareCols
     .map((c) => `<th class="num" title="${html(c.title)}">${c.head}${unit === 'share' ? ' %' : ''}${show === 'change' ? ' ±' : ''}</th>`)
@@ -728,8 +729,11 @@ ${table(
   (sourced ? 8 : 7) + shareCols.length,
   'ranking',
 )}
-<p class="note table-note">名次依「台灣造訪」（流量 × 台灣占比；沒有台灣占比的網站排在最後）。台灣造訪、流量與次數都是每月造訪次數，k、m、b 分別是千、百萬、十億。成長與「${prevHead}」名次都與${from ? ` ${monthLong(from)} ` : '前一個月'}比較。流量之後各欄是導流來源（台灣是台灣訪客）：「占比 %」是占全站造訪的比例（Similarweb 的導流組成不分國家）；「台灣次數」是台灣造訪 × 比例，屬於估算，假設台灣訪客的導流組成與全站相同，台灣占比低的網站誤差較大；「全球次數」是流量 × 比例（搜尋即試算表的「搜尋S」）${show === 'change' ? `；目前顯示與 ${from ? monthLong(from) : ''} 的差距，${unit === 'share' ? '▲1.2 表示多 1.2 個百分點' : '▲ 為增加的造訪次數'}` : ''}。直接、社群等來源只有 Similarweb 有，搜尋、AI、台灣在 Similarweb 沒有的月份用試算表；Similarweb 每月只給最新一個月的組成。點表頭可排序。</p></section>`,
-    { nav: 'table' },
+<p class="note table-note">名次依「台灣造訪」排列，沒有台灣占比的網站在最後。空白是未知，不是零。<a href="#method">各欄怎麼算</a></p></section>`,
+    {
+      nav: 'table',
+      method: `${TRAFFIC_METHOD}${methodPart('各欄怎麼算', `<p>名次依「台灣造訪」（流量 × 台灣占比；沒有台灣占比的網站排在最後）。台灣造訪、流量與次數都是每月造訪次數，k、m、b 分別是千、百萬、十億。成長與「${prevHead}」名次都與${from ? ` ${monthLong(from)} ` : '前一個月'}比較。流量之後各欄是導流來源（台灣是台灣訪客）：「占比 %」是占全站造訪的比例（Similarweb 的導流組成不分國家）；「台灣次數」是台灣造訪 × 比例，屬於估算，假設台灣訪客的導流組成與全站相同，台灣占比低的網站誤差較大；「全球次數」是流量 × 比例（搜尋即試算表的「搜尋S」）${show === 'change' ? `；目前顯示與 ${from ? monthLong(from) : ''} 的差距，${unit === 'share' ? '▲1.2 表示多 1.2 個百分點' : '▲ 為增加的造訪次數'}` : ''}。直接、社群等來源只有 Similarweb 有，搜尋、AI、台灣在 Similarweb 沒有的月份用試算表；Similarweb 每月只給最新一個月的組成。點表頭可排序。</p>`)}`,
+    },
   );
 }
 

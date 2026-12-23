@@ -1345,6 +1345,47 @@ td .tags:focus-visible {
 .report-toolbar {
   margin-bottom: 12px;
 }
+/* Ways to look at the table: laid out on a desktop, one line on a phone until opened. */
+.refine > summary {
+  display: none;
+}
+.refine .toolbar {
+  margin-bottom: 12px;
+}
+@media (max-width: 640px) {
+  .refine > summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 44px;
+    margin: 0 0 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--axis);
+    border-radius: 8px;
+    color: var(--ink-2);
+    font-size: 14px;
+    font-weight: 600;
+    list-style: none;
+    cursor: pointer;
+  }
+  .refine > summary::-webkit-details-marker {
+    display: none;
+  }
+  .refine > summary span {
+    margin-left: auto;
+    color: var(--muted);
+    font-size: 13px;
+    font-weight: 400;
+  }
+  .refine > summary::after {
+    content: "＋";
+    color: var(--muted);
+  }
+  .refine[open] > summary::after {
+    content: "−";
+  }
+}
 .report-meta .mobile-columns {
   margin: 0 0 0 auto;
 }
