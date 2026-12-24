@@ -81,6 +81,7 @@ import {
   searchPage,
   sectionTabs,
   similarPage,
+  siteFigures,
   siteFooter,
   siteHeader,
   sitePage,
@@ -217,7 +218,7 @@ export function buildApp(
       reply.statusCode < 400 ||
       typeof payload !== 'string' ||
       !request.headers.accept?.includes('text/html') ||
-      /^\/(?:api|internal)\//.test(request.url) ||
+      /^\/(?:api\/|internal\/|healthz\b|readyz\b)/.test(request.url) ||
       !String(reply.getHeader('content-type')).includes('application/json')
     )
       return payload;
@@ -228,7 +229,11 @@ export function buildApp(
   // Every page's header shows the sign-in state; pages themselves stay unaware of it.
   app.addHook('onSend', async (request, reply, payload) => {
     if (typeof payload !== 'string' || !payload.includes('<!--who-->')) return payload;
-    const user = await editors.currentUser(request);
+    // The page about a failure must not fail on the same database.
+    const user = await editors.currentUser(request).catch((error) => {
+      if (reply.statusCode >= 500) return null;
+      throw error;
+    });
     if (user) reply.header('cache-control', 'private, no-store');
     const rendered = !user || !editors.isEditor(user.email) ? payload.replace(/<div><h2>管理<\/h2>.*?<\/div>/g, '') : payload;
     return rendered.replace('<!--who-->', whoSlot(user, editors.enabled, request.url, Boolean(user && editors.isEditor(user.email))));
@@ -850,7 +855,10 @@ export function buildApp(
     const notice = request.query.expedite;
     const names = (await tagContext()).sites;
     return sitePage(
-      { ...publicTraffic(site), similarNames: Object.fromEntries(site.similarSites.map((d) => [d, names.get(d)?.name ?? d])) },
+      {
+        ...publicTraffic({ ...site, figures: siteFigures(site) }),
+        similarNames: Object.fromEntries(site.similarSites.map((d) => [d, names.get(d)?.name ?? d])),
+      },
       !!editor,
       {
         loginEnabled: editors.enabled,
@@ -1368,7 +1376,9 @@ export function buildApp(
     const domains = new Set(result?.list.map((s) => s.domain) ?? []);
     return {
       ...data,
-      filterTopics: result?.chips ?? [],
+      filterTopics: result?.topics ?? [],
+      /** What choosing each tag would list, less the sites another excluded tag leaves out. */
+      filterCounts: result?.chips ?? [],
       total: result?.total ?? 0,
       // Ranked and compared on the stored figures and rounded last, so every page tells a reader the same change.
       listed: Object.fromEntries(

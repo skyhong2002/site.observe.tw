@@ -112,7 +112,7 @@ Similarweb 冷卻或等待新月份時，只保留每小時的排程檢查，不
 - 2026-12-24 介面改版（行為與欄位不變，API 只增不減）：
   - 手機上的表格改為清單（`table()` 的 `stack`，`tables.js` 依欄名標示每個值）；`td.more` 的值收在每列的展開鈕後。
   - 頁首搜尋改到 `/search/`：完全符合直接進網站頁，否則列出結果；輸入時的建議來自 `/search/suggest`。
-  - `/api/v1/history` 對非管理員另回 `total` 與 `listed`：名次與變化先用原始值算好再取兩位有效數字，首頁與 `/table/` 因此一致。
+  - `/api/v1/history` 對非管理員另回 `total`、`filterCounts`（選該標籤會列出的站數）與 `listed`：名次與變化先用原始值算好再取兩位有效數字，首頁、`/table/` 與網站頁（`siteFigures()`）因此一致。
   - k、m、b 之外可切換萬、億（`src/units.ts`，只存在讀者的瀏覽器）；「≈」「<」可點開看原因。
   - `/status/collection/` 是同一份逐站清單，以「報表 4 欄／全部 11 欄」切換；舊網址與參數不變。
   - 瀏覽器開到錯誤的網址或被拒絕時看到頁面；程式與 `/api/`、`/internal/` 仍收到 JSON。

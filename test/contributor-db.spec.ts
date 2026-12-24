@@ -226,6 +226,17 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
       const api = (await app.inject('/api/v1/tech/example.com')).json();
       expect(api.manual[0]).toMatchObject({ id: 'wordpress', source: 'manual', observedAt: '2026-11-01T00:00:00.000Z' });
       expect((await app.inject('/tech/example.com/')).body).toContain('人工確認');
+      // The delete button sends only its action; the log still says what was removed.
+      const removed = await app.inject({
+        method: 'POST',
+        url: '/tech/example.com/manual/',
+        headers: { cookie: 'site_session=tech-editor', origin, 'content-type': 'application/x-www-form-urlencoded' },
+        payload: 'action=delete',
+      });
+      expect(removed.statusCode).toBe(303);
+      expect(await rows(pool, 'SELECT domain FROM tech_manual')).toEqual([]);
+      const [log] = await rows<{ products: string | string[] }>(pool, "SELECT products FROM tech_manual_log WHERE action = 'delete'");
+      expect(typeof log.products === 'string' ? JSON.parse(log.products) : log.products).toEqual(['wordpress']);
     } finally {
       await app.close();
     }

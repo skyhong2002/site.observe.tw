@@ -984,6 +984,8 @@ export interface SitePage {
   /** Names of the similar sites this site knows; the others go by their domain. */
   similarNames?: Record<string, string>;
   watchers: Array<{ requester: string; kind: string; requestedAt: string }>;
+  /** Changes and products worked out on the stored figures (siteFigures); absent: worked out from the months given. */
+  figures?: SiteFigures;
   radar: RadarPeriod[];
   /** Chrome UX Report Taiwan rank buckets, oldest first. */
   crux?: CruxRank[];
@@ -1195,7 +1197,7 @@ export function similarwebSection(
   site: Pick<
     SitePage,
     'domain' | 'profile' | 'category' | 'similarSites' | 'trackedSimilar' | 'similarGrades' | 'similarNames' | 'months'
-  > & { profiles?: TrafficProfile[] },
+  > & { profiles?: TrafficProfile[]; figures?: SiteFigures },
 ) {
   const p = site.profile;
   if (!p) return '';
@@ -1241,6 +1243,7 @@ export function similarwebSection(
     `<div class="composition"><div class="chart-box"><h3>訪客從哪裡來${history.length > 1 ? '<small>點一列看各月走勢</small>' : ''}</h3>${channelRows(
       history.map((h) => ({ month: h.month, shares: h.channels, source: h.source })),
       visits,
+      site.figures?.channelChanges,
     )}</div><div class="chart-box"><h3>訪客在哪個國家</h3>${shareRows(countries, visits)}<h3 class="figures-title">排名與互動</h3>${
       p.globalRank || p.countryRank || p.categoryRank || p.timeOnSite !== null || p.pagesPerVisit || p.bounceRate !== null
         ? cards
@@ -1292,10 +1295,11 @@ const points = (change: number | null, unit = ' 個百分點') =>
 export function channelRows(
   months: Array<{ month: string; shares: Partial<Record<TrafficChannel, number>>; source?: 'manual' | 'community' }>,
   visits: number | null = null,
+  /** From the month before, on the stored figures. */
+  changes = channelChanges(months.at(-2)?.shares, months.at(-1)?.shares),
 ) {
   if (!months.length) return '<p class="note muted">還沒有 Similarweb 的導流來源資料。</p>';
   const last = months.at(-1) as (typeof months)[number];
-  const prev = months.at(-2);
   const reported = (key: TrafficChannel) => months.some((m) => m.shares[key] !== undefined);
   const unknown = CHANNELS.filter(([key]) => visibleChannel(key) && !reported(key)).map(([, label]) => label);
   // AI tools are followed however small they are.
@@ -1305,8 +1309,7 @@ export function channelRows(
     .map(([key, label, hint]) => ({ key, label, hint, now: last.shares[key] ?? null }))
     .sort((a, b) => (b.now ?? -1) - (a.now ?? -1))
     .map(({ key, label, hint, now }) => {
-      const before = prev?.shares[key] ?? null;
-      const change = before === null || now === null ? '' : points(now - before);
+      const change = points(changes[key] ?? null);
       const head = `<span class="share-name">${html(label)}<small>${html(hint)}</small></span><span class="share-bar" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, (now ?? 0) * 100)).toFixed(1)}%"></i></span><b>${now === null ? '—' : pct(now, digits(now))}</b><small class="share-visits">${visits !== null && now ? `約 ${volText(visits * now)}` : ''}</small>`;
       const row =
         months.length < 2
@@ -1512,6 +1515,43 @@ export function desktopChannelsSection(profiles: TrafficProfile[]) {
   );
 }
 
+export interface SiteFigures {
+  growth: number | null;
+  taiwanVisits: number | null;
+  /** Each share's change from the month before, in share points. */
+  shareChanges: Record<'searchShare' | 'aiShare', number | null>;
+  channelChanges: Partial<Record<TrafficChannel, number>>;
+}
+const visitsAt = (m: SitePage['months'][number]) => m.similarweb ?? m.manual ?? m.community ?? m.sheet;
+/** Call it on the stored figures: compared after the public's rounding, 14.44m → 14.73m would read +7.1% instead of +2%. */
+export function siteFigures(site: Pick<SitePage, 'months' | 'profiles'>): SiteFigures {
+  const ordered = [...site.months].sort((a, b) => a.month.localeCompare(b.month));
+  const before = (month: string) => ordered.find((m) => m.month === shiftMonth(month, -1));
+  const latest = ordered.findLast((m) => visitsAt(m) !== null);
+  const now = latest ? (visitsAt(latest) as number) : null;
+  const earlier = latest && before(latest.month);
+  const base = earlier ? visitsAt(earlier) : null;
+  const shareChange = (key: 'searchShare' | 'aiShare') => {
+    const m = ordered.findLast((x) => x[key] !== null);
+    const prior = m && before(m.month)?.[key];
+    return m && prior != null ? (m[key] as number) - prior : null;
+  };
+  const [prev, last] = site.profiles.slice(-2).map((p) => p.channels);
+  return {
+    growth: now !== null && base ? now / base - 1 : null,
+    taiwanVisits: now !== null && latest?.taiwanShare != null ? now * latest.taiwanShare : null,
+    shareChanges: { searchShare: shareChange('searchShare'), aiShare: shareChange('aiShare') },
+    channelChanges: channelChanges(prev, last),
+  };
+}
+const channelChanges = (prev: Partial<Record<TrafficChannel, number>> = {}, last: Partial<Record<TrafficChannel, number>> = {}) =>
+  Object.fromEntries(
+    CHANNELS.flatMap(([key]) => {
+      const [a, b] = [prev[key], last[key]];
+      return a === undefined || b === undefined ? [] : [[key, b - a]];
+    }),
+  ) as Partial<Record<TrafficChannel, number>>;
+
 /** `tech` is the 網站技術 block (tech-pages.ts techSection). */
 export function sitePage(
   site: SitePage,
@@ -1523,7 +1563,7 @@ export function sitePage(
   currentMonth?: string,
 ) {
   const ordered = [...site.months].sort((a, b) => a.month.localeCompare(b.month));
-  const visitsAt = (m: SitePage['months'][number]) => m.similarweb ?? m.manual ?? m.community ?? m.sheet;
+  const { growth, taiwanVisits, shareChanges } = site.figures ?? siteFigures(site);
   const originOf = (m: SitePage['months'][number]) =>
     m.similarweb !== null
       ? ''
@@ -1539,17 +1579,15 @@ export function sitePage(
   const earlier = latest && ordered.find((m) => m.month === shiftMonth(latest.month, -1));
   const now = latest ? (visitsAt(latest) as number) : null;
   const before = earlier ? visitsAt(earlier) : null;
-  const growth = now !== null && before ? now / before - 1 : null;
   const latestShare = (key: 'searchShare' | 'aiShare' | 'taiwanShare') => [...ordered].reverse().find((m) => m[key] !== null);
   const radarNow = site.radar.at(-1);
   const crux = site.crux ?? [];
   const cruxNow = crux.at(-1);
   const stat = (label: string, value: string, sub = '') =>
     `<div><span>${label}</span><b>${value || '—'}</b>${sub ? `<small>${sub}</small>` : ''}</div>`;
-  const shareStat = (label: string, key: 'searchShare' | 'aiShare' | 'taiwanShare', digits = 1) => {
+  const shareStat = (label: string, key: 'searchShare' | 'aiShare', digits = 1) => {
     const m = latestShare(key);
-    const prior = m && ordered.find((x) => x.month === shiftMonth(m.month, -1))?.[key];
-    const change = m && prior != null ? points((m[key] as number) - prior) : '';
+    const change = points(shareChanges[key]);
     return stat(label, m ? pct(m[key], digits) : '', m ? `${monthLabel(m.month)}${change ? `　${change}` : ''}` : '還沒有資料');
   };
   const stats = `<div class="stats site-stats">${shareStat('搜尋占比', 'searchShare')}${shareStat('AI 占比', 'aiShare', 2)}${stat('Chrome 台灣熱門度', cruxNow ? cruxLabel(cruxNow.rank) : '', cruxNow ? monthLabel(cruxNow.month) : '不在 Chrome 級距內')}${stat('Radar 全球熱門度', radarNow ? radarLabel(radarNow) : '', radarNow ? twDate(radarNow.dateEnd) : '還沒有資料')}</div>`;
@@ -1596,7 +1634,7 @@ export function sitePage(
           growth === null
             ? '<p class="hero-change muted">沒有前一個月可以比較</p>'
             : `<p class="hero-change">${signed(growth)}<span class="muted">比 ${monthLabel(shiftMonth(latest.month, -1))}（${volText(before as number)}）</span></p>`
-        }<dl class="hero-facts"><div><dt>台灣造訪</dt><dd>${share === null ? '—' : `約 ${vol((now as number) * share)}`}</dd></div><div><dt>台灣占比</dt><dd>${pct(share) || '—'}</dd></div></dl><p class="note">${latest.similarweb !== null ? 'Similarweb 估算' : html(originOf(latest).slice(1))}</p>`
+        }<dl class="hero-facts"><div><dt>台灣造訪</dt><dd>${taiwanVisits === null ? '—' : `約 ${vol(taiwanVisits)}`}</dd></div><div><dt>台灣占比</dt><dd>${pct(share) || '—'}</dd></div></dl><p class="note">${latest.similarweb !== null ? 'Similarweb 估算' : html(originOf(latest).slice(1))}</p>`
       : `<p class="hero-label">全站造訪</p><p class="hero-value">—</p><p class="note">${noEstimate ? 'Similarweb 沒有這個網站的估算。' : '還沒有取得任何月份。'}沒有資料不代表沒有流量。</p>`
   }</div><div class="hero-chart"><h2>每月造訪</h2>${lineChart(
     ordered.map((m) => ({ month: m.month, value: visitsAt(m), sheet: m.similarweb === null && visitsAt(m) !== null })),

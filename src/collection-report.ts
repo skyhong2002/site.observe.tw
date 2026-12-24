@@ -1,5 +1,5 @@
 import type { Collection } from './collection.ts';
-import { coverageFields } from './collection.ts';
+import { coverageFields, PRIORITY_LABELS } from './collection.ts';
 import { collectionLine } from './collection-pages.ts';
 import type { Pool } from './db.ts';
 import { type ManagedSite, managedSites } from './metadata.ts';
@@ -279,7 +279,7 @@ export function collectionReportPage(
           'manual-needed': '需人工補登',
         } as Record<string, string>
       )[query.state],
-    editor && Number(query.priority) ? '優先級 ' + query.priority : '',
+    PRIORITY_LABELS[Number(query.priority)] && Number(query.priority) ? `優先級：${PRIORITY_LABELS[Number(query.priority)]}` : '',
     ...wanted,
     sort !== 'prevVisits-desc' && SORTS.find(([value]) => value === key)?.[1] + (direction === 'desc' ? '由高到低' : '由低到高'),
   ]

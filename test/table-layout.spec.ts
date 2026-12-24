@@ -92,6 +92,12 @@ it('lists only sites without automatic or manual data in the selected month', ()
   expect(page('#collection-entries th')).toHaveLength(6);
   expect(page('.collection-action, .priority-form, select[name=priority], .collection-overview')).toHaveLength(0);
   expect(page('#collection-entries .collection-site a').attr('href')).toBe('/site/site-0.example.tw/');
+  // A visitor arriving from the status page's priority links sees the condition, keeps it on the next search and can clear it.
+  const core = load(collectionPage(fixture, ['202610'], false, 'all', 2));
+  expect(core('#collection-filter summary').text()).toContain('優先級：核心');
+  expect(core('#collection-filter input[name=priority]').val()).toBe('2');
+  expect(core('#collection-filter').text()).toContain('清除');
+  expect(page('#collection-filter input[name=priority]')).toHaveLength(0);
 });
 
 it('sorts the whole collection by saved update time before pagination, keeps unknowns last, and preserves worker ordering', () => {

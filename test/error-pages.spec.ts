@@ -31,3 +31,25 @@ it('answers refusals with a page in a browser and with the same JSON to programs
     await app.close();
   }
 });
+
+it('still explains itself to a signed-in reader and to a health check when the database is down', async () => {
+  const down = async () => {
+    throw Error('db down');
+  };
+  const app = buildApp({ query: down, execute: down, getConnection: down } as unknown as Pool, {
+    login: { clientId: 'id', clientSecret: 'test', origin: 'https://site.observe.tw', admins: new Set<string>() },
+    logger: false,
+  });
+  try {
+    const page = await app.inject({ url: '/table/', headers: { ...browser, cookie: 'site_session=reader' } });
+    expect(page.statusCode).toBe(500);
+    expect(load(page.body)('h1')).toHaveLength(1);
+    expect(page.body).not.toContain('db down');
+    expect(page.body).not.toContain('<!--who-->');
+    const ready = await app.inject({ url: '/readyz', headers: browser });
+    expect(ready.statusCode).toBe(503);
+    expect(ready.json()).toHaveProperty('problems');
+  } finally {
+    await app.close();
+  }
+});

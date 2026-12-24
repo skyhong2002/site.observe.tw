@@ -2259,6 +2259,9 @@ svg .hit {
   background: color-mix(in srgb, var(--tone) 8%, var(--page));
   font-size: 14px;
 }
+.flash[hidden] {
+  display: none;
+}
 .flash > svg {
   flex: none;
   margin-top: 3px;

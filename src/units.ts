@@ -15,8 +15,10 @@ export const UNITS_SCRIPT = `<script>
     return [Number((n / size).toPrecision(digits)).toLocaleString('en-US', { maximumFractionDigits: 3 }), name];
   };
   const kept = new WeakMap();
-  const convert = () => {
-    for (const unit of document.querySelectorAll('main .unit')) {
+  // Only the parts of the page that changed: the full table has thousands of figures.
+  const within = (root, selector) => [...(root.matches(selector) ? [root] : []), ...root.querySelectorAll(selector)];
+  const convert = (root) => {
+    for (const unit of within(root, 'main .unit')) {
       const number = unit.previousSibling;
       if (number?.nodeType !== 3) continue;
       const was = kept.get(unit) ?? { number: number.data, unit: unit.textContent };
@@ -27,7 +29,8 @@ export const UNITS_SCRIPT = `<script>
       if (number.data !== found[1] + value) number.data = found[1] + value;
       if (unit.textContent !== name) unit.textContent = name;
     }
-    for (const host of document.querySelectorAll(TEXT)) {
+    const inside = root.closest(TEXT);
+    for (const host of inside ? [root] : within(root, TEXT)) {
       const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
       for (let node = walk.nextNode(); node; node = walk.nextNode()) {
         if (node.parentElement.closest('.unit')) continue;
@@ -43,12 +46,26 @@ export const UNITS_SCRIPT = `<script>
     }
   };
   let frame = 0;
-  const later = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; watch.disconnect(); convert(); observe(); }); };
+  const changed = new Set();
+  const later = (records) => {
+    for (const { type, target, addedNodes } of records)
+      for (const node of type === 'childList' ? addedNodes : [target]) {
+        const element = node.nodeType === 1 ? node : node.parentElement;
+        if (element) changed.add(element);
+      }
+    if (changed.size && !frame) frame = requestAnimationFrame(() => {
+      frame = 0;
+      watch.disconnect();
+      for (const element of changed) if (element.isConnected) convert(element);
+      changed.clear();
+      observe();
+    });
+  };
   const watch = new MutationObserver(later);
   const observe = () => { if (zh) watch.observe(document.body, { childList: true, subtree: true, characterData: true }); };
   document.addEventListener('DOMContentLoaded', () => {
     for (const button of document.querySelectorAll('[data-units-toggle]')) button.hidden = false;
-    if (zh) convert();
+    if (zh) convert(document.body);
     observe();
   });
   document.addEventListener('click', (event) => {
@@ -57,7 +74,8 @@ export const UNITS_SCRIPT = `<script>
     root.dataset.units = zh ? 'zh' : 'en';
     try { if (zh) localStorage.setItem('units', 'zh'); else localStorage.removeItem('units'); } catch {}
     watch.disconnect();
-    convert();
+    changed.clear();
+    convert(document.body);
     observe();
   });
 })();

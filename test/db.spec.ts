@@ -75,10 +75,10 @@ describe.skipIf(!url)('with a database', () => {
 
   it('tells the public the same change and rank on every page, rounded only after comparing', async () => {
     const at = new Date('2026-10-20T00:00:00Z');
-    const site = async (domain: string, name: string, before: number, now: number, share: number) => {
-      for (const [month, visits] of [
-        ['202608', before],
-        ['202609', now],
+    const site = async (domain: string, name: string, before: number, now: number, share: number, search = [0.4, 0.4]) => {
+      for (const [month, visits, fromSearch] of [
+        ['202608', before, search[0]],
+        ['202609', now, search[1]],
       ] as const) {
         await pool.query('INSERT INTO traffic_months (domain, month, visits, first_seen_at, fetched_at) VALUES (?, ?, ?, ?, ?)', [
           domain,
@@ -90,7 +90,7 @@ describe.skipIf(!url)('with a database', () => {
         await pool.query('INSERT INTO traffic_profiles (domain, month, profile, first_seen_at, fetched_at) VALUES (?, ?, ?, ?, ?)', [
           domain,
           month,
-          JSON.stringify({ month, countries: [{ code: 'TW', share }], channels: { SearchOrganic: 0.4 } }),
+          JSON.stringify({ month, countries: [{ code: 'TW', share }], channels: { SearchOrganic: fromSearch } }),
           at,
           at,
         ]);
@@ -105,7 +105,7 @@ describe.skipIf(!url)('with a database', () => {
       await pool.query("INSERT INTO watches (requester, domain, kind, requested_at) VALUES ('manual', ?, 'watch', ?)", [domain, at]);
     };
     // 14.44m → 14.73m is +2.0%; rounded first it would read 14m → 15m, +7.1%.
-    await site('haifeng.com.tw', '海風', 14_440_000, 14_730_000, 0.96);
+    await site('haifeng.com.tw', '海風', 14_440_000, 14_730_000, 0.96, [0.4449, 0.4551]);
     await site('daoyu.com.tw', '島嶼', 10_000_000, 9_000_000, 0.9);
     const server = app();
     const history = (await server.inject('/api/v1/history?month=202609&from=202608')).json();
@@ -114,6 +114,15 @@ describe.skipIf(!url)('with a database', () => {
     const table = load((await server.inject('/table/?month=202609&from=202608')).body);
     expect(table('#ranking tbody tr').first().text()).toContain('▲2%');
     expect(table('.results-line').text()).toContain('2 個網站');
+    // The site's own page: visits +2.0%, search 44.49% → 45.51% is one share point, in the summary and in the source's row.
+    const own = load((await server.inject('/site/haifeng.com.tw/')).body);
+    expect(own('.hero-change .delta').text()).toBe('▲2%');
+    expect(own('.site-stats .shift').first().text()).toBe('▲1 個百分點');
+    expect(own('.share-row .shift').first().text()).toBe('▲1 個百分點');
+    expect(own('.hero-facts dd').first().text()).toBe('約 14m');
+    // Tag totals keep their meaning when a tag is excluded; what each choice would list is beside them.
+    const excluding = (await server.inject('/api/v1/history?month=202609&from=202608&exclude=新聞')).json();
+    expect(excluding.filterTopics).toEqual([{ topic: '新聞', sites: 2 }]);
     // The header's search opens an exact match and lists the rest.
     const exact = await server.inject(`/search/?q=${encodeURIComponent('海風')}`);
     expect([exact.statusCode, exact.headers.location]).toEqual([303, '/site/haifeng.com.tw/']);

@@ -210,11 +210,23 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await page.locator('#topic-strip').evaluate((strip) => strip.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
         lastSelectedBottom,
       );
+      // The first ranking failing leaves nothing "below" to speak of: say it could not load, and load it on request.
+      let requests = 0;
+      await page.route('**/api/v1/history**', (route) =>
+        ++requests === 2 ? route.fulfill({ status: 503, body: '' }) : route.fulfill({ json: data }),
+      );
+      await page.goto('about:blank');
+      await page.goto(address);
+      await page.locator('#retry').waitFor();
+      expect(await page.locator('#sections').innerText()).toContain('暫時無法取得流量資料');
+      expect(await page.locator('.report-main').innerText()).not.toContain('下方仍是上一次的結果');
+      await page.locator('#retry').click();
+      await page.waitForSelector('.ranking-table tbody tr:nth-child(3)');
       expect(errors).toEqual([]);
     } finally {
       await browser.close();
       await app.close();
     }
   },
-  20000,
+  25000,
 );

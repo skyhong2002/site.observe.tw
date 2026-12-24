@@ -440,6 +440,7 @@ function renderChips(topics, sources) {
   arrangeTopicChips();
 }
 let renderVersion = 0;
+let drawn = false;
 async function render() {
   const version = ++renderVersion;
   if (limitedTraffic) {
@@ -450,14 +451,17 @@ async function render() {
       const data = await response.json();
       if (version !== renderVersion) return;
       state.data = data;
-    } catch {
+    } catch (error) {
       if (version !== renderVersion) return;
+      // Nothing is on screen yet, so loadData says the page could not load.
+      if (!drawn) throw error;
       // Keep the last ranking on screen, but never let it pass for the new selection.
       document.getElementById('result-count').innerHTML = '<span class="down">沒有更新成功，下方仍是上一次的結果。</span> <button type="button" class="quiet" id="again">再試一次</button>';
       document.getElementById('again').addEventListener('click', render);
       return;
     }
   }
+  drawn = true;
   fillSelects();
   const all = rowsFor(null);
   const counts = new Map();
@@ -465,7 +469,7 @@ async function render() {
   for (const r of all) for (const t of r.topics) counts.set(t, (counts.get(t) || 0) + (r.topics.some((x) => x !== t && state.exclude.includes(x)) ? 0 : 1));
   if (limitedTraffic) {
     counts.clear();
-    for (const item of state.data.filterTopics || []) counts.set(item.topic, item.sites);
+    for (const item of state.data.filterCounts || state.data.filterTopics || []) counts.set(item.topic, item.sites);
   }
   for (const tag of [...state.active, ...state.exclude]) if (!counts.has(tag)) counts.set(tag, 0);
   const topics = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a));

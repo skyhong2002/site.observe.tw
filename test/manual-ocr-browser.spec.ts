@@ -19,13 +19,13 @@ async function run(check: (page: Page, context: BrowserContext, nonGet: string[]
   const app = Fastify();
   registerManualOcr(app);
   app.get('/style.css', async (_, reply) => reply.type('text/css').send(STYLE));
-  app.get<{ Querystring: { month?: string } }>('/site/s3.com.tw/manual/', async (request, reply) =>
+  app.get<{ Querystring: { month?: string; error?: string } }>('/site/s3.com.tw/manual/', async (request, reply) =>
     reply
       .type('text/html')
       .send(
         manualPage(
           { domain: 's3.com.tw', name: '小三美日' },
-          { months: [], choices: ['202610', '202609'], free: [], selectedMonth: request.query.month },
+          { months: [], choices: ['202610', '202609'], free: [], selectedMonth: request.query.month, error: request.query.error },
         ),
       ),
   );
@@ -336,3 +336,13 @@ it.skipIf(!available)(
   },
   120000,
 );
+
+it.skipIf(!available)('takes a refused save’s message away with the month it was about', async () => {
+  await run(async (page) => {
+    await page.goto(page.url() + '?month=202610&error=%E9%80%A0%E8%A8%AA%E9%87%8F');
+    const message = page.locator('#manual-error');
+    expect(await message.isVisible()).toBe(true);
+    await page.locator('#manual-month').selectOption('202609');
+    expect(await message.isVisible()).toBe(false);
+  });
+});

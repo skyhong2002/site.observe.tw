@@ -1,3 +1,4 @@
+import type { RowDataPacket } from 'mysql2/promise';
 import { type Pool, rows } from './db.ts';
 import { EditError } from './metadata.ts';
 import { html, layout, notice, siteTabs, twDate } from './pages.ts';
@@ -13,6 +14,8 @@ export interface ManualTech {
   source: 'manual';
   version: 'unknown';
 }
+/** The driver returns a JSON column parsed or as text, by the server. */
+const savedProducts = (value: string | string[]): string[] => (typeof value === 'string' ? JSON.parse(value) : value);
 export async function loadManualTech(pool: Pool, domains?: string[]) {
   if (domains && !domains.length) return new Map<string, ManualTech[]>();
   const records = await rows<{ domain: string; products: string | string[]; source_url: string; observed_at: Date }>(
@@ -23,7 +26,7 @@ export async function loadManualTech(pool: Pool, domains?: string[]) {
   return new Map(
     records.map((r) => [
       r.domain,
-      (typeof r.products === 'string' ? (JSON.parse(r.products) as string[]) : r.products).flatMap((id) => {
+      savedProducts(r.products).flatMap((id) => {
         const product = PRODUCTS.get(id);
         return product
           ? [
@@ -75,9 +78,15 @@ export async function saveManualTech(pool: Pool, domain: string, by: string, bod
   const conn = await pool.getConnection();
   try {
     await conn.beginTransaction();
+    // A deletion is logged with what it removed.
+    let logged = products;
+    if (remove) {
+      const [saved] = await conn.query<RowDataPacket[]>('SELECT products FROM tech_manual WHERE domain = ? FOR UPDATE', [domain]);
+      logged = saved.length ? savedProducts(saved[0].products) : [];
+    }
     await conn.query(
       'INSERT INTO tech_manual_log (domain, editor, action, products, source_url, observed_at, changed_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [domain, by, remove ? 'delete' : 'save', JSON.stringify(products), source || null, remove ? null : observed, now],
+      [domain, by, remove ? 'delete' : 'save', JSON.stringify(logged), source || null, remove ? null : observed, now],
     );
     if (remove) await conn.query('DELETE FROM tech_manual WHERE domain = ?', [domain]);
     else
