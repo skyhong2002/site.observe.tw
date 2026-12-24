@@ -8,6 +8,34 @@ import { decodePanel, PANEL_AGENT } from '../src/panel-wire.ts';
 import { fetchContributorJob } from '../tools/contributor-fetch.ts';
 import { requestPanel } from '../tools/panel-client.ts';
 
+it.each(['before permit', 'after permit'])('ends a stalled panel request %s when the socket times out', async (stage) => {
+  const path = await mkdtemp(join(tmpdir(), 'panel-'));
+  const socketPath = join(path, 'panel.sock');
+  const server = createServer();
+  const permit = vi.fn(async () => new Date(Date.now() + 5000).toISOString());
+  const job = { domain: 'xv50:a.tw', requestId: '42', requiresPermit: true, expiresAt: new Date(Date.now() + 45000).toISOString() };
+  try {
+    server.listen(socketPath);
+    await once(server, 'listening');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const connected = once(server, 'connection');
+    const result = expect(requestPanel(socketPath, job, permit)).rejects.toThrow('Missing panel response');
+    const [peer] = await connected;
+    await once(peer, 'data');
+    if (stage === 'after permit') {
+      peer.write('ready\n');
+      await once(peer, 'data');
+    }
+    await vi.advanceTimersByTimeAsync(48_000);
+    await result;
+    expect(permit).toHaveBeenCalledTimes(stage === 'after permit' ? 1 : 0);
+  } finally {
+    vi.useRealTimers();
+    server.close();
+    await rm(path, { recursive: true, force: true });
+  }
+});
+
 it.each(['xvfb:', 'xv01:', 'xv56:'])('journals one %s refusal without fallback', async (tag) => {
   const path = await mkdtemp(join(tmpdir(), 'panel-'));
   const socketPath = join(path, 'panel.sock');
