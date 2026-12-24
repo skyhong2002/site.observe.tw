@@ -107,7 +107,8 @@ it('shows the full watch totals, labels the public subset and safely lists skipp
   expect($('#source-watches .watch-brief.late')).toHaveLength(2);
   expect($('#source-watches').text()).not.toContain('已更新');
   expect($('#list [href*="unupdated"]').attr('href')).toBe('/status/collection/?unupdated=1');
-  expect($('.watch-scope').first().text()).toContain('公開頁顯示前 30 個');
+  expect($('.watch-scope').first().text()).toContain('只能搜尋前 30 站');
+  expect($('.manage-count').first().text()).toBe('前 30 站，共 48 站');
   expect($('.watch-skipped li').text()).toBe('bad <img>');
   expect($('.watch-skipped img')).toHaveLength(0);
   expect($('.flash.is-warn')).toHaveLength(1);
