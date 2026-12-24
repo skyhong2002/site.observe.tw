@@ -92,6 +92,25 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await why.isVisible()).toBe(true);
       await tab.locator('h1').click();
       expect(await why.isVisible()).toBe(false);
+      // In a phone's list the figure keeps one line and its neighbours' left edge, at the narrowest width too.
+      for (const width of [390, 320]) {
+        await tab.setViewportSize({ width, height: 844 });
+        const lines = await estimate.evaluate((button) => {
+          const range = button.ownerDocument.createRange();
+          range.selectNodeContents(button);
+          const boxes = [...range.getClientRects()].filter((box) => box.width > 1);
+          const figure = button.closest('tr')!.cells[2].getBoundingClientRect();
+          const own = button.closest('td')!.getBoundingClientRect();
+          return {
+            spread: Math.max(...boxes.map((b) => b.bottom)) - Math.min(...boxes.map((b) => b.bottom)),
+            inset: boxes[0].left - own.left,
+            right: boxes.at(-1)!.right <= figure.left,
+          };
+        });
+        expect(lines.spread).toBeLessThan(8);
+        expect(lines.inset).toBeLessThan(2);
+        expect(lines.right).toBe(true);
+      }
       expect(errors).toEqual([]);
     } finally {
       await browser?.close();

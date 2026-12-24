@@ -1,6 +1,6 @@
 import { type Pool, rows } from './db.ts';
 import { EditError } from './metadata.ts';
-import { html, layout, notice, twDate } from './pages.ts';
+import { html, layout, notice, siteTabs, twDate } from './pages.ts';
 import { publicDomain } from './similarweb.ts';
 import { PRODUCTS, type TechCategory } from './tech.ts';
 
@@ -94,14 +94,15 @@ export async function saveManualTech(pool: Pool, domain: string, by: string, bod
   }
 }
 /** `draft` is a refused form, shown again as it was sent. */
-export function manualTechPage(domain: string, records: ManualTech[], error = '', draft: Record<string, unknown> = {}) {
+export function manualTechPage(domain: string, records: ManualTech[], error = '', draft: Record<string, unknown> = {}, name = domain) {
   const first = records[0];
   const typed = (key: string, saved: string) => (typeof draft[key] === 'string' ? (draft[key] as string).slice(0, 8000) : saved);
   return layout(
     `${domain} 技術補登`,
     {
       title: '人工確認網站技術',
-      breadcrumbs: [['網站技術', '/tech/'], [domain, `/tech/${domain}/`], ['人工確認']],
+      breadcrumbs: [['流量排行', '/'], [name, `/site/${domain}/`], ['網站技術', `/tech/${domain}/`], ['人工確認']],
+      tabs: siteTabs(domain, 'tech'),
       dek: `為 ${html(domain)} 記錄有公開佐證的技術，與首頁自動掃描分開保存。`,
       actions: `<a href="/tech/${html(domain)}/">返回技術資料</a>`,
     },
@@ -172,6 +173,6 @@ ${first ? `<form class="tech-delete" method="post" onsubmit="return confirm('刪
  sync();
 })();
 </script>`,
-    { nav: 'tech', method: '<p>人工確認只記錄有公開佐證的技術與觀察日期。自動掃描結果、版本及信心分開顯示。</p>' },
+    { nav: 'table', method: '<p>人工確認只記錄有公開佐證的技術與觀察日期。自動掃描結果、版本及信心分開顯示。</p>' },
   );
 }

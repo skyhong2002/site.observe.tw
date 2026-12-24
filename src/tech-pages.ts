@@ -213,7 +213,7 @@ export function techPage(o: TechOverview, view?: unknown) {
   const showMail = !chosen && !f.category && o.sites.some((site) => site.dnsMail?.providers.length);
   const mailCell = (site: TechSite) => {
     const names = mailNames(site.dnsMail);
-    return showMail ? sortCell('l wide more', names, names ? `MX 指向 ${html(names)}` : '') : '';
+    return showMail ? sortCell('l wide more', names, names ? `MX 指向 ${html(names)}` : '<span class="unknown">—</span>') : '';
   };
   const siteRows = o.sites
     .map((s) => {
@@ -230,9 +230,9 @@ export function techPage(o: TechOverview, view?: unknown) {
       const extra = detections.length > 2 ? `<span class="tech-rest">+${detections.length - 2}</span>` : '';
       const lead = siteCell(s.domain, s.name, '', true).replace(` href="/site/${html(s.domain)}/"`, ` href="/tech/${html(s.domain)}/"`);
       return `<tr>${lead}
-        <td class="l wide bare more tech-tools"><span class="tags">${s.manual.length ? '<span class="muted">含人工確認</span>' : ''}${chips}${extra}</span></td>
+        <td class="l wide bare more tech-tools"><span class="tags">${s.manual.length ? '<span class="muted">含人工確認</span>' : ''}${chips || (s.manual.length ? '' : `<span class="unknown">${s.observedAt ? '未辨識' : '尚無結果'}</span>`)}${extra}</span></td>
         <td class="l bare compact-state"><span class="tech-state ${s.status ?? 'unchecked'}">${s.status ? STATUS_LABEL[s.status] : '尚未檢查'}</span></td>
-        ${sortCell('l wide more', s.observedAt ?? '', s.observedAt ? twDate(s.observedAt) : '')}${mailCell(s)}</tr>`;
+        ${sortCell('l wide more', s.observedAt ?? '', s.observedAt ? twDate(s.observedAt) : '<span class="unknown">—</span>')}${mailCell(s)}</tr>`;
     })
     .join('');
   const browseLink = (() => {

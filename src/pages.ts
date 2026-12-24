@@ -101,9 +101,11 @@ export const taiwanVisitsCell = (s: {
 };
 /** A visits cell, sorted by the number rather than its text. */
 const volCell = (millions: number | null, empty = '') => sortCell('num', millions, vol(millions) || empty);
+/** 2026/12/07: every date two digits, so columns line up and read alike. */
+const FULL_DATE = { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' } as const;
 export const tw = (iso: string | null) =>
-  iso ? new Date(iso).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false, dateStyle: 'short', timeStyle: 'short' }) : '';
-export const twDate = (iso: string) => new Date(iso).toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei' });
+  iso ? new Date(iso).toLocaleString('zh-TW', { ...FULL_DATE, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }) : '';
+export const twDate = (iso: string) => new Date(iso).toLocaleDateString('zh-TW', FULL_DATE);
 
 export type Nav = 'report' | 'table' | 'collection' | 'topics' | 'tech' | 'status' | 'watch' | 'discover' | 'sites' | null;
 /** The header holds the main pages; the ranking's two views are tabs above its title (sectionTabs). */
@@ -577,7 +579,7 @@ const visitsSourceCell = (source: string | null | undefined) =>
       ? '<td class="l more">社群</td>'
       : source === 'manual'
         ? sortCell('l more', 2, '<span class="tag" title="Similarweb 免費資料沒有估算，用從 Similarweb 平台手動補登的數字">人工</span>')
-        : sortCell('l', 0, '');
+        : sortCell('l more', 0, '<span class="muted">Similarweb</span>');
 
 /** The site's logo and name; `stacked` puts the domain under the name instead of beside it. */
 export const siteCell = (domain: string, name: string, extra = '', stacked = false) => {
@@ -2097,7 +2099,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     .join('');
   const requests = `<section class="status-recent" aria-labelledby="requests-heading"><header class="status-heading"><h2 id="requests-heading">最近 Similarweb 請求 <small>最新在前 · 最多 12 筆</small></h2></header>${counts}
     ${table('<th class="l">網域</th><th class="l" aria-sort="descending" data-short="送出／預留">送出／預留時間 ↓</th><th class="l">執行節點</th><th class="l">結果</th><th class="l">流量 / 組成月份</th><th class="l">診斷</th>', requestRows, emptyState('尚無請求或預留紀錄', '排程檢查不代表已向 Similarweb 送出請求。', '<a class="button" href="/watch/">查看追蹤名單</a>'), 6, 'status-requests', { sortable: false, className: 'status-table compact-list' })}
-    <p class="status-caption">列出主站與社群節點的自動資料請求；人工補登見<a href="${collectionHref}">月份收集</a>。預留不代表已收到回應，HTTP 200 仍可能因額度訊息被拒絕。</p></section>`;
+    <p class="status-caption">列出主站與社群節點的自動資料請求；人工補登見<a href="${collectionHref}">逐站資料</a>。預留不代表已收到回應，HTTP 200 仍可能因額度訊息被拒絕。</p></section>`;
   const others = `<section class="status-other" aria-labelledby="other-heading"><header class="status-heading"><h2 id="other-heading">其他資料來源</h2><span class="status-caption">各自排程，不使用 Similarweb 額度</span></header>${table(
     '<th class="l">來源</th><th class="l">最近活動</th><th class="l">頻率</th>',
     `<tr><td class="l wide bare"><a href="/tech/">${icon('layers')}網站技術掃描</a></td><td class="l">24h ${activity.websiteTechnology.last24hAutomaticDomainScans} 站次 · ${time(activity.websiteTechnology.lastRunAt)}</td><td class="l">每 ${activity.websiteTechnology.intervalHours} 小時一批</td></tr>
@@ -2366,8 +2368,8 @@ ${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` 
     ? `<div class="manage-list-head">
     <a class="manage-action" href="/status/collection/?unupdated=1">查看全部尚未更新的網站 →</a>
     ${tableSearch(id, '搜尋名稱或網域')}</div>
-    ${total > rows.length ? `<p class="watch-scope">公開頁顯示前 ${rows.length} 個，僅搜尋這些網站。</p>` : ''}
-    <p role="status" class="manage-count" data-table-count="${id}" data-total="${rows.length}">${rows.length} 個網站</p>
+    ${total > rows.length ? `<p class="watch-scope">這裡只能搜尋前 ${rows.length} 站；要找其他網站，請用頁首的搜尋。</p>` : ''}
+    <p role="status" class="manage-count" data-table-count="${id}" data-total="${rows.length}">${total > rows.length ? `前 ${rows.length} 站，共 ${total} 站` : `${rows.length} 個網站`}</p>
     ${unitLine()}${table(head, rows.map(rowHtml).join(''), '', 6 + Number(showAddedBy) + Number(removable), id, { className: 'watch-table compact-list', order: '加入時間新到舊' })}`
     : list
       ? emptyState('這份名單目前是空的', '這項服務還沒有提供追蹤網域。', '<a class="button" href="/watch/">查看手動追蹤</a>')

@@ -514,7 +514,7 @@ function renderResults(scoped = scopedRows()) {
     document.getElementById('coverage-summary').textContent = collecting ? '資料收集中' : '收集進度';
     document.getElementById('coverage-detail').innerHTML = `${monthLabel(state.to)} 已取得 ${coverage.withVisits.toLocaleString('zh-TW')} / ${coverage.tracked.toLocaleString('zh-TW')} 個追蹤網站資料，欄位完整 ${coverage.complete.toLocaleString('zh-TW')} 個（${(ratio * 100).toFixed(1)}%）。排行依已收錄的資料計算，未收錄不代表零流量。<a href="/status/collection/?month=${state.to}">查看收集進度</a>`;
     const stamp = document.getElementById('generated');
-    stamp.textContent = coverage.lastUpdatedAt ? `本月資料最後異動 ${new Date(coverage.lastUpdatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false })} · 台北時間` : '本月尚無資料異動時間';
+    stamp.textContent = coverage.lastUpdatedAt ? `本月資料最後異動 ${new Date(coverage.lastUpdatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })} · 台北時間` : '本月尚無資料異動時間';
   } else { coverageNote.hidden = true; document.getElementById('generated').textContent = '本月尚無資料異動時間'; }
   document.getElementById('result-count').textContent = `${activeKey() ? `${activeKey()}・` : ''}${query ? `${(limitedTraffic ? state.data.total ?? rows.length : rows.length).toLocaleString('zh-TW')} 個搜尋結果` : limitedTraffic && state.data.total > rows.length ? `前 ${rows.length} 站，共 ${state.data.total.toLocaleString('zh-TW')} 站` : `已收錄 ${rows.length.toLocaleString('zh-TW')} 個網站`}`;
   renderHighlights(query ? [] : rows);

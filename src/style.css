@@ -1610,6 +1610,10 @@ button.estimate,
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }
+button.estimate,
+td.num .unit {
+  white-space: nowrap;
+}
 button.estimate:hover {
   color: var(--accent);
 }
@@ -5386,8 +5390,28 @@ th a .arrow {
     padding: 0;
     font-size: clamp(12px, 3.6vw, 14px);
   }
-  .js button.estimate {
+  /* A figure that opens its reason stays a figure: one line, in line with the others. */
+  .js .stack td button.estimate:not(.site-name) {
     min-height: 28px;
+    margin-block: -4px;
     padding: 0;
+    font-size: inherit;
+  }
+}
+
+/* Actions and disclosures people reach for stay easy to hit. */
+.page-actions a,
+.status-heading a,
+.manage-filter > a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+}
+main summary {
+  min-height: 24px;
+}
+@media (max-width: 640px) {
+  .page-actions a {
+    min-height: 36px;
   }
 }

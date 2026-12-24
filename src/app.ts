@@ -969,7 +969,17 @@ export function buildApp(
     if (!(await requireEditor(request, reply, request.url))) return reply;
     const domain = publicDomain(request.params.domain);
     if (!domain || !(await knownTechDomains(pool)).includes(domain)) return reply.code(404).send({ error: 'unknown_domain' });
-    return reply.type('text/html').send(manualTechPage(domain, (await loadManualTech(pool, [domain])).get(domain) ?? []));
+    return reply
+      .type('text/html')
+      .send(
+        manualTechPage(
+          domain,
+          (await loadManualTech(pool, [domain])).get(domain) ?? [],
+          '',
+          {},
+          (await tagContext()).sites.get(domain)?.name,
+        ),
+      );
   });
   app.post<{ Params: { domain: string }; Body: Record<string, unknown> }>('/tech/:domain/manual/', async (request, reply) => {
     const editor = await requireEditor(request, reply, request.url);
@@ -985,7 +995,15 @@ export function buildApp(
       return reply
         .code(400)
         .type('text/html')
-        .send(manualTechPage(domain, (await loadManualTech(pool, [domain])).get(domain) ?? [], error.message, request.body));
+        .send(
+          manualTechPage(
+            domain,
+            (await loadManualTech(pool, [domain])).get(domain) ?? [],
+            error.message,
+            request.body,
+            (await tagContext()).sites.get(domain)?.name,
+          ),
+        );
     }
   });
   app.post<{ Params: { domain: string } }>('/tech/:domain/check', async (request, reply) => {
