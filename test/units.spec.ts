@@ -70,11 +70,15 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await names()).toEqual(['c.tw', 'a.tw', 'b.tw', 'd.tw']);
       await tab.reload();
       expect(await figures()).toEqual(chinese);
-      // Figures drawn later follow the reader's choice too.
+      // Figures drawn later follow the reader's choice too, and only they are read again: the full table has thousands.
+      await tab.evaluate(
+        'window.searched = []; const all = Element.prototype.querySelectorAll; Element.prototype.querySelectorAll = function (s) { window.searched.push(this.tagName); return all.call(this, s); }',
+      );
       await tab.evaluate(
         "document.querySelector('#units tbody').insertAdjacentHTML('beforeend', '<tr><td></td><td></td><td>2.5<span class=\"unit\">m</span></td></tr>')",
       );
       await tab.waitForFunction("document.querySelector('#units tbody tr:last-child').textContent === '250萬'");
+      expect(await tab.evaluate('[...new Set(window.searched)]')).toEqual(['TR']);
       await tab.getByRole('button', { name: '改用 k、m、b' }).click();
       expect((await figures()).slice(0, 4)).toEqual(english);
       expect(await tab.locator('.figure-text').innerText()).toBe('上月 45.00m，見 v1.5m-beta');

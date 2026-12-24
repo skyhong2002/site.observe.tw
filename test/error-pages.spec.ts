@@ -33,7 +33,9 @@ it('answers refusals with a page in a browser and with the same JSON to programs
 });
 
 it('still explains itself to a signed-in reader and to a health check when the database is down', async () => {
+  let lookups = 0;
   const down = async () => {
+    if (lookups-- > 0) return [[]];
     throw Error('db down');
   };
   const app = buildApp({ query: down, execute: down, getConnection: down } as unknown as Pool, {
@@ -46,6 +48,12 @@ it('still explains itself to a signed-in reader and to a health check when the d
     expect(load(page.body)('h1')).toHaveLength(1);
     expect(page.body).not.toContain('db down');
     expect(page.body).not.toContain('<!--who-->');
+    // The database may go away after the request began: signed in at first, unknown when the page is dressed.
+    lookups = 1;
+    const lost = await app.inject({ url: '/nope', headers: { ...browser, cookie: 'site_session=reader' } });
+    expect(lost.statusCode).toBe(404);
+    expect(load(lost.body)('h1').text()).toBe('找不到這個頁面');
+    expect(lost.body).not.toContain('db down');
     const ready = await app.inject({ url: '/readyz', headers: browser });
     expect(ready.statusCode).toBe(503);
     expect(ready.json()).toHaveProperty('problems');

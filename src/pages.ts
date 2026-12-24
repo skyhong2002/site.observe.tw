@@ -1184,11 +1184,12 @@ const duration = (seconds: number) => {
   return s < 60 ? `${s} 秒` : `${Math.floor(s / 60)} 分 ${String(s % 60).padStart(2, '0')} 秒`;
 };
 /** One row per share: name and what it means, a bar, the percentage and, given visits, the visits it stands for. */
-const shareRows = (items: Array<{ label: string; hint?: string; share: number }>, visits: number | null) =>
+/** `count`: visits already worked out for one row; the others are the share of all visits. */
+const shareRows = (items: Array<{ label: string; hint?: string; share: number; count?: number | null }>, visits: number | null) =>
   `<ul class="share-list">${items
     .map(
       (i) =>
-        `<li${i.share ? '' : ' class="zero"'}><span class="share-name">${displayHtml(i.label)}${i.hint ? `<small>${html(i.hint)}</small>` : ''}</span><span class="share-bar" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, i.share * 100)).toFixed(1)}%"></i></span><b>${pct(i.share, i.share && i.share < 0.0095 ? 2 : 1)}</b>${visits === null ? '' : `<small class="share-visits">${i.share ? `約 ${volText(visits * i.share)}` : ''}</small>`}</li>`,
+        `<li${i.share ? '' : ' class="zero"'}><span class="share-name">${displayHtml(i.label)}${i.hint ? `<small>${html(i.hint)}</small>` : ''}</span><span class="share-bar" aria-hidden="true"><i style="width:${Math.max(0, Math.min(100, i.share * 100)).toFixed(1)}%"></i></span><b>${pct(i.share, i.share && i.share < 0.0095 ? 2 : 1)}</b>${visits === null ? '' : `<small class="share-visits">${i.share ? `約 ${volText(i.count ?? visits * i.share)}` : ''}</small>`}</li>`,
     )
     .join('')}</ul>`;
 
@@ -1223,7 +1224,12 @@ export function similarwebSection(
   const history = site.profiles?.length ? site.profiles : [p];
   const countryTotal = p.countries.reduce((a, c) => a + c.share, 0);
   const countries = [
-    ...p.countries.map((c) => ({ label: regionName(c.code), share: c.share })),
+    ...p.countries.map((c) => ({
+      label: regionName(c.code),
+      share: c.share,
+      // The same figure as at the top of the page, when it is the same month's.
+      count: c.code === 'TW' && site.figures?.month === p.month && month?.taiwanShare === c.share ? site.figures.taiwanVisits : null,
+    })),
     ...(!limitedTraffic() && !p.source && countryTotal < 0.999 ? [{ label: '其他國家', share: 1 - countryTotal }] : []),
   ];
   const tracked = site.trackedSimilar ? new Set(site.trackedSimilar) : null;
@@ -1516,6 +1522,8 @@ export function desktopChannelsSection(profiles: TrafficProfile[]) {
 }
 
 export interface SiteFigures {
+  /** The newest month with visits, which growth and taiwanVisits are about. */
+  month: string | null;
   growth: number | null;
   taiwanVisits: number | null;
   /** Each share's change from the month before, in share points. */
@@ -1538,6 +1546,7 @@ export function siteFigures(site: Pick<SitePage, 'months' | 'profiles'>): SiteFi
   };
   const [prev, last] = site.profiles.slice(-2).map((p) => p.channels);
   return {
+    month: latest?.month ?? null,
     growth: now !== null && base ? now / base - 1 : null,
     taiwanVisits: now !== null && latest?.taiwanShare != null ? now * latest.taiwanShare : null,
     shareChanges: { searchShare: shareChange('searchShare'), aiShare: shareChange('aiShare') },

@@ -231,7 +231,7 @@ export function buildApp(
     if (typeof payload !== 'string' || !payload.includes('<!--who-->')) return payload;
     // The page about a failure must not fail on the same database.
     const user = await editors.currentUser(request).catch((error) => {
-      if (reply.statusCode >= 500) return null;
+      if (reply.statusCode >= 400) return null;
       throw error;
     });
     if (user) reply.header('cache-control', 'private, no-store');

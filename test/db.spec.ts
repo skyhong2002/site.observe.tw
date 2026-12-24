@@ -75,7 +75,15 @@ describe.skipIf(!url)('with a database', () => {
 
   it('tells the public the same change and rank on every page, rounded only after comparing', async () => {
     const at = new Date('2026-10-20T00:00:00Z');
-    const site = async (domain: string, name: string, before: number, now: number, share: number, search = [0.4, 0.4]) => {
+    const site = async (
+      domain: string,
+      name: string,
+      before: number,
+      now: number,
+      share: number,
+      search = [0.4, 0.4],
+      topics = ['新聞'],
+    ) => {
       for (const [month, visits, fromSearch] of [
         ['202608', before, search[0]],
         ['202609', now, search[1]],
@@ -98,7 +106,7 @@ describe.skipIf(!url)('with a database', () => {
       await pool.query('INSERT INTO site_metadata (domain, name, topics, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)', [
         domain,
         name,
-        '["新聞"]',
+        JSON.stringify(topics),
         at,
         'editor@example.com',
       ]);
@@ -106,7 +114,7 @@ describe.skipIf(!url)('with a database', () => {
     };
     // 14.44m → 14.73m is +2.0%; rounded first it would read 14m → 15m, +7.1%.
     await site('haifeng.com.tw', '海風', 14_440_000, 14_730_000, 0.96, [0.4449, 0.4551]);
-    await site('daoyu.com.tw', '島嶼', 10_000_000, 9_000_000, 0.9);
+    await site('daoyu.com.tw', '島嶼', 11_000_000, 10_400_000, 0.946, undefined, ['新聞', '購物']);
     const server = app();
     const history = (await server.inject('/api/v1/history?month=202609&from=202608')).json();
     expect(history.total).toBe(2);
@@ -122,7 +130,18 @@ describe.skipIf(!url)('with a database', () => {
     expect(own('.hero-facts dd').first().text()).toBe('約 14m');
     // Tag totals keep their meaning when a tag is excluded; what each choice would list is beside them.
     const excluding = (await server.inject('/api/v1/history?month=202609&from=202608&exclude=新聞')).json();
-    expect(excluding.filterTopics).toEqual([{ topic: '新聞', sites: 2 }]);
+    expect(excluding.filterTopics).toEqual([
+      { topic: '新聞', sites: 2 },
+      { topic: '購物', sites: 1 },
+    ]);
+    expect(excluding.filterCounts).toEqual([
+      { topic: '新聞', sites: 2 },
+      { topic: '購物', sites: 0 },
+    ]);
+    // 10.4m × 94.6% is 9.8m wherever the page says it; from rounded figures it would be 9.5m.
+    const island = load((await server.inject('/site/daoyu.com.tw/')).body);
+    expect(island('.hero-facts dd').first().text()).toBe('約 9.8m');
+    expect(island('.composition .chart-box').eq(1).find('.share-visits').first().text()).toContain('9.8m');
     // The header's search opens an exact match and lists the rest.
     const exact = await server.inject(`/search/?q=${encodeURIComponent('海風')}`);
     expect([exact.statusCode, exact.headers.location]).toEqual([303, '/site/haifeng.com.tw/']);
