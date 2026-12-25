@@ -62,7 +62,7 @@ it('extracts only the requested site and all reported collection shares, includi
   });
 });
 
-it('requires all four valid metrics and matching monthly visits for a blank panel', () => {
+it('requires matching monthly visits without coercing absent engagement to zero', () => {
   const engagement = { Year: '2026', Month: '9', Visits: '12345', BounceRate: '0', PagePerVisit: '1.21', TimeOnSite: '0' };
   const response = { SiteName: 'example.org', Engagments: engagement, EstimatedMonthlyVisits: { '2026-09-01': 12345 } };
   const fallback = (patch: Record<string, unknown>) =>
@@ -72,10 +72,11 @@ it('requires all four valid metrics and matching monthly visits for a blank pane
   expect(fallback({ EstimatedMonthlyVisits: { '2026-09-01': 12345, '2026-09-01T00:00:00Z': 12345 } })).toBeUndefined();
   expect(fallback({ exceeded: true })).toBeUndefined();
   expect(fallback({ EstimatedMonthlyVisits: { '2026-08-01': 12345 } })).toBeUndefined();
+  for (const missing of [null, '', undefined, 'N/A']) {
+    expect(fallback({ Engagments: { ...engagement, BounceRate: missing } })).toEqual({ visits: 12345, pagesPerVisit: 1.21, timeOnSite: 0 });
+  }
   for (const change of [
     { Visits: '12346' },
-    { BounceRate: null },
-    { BounceRate: '' },
     { BounceRate: '1.2' },
     { PagePerVisit: 0 },
     { TimeOnSite: false },

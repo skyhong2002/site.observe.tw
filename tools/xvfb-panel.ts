@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { type BrowserContext, chromium, type Request } from 'playwright-core';
-import { parseDisplayedPanel } from '../src/extension-panel.js';
+import { parsePanelFields } from '../src/extension-panel.js';
 import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, PROFILE_IDS, parsePanelJob, validPanelMetrics } from '../src/panel-wire.ts';
 import { publicDomain, retryAfter, trafficProfile } from '../src/similarweb.ts';
 
@@ -29,6 +29,8 @@ export async function preparePanelTab(context: BrowserContext, target: string) {
 const decimal = (value: unknown) =>
   typeof value === 'number' || (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)) ? Number(value) : NaN;
 
+const optionalDecimal = (value: unknown) => (value == null || value === '' || value === 'N/A' ? undefined : decimal(value));
+
 function responseMetrics(data: Record<string, unknown>, month: string) {
   const e = data.Engagments as Record<string, unknown>;
   const visits = decimal(e.Visits);
@@ -46,9 +48,9 @@ function responseMetrics(data: Record<string, unknown>, month: string) {
     return;
   return validPanelMetrics({
     visits,
-    bounceRate: decimal(e.BounceRate),
-    pagesPerVisit: decimal(e.PagePerVisit),
-    timeOnSite: decimal(e.TimeOnSite),
+    bounceRate: optionalDecimal(e.BounceRate),
+    pagesPerVisit: optionalDecimal(e.PagePerVisit),
+    timeOnSite: optionalDecimal(e.TimeOnSite),
   });
 }
 
@@ -60,6 +62,24 @@ export function panelShares(data: Record<string, unknown>, domain: string, now =
   const { month, countries, channels } = profile;
   const fallback = responseMetrics(data, month);
   return { domain, month, countries, channels, ...(fallback ? { fallback } : {}) };
+}
+
+// Never turn a truncated promo or error into a confirmed empty result.
+export function panelText(text: string, domain: string) {
+  const head = text.split(/(?:^|\s)(?:Go to traffic and engagement|Top Keywords|Geography|Traffic Sources)(?=\s|$)/i)[0];
+  const normalized = text.normalize('NFKC').replace(/\s+/g, ' ');
+  // Only a validated summary can separate arbitrary keyword text from an actual quota notice.
+  if (/\b(?:limit reached|quota exceeded|weekly (?:usage )?limit)\b/i.test(normalized)) {
+    try {
+      if (!parsePanelFields(head, domain).payload.visits) return 'quota exceeded';
+    } catch {
+      return 'quota exceeded';
+    }
+  }
+  if ((head !== text || head.length > 4096) && /Visits Over Time No data available/i.test(normalized)) {
+    return (text.match(/Weekly usage:\s*\d+\s*\/\s*\d+/i)?.[0] ?? '') + ' Unrecognized panel';
+  }
+  return head.slice(0, 4096);
 }
 
 export async function openPanel(context: BrowserContext, domain: string, permit: () => Promise<string>): Promise<PanelReply> {
@@ -120,6 +140,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   await cdp.send('Extensions.triggerAction', { id, targetId: tab.targetId });
   const panelUrl = (url: URL) => url.href.split(/[?#]/)[0] === origin + '/panel/panel.html';
   let sawText = false;
+  let blocked = false;
   const samplePanel = async () => {
     const frame = page.frame({ url: panelUrl });
     if (!frame) return true;
@@ -129,22 +150,31 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
       .catch(() => null);
     if (text === null) return false;
     if (text.trim()) sawText = true;
-    result.summary = text.split(/Go to traffic and engagement|Top Keywords|Geography|Traffic Sources/i)[0].slice(0, 4096);
+    result.summary = panelText(text, domain);
+    if (result.summary === 'quota exceeded' || /\b(?:Oops|I agree|no data available)\b/i.test(text)) blocked = true;
     return true;
   };
   const until = Date.now() + 25000;
   while (Date.now() < until && !result.retryAt && ![401, 403, 429].includes(result.status ?? 0)) {
     await page.waitForTimeout(300);
     if (!(await samplePanel())) continue;
-    if (/Avg\. Visit Duration\s+\d\d:\d\d:\d\d|Oops!|I agree|limit reached|quota exceeded|no data/i.test(result.summary)) break;
+    if (/Avg\. Visit Duration\s+(?:\d\d:\d\d:\d\d|N\/A)|Oops!|I agree|limit reached|quota exceeded|no data/i.test(result.summary)) break;
   }
   if (result.status === 200 && !result.retryAt && shares) {
     const details = await Promise.race([shares, page.waitForTimeout(2000).then(() => undefined)]);
     // A consent or limit screen can arrive while the response body is resolving.
-    if (details?.fallback && !sawText && !(await samplePanel())) delete details.fallback;
+    if (details?.fallback && result.summary !== 'quota exceeded' && !(await samplePanel())) delete details.fallback;
     if (details && result.status === 200 && !result.retryAt) {
       // Never substitute over a consent, limit, error or conflicting visible panel.
-      if (sawText || !canRecover || matchingResponses !== 1) delete details.fallback;
+      if (blocked || !canRecover || matchingResponses !== 1) delete details.fallback;
+      if (sawText && details.fallback) {
+        try {
+          const panel = parsePanelFields(result.summary, domain);
+          if (panel.month !== details.month || Object.keys(panel.payload).length === 4) delete details.fallback;
+        } catch {
+          delete details.fallback;
+        }
+      }
       result.shares = details;
     }
   }
@@ -185,7 +215,7 @@ export async function withPanelProfile(
   const reply = await read(resolve(dir, next));
   if (reply.status !== 200 || reply.retryAt) return reply;
   try {
-    parseDisplayedPanel(reply.summary, domain);
+    if (!parsePanelFields(reply.summary, domain).payload.visits) return reply;
   } catch {
     return reply;
   }

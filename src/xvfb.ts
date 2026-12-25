@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createContributorPayload, saveContributorPayload, validateContributorPayload } from './contributor.ts';
 import { type JobResult, waitForContributor } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
-import { parseExtensionPanel } from './extension-panel.js';
+import { parsePanelFields } from './extension-panel.js';
 import {
   decodePanel,
   PANEL_MARKER_ERROR,
@@ -107,43 +107,53 @@ export async function remotePanel(pool: Pool, node: string, domain: string, send
   return { ...decodePanel(reply, result.sourceVersion), fetchedAt: reply.fetchedAt };
 }
 
-export async function collectPanel(
-  pool: Pool,
-  sendId: number,
-  domain: string,
-  month: string,
-  read: () => Promise<PanelReply & { fetchedAt?: string }>,
-  now: () => Date,
-  config: RunConfig,
-) {
-  if (publicDomain(domain) !== domain) throw Error('Invalid panel domain');
-  const { status, retryAt, summary, fetchedAt, shares } = await read();
-  const retry = retryAt ? new Date(retryAt) : null;
-  const usage = /Weekly usage:\s*(\d+)\s*\/\s*(\d+)/i.exec(summary);
-  const limited = /limit reached|quota exceeded|weekly (?:usage )?limit/i.test(summary) && !/Monthly Visits/i.test(summary);
-  const remaining = limited ? 0 : usage ? Math.max(0, Number(usage[2]) - Number(usage[1])) : null;
-  await pool.query('UPDATE sends SET http_status=?,response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?', [
-    status,
-    JSON.stringify({ panelRemaining: remaining, panelLimit: limited ? 1 : undefined }),
-    sendId,
-  ]);
-  if (status === 401 || status === 403 || status === 429 || retry) {
-    throw new TrafficFetchError(status === 401 || status === 403 ? status : 429, 'Similarweb panel refused', retry, status ?? 429);
-  }
-  // A local view limit isn't an upstream 429 and must not freeze other collectors.
-  if (remaining === 0 && !/Monthly Visits/i.test(summary)) throw Error('Panel weekly limit');
+// A rounded display estimate can differ from the response by half a display unit.
+function matchesVisits(raw: string, visits: number, exact: number) {
+  const scale = { K: 1e3, M: 1e6, B: 1e9 }[raw.slice(-1).toUpperCase()];
+  if (!scale) return visits === exact;
+  const decimals = raw.slice(0, -1).split('.')[1]?.length ?? 0;
+  return Math.abs(visits - exact) <= scale / (2 * 10 ** decimals);
+}
+
+export function panelSummary({ status, retryAt, summary, shares }: PanelReply, domain: string, month: string) {
+  if (retryAt || (status !== null && status !== 200)) throw Error('No successful Similarweb panel response');
+  // The extension may display a domain-specific empty state without a data request.
+  const text = summary.normalize('NFKC').trim().replace(/\s+/g, ' ');
+  const empty =
+    /^(?:Weekly usage: \d+\/\d+ )?(?:Sign up to get an extra \d+ per week )?([\p{L}\p{N}.-]+) (?:Similarweb platform )?Visits Over Time No data available(?: Get the full picture of your competitive landscape\. Get started with Similarweb Web Intelligence\. Try it now)?$/iu.exec(
+      text,
+    );
+  if (empty && publicDomain(empty[1]) === domain) return null;
   if (status !== 200) throw Error('No successful Similarweb panel response');
+  const fallback = shares?.domain === domain && shares.month === month ? validPanelMetrics(shares.fallback) : undefined;
+  if (!text && fallback) return { payload: fallback, source: 'response' };
+  const panel = parsePanelFields(summary, domain);
+  if (panel.month !== month) throw Error('面板月份為 ' + panel.month + '，請確認目標月份。');
+  const shown = panel.payload;
+  if (fallback && (!shown.visits || matchesVisits(panel.fields.visits!, shown.visits, fallback.visits))) {
+    // Never replace a displayed reading. Real zero values still count as present.
+    const payload = { ...fallback, ...shown };
+    if (Object.keys(payload).length > Object.keys(shown).length)
+      return { payload, source: Object.keys(shown).length ? 'mixed' : 'response' };
+  }
+  if (!shown.visits) return null;
+  return { payload: shown, source: 'display' };
+}
+
+export function panelObservation(reply: PanelReply & { fetchedAt?: string }, domain: string, month: string, observed: Date) {
+  const metrics = panelSummary(reply, domain, month);
+  if (!metrics) return null;
+  const { shares, fetchedAt } = reply;
   const matched = shares?.domain === domain && shares.month === month;
-  const fallback = !summary.trim() && matched ? validPanelMetrics(shares.fallback) : undefined;
-  const payload = fallback ?? parseExtensionPanel(summary, domain, month).payload;
-  const observed = now();
+  const { payload } = metrics;
+
   const observation = {
     sourceNode: PANEL_NODE,
     sourceVersion: 'xvfb-' + PANEL_VERSION,
     domain,
     targetMonth: month,
     fetchedAt: fetchedAt ?? observed.toISOString(),
-    responseStatus: status,
+    responseStatus: 200,
   };
   const validate = (data: typeof payload) =>
     validateContributorPayload(createContributorPayload({ ...observation, payload: data }), PANEL_NODE, observed);
@@ -158,7 +168,39 @@ export async function collectPanel(
     }
   }
   if (!checked.ok) throw Error('Invalid Similarweb panel observation');
-  await saveContributorPayload(pool, checked.payload, observed);
+  return { observation: checked.payload, source: metrics.source };
+}
+
+export async function collectPanel(
+  pool: Pool,
+  sendId: number,
+  domain: string,
+  month: string,
+  read: () => Promise<PanelReply & { fetchedAt?: string }>,
+  now: () => Date,
+  config: RunConfig,
+) {
+  if (publicDomain(domain) !== domain) throw Error('Invalid panel domain');
+  const reply = await read();
+  const { status, retryAt, summary } = reply;
+  const retry = retryAt ? new Date(retryAt) : null;
+  const usage = /Weekly usage:\s*(\d+)\s*\/\s*(\d+)/i.exec(summary);
+  const limited = /limit reached|quota exceeded|weekly (?:usage )?limit/i.test(summary) && !/Monthly Visits/i.test(summary);
+  const remaining = limited ? 0 : usage ? Math.max(0, Number(usage[2]) - Number(usage[1])) : null;
+  await pool.query('UPDATE sends SET http_status=?,response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?', [
+    status,
+    JSON.stringify({ panelRemaining: remaining, panelLimit: limited ? 1 : undefined }),
+    sendId,
+  ]);
+  if (status === 401 || status === 403 || status === 429 || retry) {
+    throw new TrafficFetchError(status === 401 || status === 403 ? status : 429, 'Similarweb panel refused', retry, status ?? 429);
+  }
+  // A local view limit isn't an upstream 429 and must not freeze other collectors.
+  if (limited || (remaining === 0 && !/Monthly Visits|Visits Over Time\s+No data available/i.test(summary)))
+    throw Error('Panel weekly limit');
+  const observed = now();
+  const result = panelObservation(reply, domain, month, observed);
+  if (result) await saveContributorPayload(pool, result.observation, observed);
   // Commit the send and its recovery credit together. An outbox replay must
   // neither double-count a probe nor override a later send or refusal.
   const conn = await pool.getConnection();
@@ -177,20 +219,26 @@ export async function collectPanel(
         'SELECT node_id FROM collector_backoff WHERE node_id=? AND updated_at<=? AND (last_refused_at IS NULL OR last_refused_at<=?) FOR UPDATE',
         [config.collectorNode, send.at, send.at],
       );
-      if (!newer.length && state.length) await finishRecovery(conn as unknown as Pool, config, send.at, true);
+      if (!newer.length && state.length) await finishRecovery(conn as unknown as Pool, config, send.at, !!result);
     }
-    await conn.query("UPDATE sends SET outcome='ok', response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?", [
-      JSON.stringify({
-        targetMonthSaved: true,
-        panelSummarySource: fallback ? 'response' : 'display',
-        panelFields: checked.payload.fields.length,
-        latestMonth: month,
-        latestProfileMonth: month,
-      }),
+    await conn.query('UPDATE sends SET outcome=?, response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?', [
+      result ? 'ok' : 'no-data',
+      JSON.stringify(
+        result
+          ? {
+              targetMonthSaved: true,
+              panelSummarySource: result.source,
+              panelFields: result.observation.fields.length,
+              latestMonth: month,
+              latestProfileMonth: month,
+            }
+          : { reason: 'no-data', targetMonthSaved: false },
+      ),
       sendId,
     ]);
     await conn.query('DELETE FROM collector_claims WHERE send_id=?', [sendId]);
     await conn.commit();
+    return !!result;
   } catch (e) {
     await conn.rollback();
     throw e;

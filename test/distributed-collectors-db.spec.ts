@@ -17,6 +17,7 @@ import { backoffState, finishRecovery, refuseProvider } from '../src/provider-ba
 import { loadCandidates, runConfig, runOnce } from '../src/scheduler.ts';
 import { TrafficFetchError, trafficChannels } from '../src/similarweb.ts';
 import { serviceStatus } from '../src/status.ts';
+import { panelText } from '../tools/xvfb-panel.ts';
 
 const url = process.env.SITE_TEST_DB_URL;
 const at = new Date('2026-11-20T00:00:00Z');
@@ -301,6 +302,74 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(await rows(pool, 'SELECT * FROM fetch_state')).toEqual([]);
     expect(request).not.toHaveBeenCalled();
   });
+  it('saves a low-traffic partial panel once, including genuine zero shares', async () => {
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');
+    const panelReader = vi.fn(async (_: string, domain: string) => ({
+      status: 200,
+      retryAt: null,
+      summary: summary(domain).replace('3.2B', '43').replace('00:03:04', 'N/A'),
+      shares: { domain, month: '202610', countries: [{ code: 'TW', share: 1 }], channels: { GenAi: 0 } },
+    }));
+    const options = { config: paired(), panelReader, only: ['a.tw'] };
+    expect(await runOnce(pool, { ...options, now: () => at })).toMatchObject({ ok: 1 });
+    expect(
+      await rows(
+        pool,
+        `SELECT JSON_VALUE(payload,'$.visits') visits,JSON_VALUE(payload,'$.channels.GenAi') ai,
+      JSON_CONTAINS_PATH(payload,'one','$.timeOnSite') duration, JSON_LENGTH(fields) n FROM contributor_observations`,
+      ),
+    ).toEqual([{ visits: '43', ai: '0', duration: 0, n: 5 }]);
+    await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3600000) });
+    expect(panelReader).toHaveBeenCalledTimes(1);
+  });
+  it('shares a confirmed empty result across nodes for the configured retry window only', async () => {
+    const config = { ...paired(), collectionRetryHours: 3 };
+    const panelReader = vi.fn(async (_: string, domain: string) => ({
+      status: null,
+      retryAt: null,
+      summary: domain + ' Visits Over Time No data available',
+    }));
+    const options = { config, panelReader, only: ['a.tw'] };
+    expect(await runOnce(pool, { ...options, now: () => at })).toMatchObject({ sent: 1, ok: 0 });
+    expect(await rows(pool, 'SELECT outcome,http_status FROM sends')).toEqual([{ outcome: 'no-data', http_status: null }]);
+    expect(await rows(pool, 'SELECT id FROM contributor_observations')).toEqual([]);
+    const request = vi.fn();
+    await runOnce(pool, {
+      ...options,
+      config: { ...config, collectorNode: 'node-a', xvfbContributors: false },
+      request,
+      now: () => new Date(at.getTime() + 3600000),
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect(await rows(pool, 'SELECT id FROM sends')).toHaveLength(1);
+    await pool.query("UPDATE sends SET node_id='node-a'");
+    await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3600000) });
+    expect(panelReader).toHaveBeenCalledTimes(1);
+    await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3 * 3600000) });
+    expect(panelReader).toHaveBeenCalledTimes(2);
+  });
+  it('matches shared empty waits to the actual older month selected for a direct collector', async () => {
+    const direct = { ...config('node-a'), collectionEnabled: true, xvfbDir: '/private/panel' };
+    await pool.query("INSERT INTO collection_months (month,created_at) VALUES ('202609',?)", [at]);
+    await pool.query("INSERT INTO collection_domains (month,domain,enrolled_at,attempts,last_attempt_at) VALUES ('202610','a.tw',?,1,?)", [
+      at,
+      at,
+    ]);
+    const candidate = (await loadCandidates(pool, direct, at)).find((c) => c.domain === 'a.tw');
+    expect(candidate?.collection?.month).toBe('202609');
+    await pool.query(
+      `INSERT INTO sends (node_id,domain,target_month,at,outcome,response_meta)
+        VALUES ('local','a.tw','202609',?,'no-data','{"httpClient":"xvfb"}')`,
+      [at],
+    );
+    const request = vi.fn(async () => new Response(answer('a.tw')));
+    const options = { config: direct, only: ['a.tw'], request, now: () => at };
+    await runOnce(pool, options);
+    expect(request).not.toHaveBeenCalled();
+    await pool.query("UPDATE sends SET target_month='202610'");
+    await runOnce(pool, options);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
   it('keeps another node eligible after a browser error but deduplicates an accepted panel globally', async () => {
     await pool.query(
       `INSERT INTO sends (node_id,domain,target_month,at,outcome,response_meta)
@@ -415,7 +484,11 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
   });
   it('limits only this profile on a weekly limit screen without an upstream refusal', async () => {
     await pool.query("INSERT INTO collector_groups VALUES ('local','shared',2),('node-a','shared',2)");
-    const panelReader = async () => ({ status: null, retryAt: null, summary: 'Weekly limit reached' });
+    const summary = panelText(
+      'Weekly usage: 2/15 geography.tw Visits Over Time No data available Top Keywords quota exceeded',
+      'geography.tw',
+    );
+    const panelReader = async () => ({ status: null, retryAt: null, summary });
     expect(await runOnce(pool, { config: panelConfig(), now: () => at, panelReader })).toMatchObject({
       sent: 1,
       failed: 1,
