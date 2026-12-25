@@ -71,7 +71,7 @@ export function panelText(text: string, domain: string) {
   // Only a validated summary can separate arbitrary keyword text from an actual quota notice.
   if (/\b(?:limit reached|quota exceeded|weekly (?:usage )?limit)\b/i.test(normalized)) {
     try {
-      parsePanelFields(head, domain);
+      if (!parsePanelFields(head, domain).payload.visits) return 'quota exceeded';
     } catch {
       return 'quota exceeded';
     }

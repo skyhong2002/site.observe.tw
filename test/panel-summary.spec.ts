@@ -66,6 +66,8 @@ it('recognizes only explicit empty panels for the requested site', () => {
 it('keeps keyword text separate from a quota notice in the summary', () => {
   const keyword = panelText(summary + ' Top Keywords quota exceeded', domain);
   expect(read(keyword)?.source).toBe('mixed');
+  const missing = summary.replace('500', 'N/A').replace('35.76%', 'N/A').replace('1.02', 'N/A');
+  expect(panelText(missing + ' Top Keywords quota exceeded', domain)).toBe('quota exceeded');
   const site = summary.replace(domain, 'geography.tw');
   expect(panelText(site + ' Top Keywords quota exceeded', 'geography.tw').trim()).toBe(site);
   expect(panelText('geography.tw Visits Over Time No data available Top Keywords quota exceeded', 'geography.tw')).toBe('quota exceeded');
