@@ -103,3 +103,9 @@ it('accepts only configured slots and checks every dedicated profile before laun
   await withPanelProfile(dir, true, 'a.tw', read, '01', 56);
   expect(read.mock.calls).toEqual([[join(dir, 'profiles/56')], [join(dir, 'profile')]]);
 });
+it('rotates after a partial visible summary with positive visits', async () => {
+  await prepare('profile');
+  await prepare('profile-b');
+  await withPanelProfile(dir, true, 'a.tw', async () => ({ ...ok, summary: ok.summary.replace('3.2B', '43').replace('00:03:04', 'N/A') }));
+  expect(await readFile(join(dir, 'profile', '.last-panel-profile'), 'utf8')).toBe('profile-b');
+});

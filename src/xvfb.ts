@@ -119,14 +119,11 @@ export function panelSummary({ status, retryAt, summary, shares }: PanelReply, d
   if (retryAt || (status !== null && status !== 200)) throw Error('No successful Similarweb panel response');
   // The extension may display a domain-specific empty state without a data request.
   const text = summary.normalize('NFKC').trim().replace(/\s+/g, ' ');
-  const empty = /(?:^| )([\p{L}\p{N}.-]+) (?:Similarweb platform )?Visits Over Time No data available(?: |$)/iu.exec(text);
-  if (
-    empty &&
-    publicDomain(empty[1]) === domain &&
-    (text.match(/Visits Over Time/gi) ?? []).length === 1 &&
-    !/Monthly Visits|All Traffic|I agree|Oops!|limit reached|quota exceeded|weekly (?:usage )?limit/i.test(text)
-  )
-    return null;
+  const empty =
+    /^(?:Weekly usage: \d+\/\d+ )?(?:Sign up to get an extra \d+ per week )?([\p{L}\p{N}.-]+) (?:Similarweb platform )?Visits Over Time No data available(?: Get the full picture of your competitive landscape\. Get started with Similarweb Web Intelligence\. Try it now)?$/iu.exec(
+      text,
+    );
+  if (empty && publicDomain(empty[1]) === domain) return null;
   if (status !== 200) throw Error('No successful Similarweb panel response');
   const fallback = shares?.domain === domain && shares.month === month ? validPanelMetrics(shares.fallback) : undefined;
   if (!text && fallback) return { payload: fallback, source: 'response' };

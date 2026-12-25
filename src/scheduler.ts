@@ -374,7 +374,7 @@ export async function runOnce(
     const activeMonth = collectionMonth(config, started);
     // Re-read under the allocator lock so different nodes cannot repeat a saved panel.
     const eligible = async (db: Pool, list: Candidate[]) => {
-      if (!panelDir) return list;
+      if (!config.collectorNode) return list;
       const recentPanels = new Set(
         (
           await rows<{ domain: string }>(
@@ -385,20 +385,23 @@ export async function runOnce(
             // the charged error without rewriting the original outcome.
             // Share confirmed no-data waits across nodes, not browser failures.
             `SELECT s.domain FROM sends s WHERE s.target_month=? AND JSON_VALUE(s.response_meta,'$.httpClient')='xvfb'
-             AND ((s.outcome='no-data' AND s.at>?) OR JSON_VALUE(s.response_meta,'$.panelBackfilled')=1 OR (s.outcome='ok' AND (JSON_VALUE(s.response_meta,'$.panelFields') IS NOT NULL OR NOT EXISTS (
+             AND ((s.outcome='no-data' AND s.at>?) OR (?=1 AND (
+               JSON_VALUE(s.response_meta,'$.panelBackfilled')=1 OR (s.outcome='ok' AND (JSON_VALUE(s.response_meta,'$.panelFields') IS NOT NULL OR NOT EXISTS (
                SELECT 1 FROM contributor_observations o
                WHERE o.domain=s.domain AND o.target_month=s.target_month AND o.source_node='xvfb-panel'
                GROUP BY o.domain, o.target_month HAVING MAX(JSON_LENGTH(o.fields))=4
-             ))) OR (s.node_id=? AND s.outcome IN ('error','pending') AND s.at>?))`,
+             ))) OR (s.node_id=? AND s.outcome IN ('error','pending') AND s.at>?))))`,
             [
               activeMonth,
               new Date(started.getTime() - config.collectionRetryHours * 3600000),
+              panelDir ? 1 : 0,
               config.collectorNode,
               new Date(started.getTime() - DAY),
             ],
           )
         ).map((r) => r.domain),
       );
+      if (!panelDir) return list.filter((c) => !recentPanels.has(c.domain));
       return list.filter(
         (c) =>
           c.watched &&

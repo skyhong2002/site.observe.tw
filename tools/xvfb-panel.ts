@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
 import { type BrowserContext, chromium, type Request } from 'playwright-core';
-import { parseDisplayedPanel, parsePanelFields } from '../src/extension-panel.js';
+import { parsePanelFields } from '../src/extension-panel.js';
 import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, PROFILE_IDS, parsePanelJob, validPanelMetrics } from '../src/panel-wire.ts';
 import { publicDomain, retryAfter, trafficProfile } from '../src/similarweb.ts';
 
@@ -197,7 +197,7 @@ export async function withPanelProfile(
   const reply = await read(resolve(dir, next));
   if (reply.status !== 200 || reply.retryAt) return reply;
   try {
-    parseDisplayedPanel(reply.summary, domain);
+    if (!parsePanelFields(reply.summary, domain).payload.visits) return reply;
   } catch {
     return reply;
   }

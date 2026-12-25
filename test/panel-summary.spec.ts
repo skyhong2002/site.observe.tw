@@ -54,6 +54,8 @@ it('recognizes only explicit empty panels for the requested site', () => {
   expect(panelSummary(reply, 'xn--98som070a.tw', month)).toBeNull();
   expect(() => panelSummary(reply, domain, month)).toThrow();
   expect(() => panelSummary({ ...reply, status: 403 }, 'xn--98som070a.tw', month)).toThrow();
-  expect(() => panelSummary({ ...reply, summary: 'Oops! ' + empty }, 'xn--98som070a.tw', month)).toThrow();
+  for (const text of ['Oops! ' + empty, 'Oops ' + empty, empty + ' for this subscription', 'I agree ' + empty]) {
+    expect(() => panelSummary({ ...reply, summary: text }, 'xn--98som070a.tw', month)).toThrow();
+  }
   expect(read(summary.replace('500', 'N/A').replace('35.76%', 'N/A').replace('1.02', 'N/A'), response({ Visits: '0' }))).toBeNull();
 });

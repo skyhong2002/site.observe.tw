@@ -332,6 +332,15 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(await runOnce(pool, { ...options, now: () => at })).toMatchObject({ sent: 1, ok: 0 });
     expect(await rows(pool, 'SELECT outcome,http_status FROM sends')).toEqual([{ outcome: 'no-data', http_status: null }]);
     expect(await rows(pool, 'SELECT id FROM contributor_observations')).toEqual([]);
+    const request = vi.fn();
+    await runOnce(pool, {
+      ...options,
+      config: { ...config, collectorNode: 'node-a', xvfbContributors: false },
+      request,
+      now: () => new Date(at.getTime() + 3600000),
+    });
+    expect(request).not.toHaveBeenCalled();
+    expect(await rows(pool, 'SELECT id FROM sends')).toHaveLength(1);
     await pool.query("UPDATE sends SET node_id='node-a'");
     await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3600000) });
     expect(panelReader).toHaveBeenCalledTimes(1);
