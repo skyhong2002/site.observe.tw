@@ -78,7 +78,7 @@ export const volText = (millions: number | null) => (millions === null ? '' : vi
  * month's share), 「<」 a ceiling from Similarweb's other top countries.
  */
 const TAIWAN_BASIS: Record<string, string> = {
-  manual: '編輯者在試算表以 1/N 估算的台灣占比',
+  manual: '管理員在試算表以 1/N 估算的台灣占比',
   history: '沿用這個網站較早月份的台灣占比',
   bound: 'Similarweb 前 5 大國家沒有台灣：台灣占比不會超過第 5 名，也不會超過 100% 減前 5 名，這是上限',
 };
@@ -293,7 +293,7 @@ export function siteFooter(nav: Nav = null, method = '', json = '', plain = fals
   return `${
     plain
       ? ''
-      : `<div class="wrap"><div class="page-foot"><details class="method" id="method"><summary>資料來源與計算方式</summary>
+      : `<div class="wrap"><div class="page-foot"><details class="method" id="method"><summary>資料來源與算法</summary>
 ${method || TRAFFIC_METHOD}
 </details>${json ? `<a class="data-link" href="${json}">JSON 格式</a>` : ''}</div></div>`
   }
@@ -1273,8 +1273,8 @@ function similarwebMethod(site: Pick<SitePage, 'profile' | 'category' | 'similar
   return methodPart(
     '流量組成',
     `<ul>
-<li>${p.source === 'manual' ? '編輯者從 Similarweb 平台補登的資料，未填欄位不代表 0' : 'Similarweb 每次只提供最新一個月的組成'}，這裡顯示 ${monthLong(p.month)}。各項是占全部造訪的比例，「約」是依比例換算的造訪次數。</li>
-<li>${p.source === 'community' ? '來源是維護者設定信任的社群節點；抓取時間與來源紀錄另列於本頁，未填欄位保留未知' : p.source === 'manual' ? '來源是編輯者從 Similarweb 平台手動補登，保留每次修改紀錄' : '優先採用 Similarweb 免費資料（瀏覽器擴充功能用的端點），缺少欄位由同月份平台補登補足'}；Similarweb 的數字是估算，小網站誤差較大。</li>
+<li>${p.source === 'manual' ? '管理員從 Similarweb 平台補登的資料，未填欄位不代表 0' : 'Similarweb 每次只提供最新一個月的組成'}，這裡顯示 ${monthLong(p.month)}。各項是占全部造訪的比例，「約」是依比例換算的造訪次數。</li>
+<li>${p.source === 'community' ? '來源是維護者設定信任的社群節點；抓取時間與來源紀錄另列於本頁，未填欄位保留未知' : p.source === 'manual' ? '來源是管理員從 Similarweb 平台手動補登，保留每次修改紀錄' : '優先採用 Similarweb 免費資料（瀏覽器擴充功能用的端點），缺少欄位由同月份平台補登補足'}；Similarweb 的數字是估算，小網站誤差較大。</li>
 <li>排名：全球與國家排名依 Similarweb 估算的造訪量；類別排名只和同一類別（${category ? html(categoryLabel(category)) : 'Similarweb 的分類'}）的網站比較。</li>
 <li>平均停留、每次造訪頁數、跳出率都是所有造訪的平均；跳出率是只看一頁就離開的造訪比例。</li>
 <li>導流來源的「自然搜尋」不含搜尋廣告；「AI 工具」是從 ChatGPT 等 AI 助理點進來的造訪。排行上的搜尋占比、AI 占比用的就是這兩項。</li>

@@ -101,8 +101,11 @@ body {
     15px / 1.65 -apple-system,
     BlinkMacSystemFont,
     "Segoe UI",
-    "Noto Sans TC",
     "PingFang TC",
+    "Noto Sans TC",
+    "Noto Sans CJK TC",
+    "Microsoft JhengHei",
+    system-ui,
     sans-serif;
 }
 a {
@@ -5416,5 +5419,278 @@ main summary {
 @media (max-width: 640px) {
   .page-actions a {
     min-height: 36px;
+  }
+}
+
+/* Thumbs: the header, fields and main controls are 44px; text fields are 16px, below which an iPhone zooms the page. */
+.phone-sort,
+.phone-marks {
+  display: none;
+}
+@media (max-width: 1023px) {
+  .header-control:not([hidden]),
+  .site-inner .header-control[data-site-search] {
+    flex: 0 0 44px;
+    height: 44px;
+  }
+  .site-tools {
+    gap: 0;
+  }
+  .site-tools :is(.theme-toggle, .login-link, .account-button) {
+    display: grid;
+    place-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
+@media (max-width: 640px), (pointer: coarse) {
+  :root:root :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+    font-size: 16px;
+  }
+}
+@media (max-width: 640px) {
+  .site-inner {
+    gap: 0;
+  }
+  .site .brand {
+    margin-inline-end: auto;
+  }
+  /* An open search has the header to itself. */
+  .site-inner:has([data-site-search][aria-expanded="true"]) :is(.site-tools, .header-control[data-site-menu]) {
+    display: none;
+  }
+  .site-inner:has([data-site-search][aria-expanded="true"]) .site-search {
+    max-width: none;
+    margin-inline-start: 4px;
+  }
+  .site-search button {
+    flex-basis: 44px;
+    min-height: 44px;
+  }
+  :root:root
+    :is(
+      .search-field input,
+      .select-field select,
+      .domain-search button,
+      .toolbar button[type="submit"],
+      .form-actions button,
+      .manual-form button.primary,
+      .table-more button,
+      .button,
+      .mobile-filter-drawer > summary
+    ) {
+    min-height: 44px;
+  }
+  :root:root .select-field select,
+  :root:root .search-field input {
+    min-height: 42px;
+  }
+  .js .stack td .row-more:not(.site-name) {
+    flex-basis: 44px;
+    min-height: 44px;
+  }
+  /* Small controls beside text answer to a 44px touch without pushing the text apart. */
+  :is(.subnav a, .chip-filter, .chip-more, .unit-line button, .mobile-columns, .coverage-disclosure > summary) {
+    position: relative;
+    isolation: isolate;
+  }
+  :is(.subnav a, .chip-filter, .unit-line button, .mobile-columns, .coverage-disclosure > summary)::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 50% 0 auto;
+    height: 44px;
+    transform: translateY(-50%);
+  }
+  /* Rows of chips are 6px apart: each takes its half, never its neighbour's. */
+  .chip-filter::after {
+    height: 38px;
+  }
+}
+@media (max-width: 359px) {
+  .site .brand-logo {
+    width: 104px;
+  }
+  .unit-line button {
+    padding-inline: 8px;
+  }
+}
+
+/* The ranking on a phone: what narrows and orders it in one line, then the list itself. */
+@media (max-width: 640px) {
+  .list-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .list-controls .phone-sort {
+    display: inline-flex;
+    align-self: start;
+  }
+  :is(.report-toolbar, .list-controls) .select-field select {
+    padding-inline: 6px 4px;
+    text-overflow: ellipsis;
+  }
+  .list-controls:has(> [open]) > * {
+    grid-column: 1 / -1;
+  }
+  .list-controls .mobile-filter-drawer > summary {
+    margin: 0;
+    padding-block: 0;
+    white-space: nowrap;
+  }
+  .list-controls .mobile-filter-drawer[open] > summary {
+    margin-bottom: 10px;
+  }
+  .report-page main.wrap {
+    padding-top: 12px;
+  }
+  .report-page .page-head {
+    padding-bottom: 0;
+  }
+  .report-page .page-head > .page-actions {
+    margin-top: -32px;
+    padding: 0;
+  }
+  .report-page .subnav {
+    margin-bottom: 8px;
+  }
+  .report-page .report-toolbar {
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .report-page .report-meta {
+    align-items: center;
+    gap: 4px 8px;
+    margin-bottom: 8px;
+    line-height: 22px;
+  }
+  .report-page .unit-line {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+    gap: 4px;
+    margin-bottom: 6px;
+    font-size: 13px;
+  }
+  .report-page .unit-line .unit-marks {
+    display: none;
+  }
+  .report-page .unit-line button {
+    flex: none;
+    font-size: 13px;
+  }
+  .phone-marks {
+    display: block;
+    margin: 10px 0 16px;
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .report-page .change-cell .wide-word {
+    display: none;
+  }
+  .report-page:not(.show-all-columns) .ranking-table :is(th, td) {
+    font-size: 13px;
+  }
+  .report-page:not(.show-all-columns) .ranking-table tbody td {
+    padding-block: 3px;
+    font-size: 14px;
+  }
+  .report-page:not(.show-all-columns) .ranking-table .site-lines .site-domain {
+    font-size: 13px;
+    line-height: 17px;
+  }
+  /* A slightly shorter trend line leaves the site's address more room. */
+  .report-page:not(.show-all-columns) .ranking-table .change-cell:has(.change-compare) {
+    width: 124px;
+  }
+  .report-page:not(.show-all-columns) .ranking-table .spark-cell,
+  .report-page:not(.show-all-columns) .ranking-table .spark-cell svg {
+    width: 54px;
+  }
+  /* Ordered by a column out of sight, the list shows that column in place of the change. */
+  .report-page:not(.show-all-columns) .ranking-table.sorted-elsewhere .change-cell {
+    display: none;
+  }
+  .report-page:not(.show-all-columns) .ranking-table.sorted-elsewhere :is(th, td).sorted {
+    display: table-cell;
+    width: 120px;
+    text-align: right;
+  }
+  /* Every column on a phone: named figures under each site instead of a table three screens wide. */
+  .show-all-columns .ranking-table,
+  .show-all-columns .ranking-table tbody {
+    display: block;
+    min-width: 0;
+    width: 100%;
+  }
+  .show-all-columns .ranking-table thead {
+    display: none;
+  }
+  .show-all-columns .ranking-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px 12px;
+    padding: 12px;
+    border-bottom: 1px solid var(--grid);
+  }
+  .show-all-columns .ranking-table tbody td {
+    position: static;
+    display: block;
+    width: auto;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+    font-size: 14px;
+    text-align: left;
+    white-space: normal;
+  }
+  .show-all-columns .ranking-table tbody td::before {
+    content: attr(data-name);
+    display: block;
+    color: var(--muted);
+    font-size: 13px;
+    line-height: 18px;
+  }
+  .show-all-columns .ranking-table tbody td.rank {
+    grid-area: 1 / 1;
+    align-self: center;
+    width: 28px;
+  }
+  .show-all-columns .ranking-table tbody td.name-cell {
+    grid-area: 1 / 1 / auto / -1;
+    padding-left: 36px;
+  }
+  .show-all-columns .ranking-table tbody td:is(.rank, .name-cell, .tags-cell, .empty)::before {
+    content: none;
+  }
+  .show-all-columns .ranking-table tbody td.tags-cell {
+    order: 1;
+  }
+  .show-all-columns .ranking-table .trend-cell {
+    justify-content: flex-start;
+  }
+  .show-all-columns .ranking-table .trend-cell .delta {
+    min-width: 0;
+  }
+  .show-all-columns .ranking-table tbody td:is(.tags-cell, .empty) {
+    grid-column: 1 / -1;
+  }
+  .show-all-columns .ranking-table .spark-cell {
+    display: none;
+  }
+  .show-all-columns .ranking-table .table-lead-box {
+    width: auto;
+    max-width: none;
+  }
+}
+@media (max-width: 359px) {
+  .report-page:not(.show-all-columns) .ranking-table th {
+    font-size: 12px;
+  }
+  .report-page:not(.show-all-columns) .ranking-table .change-cell:has(.change-compare) {
+    width: 108px;
   }
 }

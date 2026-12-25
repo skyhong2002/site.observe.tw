@@ -172,12 +172,49 @@ it.skipIf(!existsSync(chromium.executablePath()))(
             ),
           ),
       ).toBe(true);
-      const allColumns = page.getByRole('checkbox', { name: '顯示所有欄位' });
-      await allColumns.check();
+      // Every column on a phone is a named figure under its site, never a table wider than the screen.
+      const allColumns = page.getByRole('checkbox', { name: '全部欄位' });
       const table = page.locator('.ranking-table');
-      expect(await table.evaluate((el) => el.parentElement!.scrollWidth > el.parentElement!.clientWidth)).toBe(true);
+      const row = table.locator('tbody tr').first();
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await allColumns.check();
+        expect(await table.evaluate((el) => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth)).toBe(true);
+        expect(await row.locator('td').evaluateAll((cells) => cells.every((cell) => cell.getClientRects().length > 0))).toBe(true);
+        expect(await row.locator('td').nth(5).getAttribute('data-name')).toBe('全站造訪');
+        await allColumns.uncheck();
+      }
       expect(await page.locator('.table-scroll-hint').count()).toBe(0);
-      await allColumns.uncheck();
+      // The order is chosen from a list; a column out of sight takes the change's place, and the address keeps the choice.
+      const order = page.getByRole('combobox', { name: '排序' });
+      expect(await order.inputValue()).toBe('rank:1');
+      const shown = () =>
+        table.locator('thead th').evaluateAll((heads) => heads.filter((th) => th.getClientRects().length).map((th) => th.className));
+      expect((await shown()).at(-1)).toContain('change-cell');
+      await order.selectOption('visits:-1');
+      expect(await order.inputValue()).toBe('visits:-1');
+      expect((await shown()).at(-1)).toContain('sorted');
+      expect(await table.locator('th.sorted').innerText()).toContain('全站造訪');
+      expect(await table.locator('th.sorted').getAttribute('aria-sort')).toBe('descending');
+      expect(page.url()).toContain('sort=visits');
+      await order.selectOption('rank:1');
+      expect((await shown()).at(-1)).toContain('change-cell');
+      // An open search has the header to itself, at a size an iPhone does not zoom to; every header control is 44px.
+      const header = page.locator('header.site');
+      const sizes = await header.locator('button, .login-link').evaluateAll((all) =>
+        all
+          .map((el) => el.getBoundingClientRect())
+          .filter((box) => box.width)
+          .map((box) => Math.min(box.width, box.height)),
+      );
+      expect(Math.min(...sizes)).toBeGreaterThanOrEqual(44);
+      await page.getByRole('button', { name: '搜尋網站', exact: true }).click();
+      const input = header.locator('input[name=q]');
+      expect((await input.boundingBox())!.width).toBeGreaterThan(240);
+      expect(await input.evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).fontSize)).toBe('16px');
+      expect(await header.locator('[data-site-menu]').isVisible()).toBe(false);
+      await page.keyboard.press('Escape');
+      expect(await header.locator('[data-site-menu]').isVisible()).toBe(true);
       expect(await page.locator('#coverage-summary').innerText()).toBe('資料收集中');
       expect(await page.locator('#coverage-detail').isVisible()).toBe(false);
       await page.locator('#coverage-summary').focus();

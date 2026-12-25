@@ -30,8 +30,10 @@
       <p id="coverage-detail"></p>
     </details>
     <button id="reset" type="button" class="quiet" hidden>重設篩選</button>
-    <label class="mobile-columns"><input id="more-columns" type="checkbox"> 顯示所有欄位</label>
+    <label class="mobile-columns"><input id="more-columns" type="checkbox"> 全部欄位</label>
   </div>
+  <div class="list-controls">
+  <label class="select-field phone-sort"><span>排序</span><select id="phone-sort" disabled><option>排名</option></select></label>
   <details class="mobile-filter-drawer" open><summary>篩選<span id="applied-text"></span></summary>
   <div class="chip-rows" id="chips" hidden>
     <nav class="chip-row" id="topic-chips" aria-label="網站標籤">
@@ -47,11 +49,13 @@
     </nav>
   </div>
   </details>
+  </div>
   <section class="block directory" aria-label="網站排行">
     <div class="highlights" id="highlights" hidden></div>
     <!--units-->
     <div id="sections" aria-busy="true"><div class="loading-state"><p>正在整理網站排行…</p><div class="skeleton" aria-hidden="true"></div></div></div>
     <noscript><p class="empty">請開啟 JavaScript 使用搜尋，或直接查看<a href="/table/">完整數據</a>。</p></noscript>
+    <p class="phone-marks">≈ 推估、&lt; 上限，點數字看原因</p>
   </section>
   <p class="data-stamp" id="generated"></p>
 </main>
@@ -111,7 +115,7 @@ function cruxText(n) {
 // Per month: visits, search, AI, Taiwan share, and where the visits came from.
 const V = 0, S = 1, A = 2, T = 3, ORIGIN = 4, USED = 5, BASIS = 6, CAPPED = 8;
 /** How the Taiwan share in use was found (BASIS): not measured by Similarweb, so shown with ≈ or <. */
-const BASIS_NOTE = { 1: '編輯者在試算表以 1/N 估算的台灣占比', 2: '沿用這個網站較早月份的台灣占比', 3: 'Similarweb 前 5 大國家沒有台灣：台灣占比不會超過第 5 名，也不會超過 100% 減前 5 名，這是上限' };
+const BASIS_NOTE = { 1: '管理員在試算表以 1/N 估算的台灣占比', 2: '沿用這個網站較早月份的台灣占比', 3: 'Similarweb 前 5 大國家沒有台灣：台灣占比不會超過第 5 名，也不會超過 100% 減前 5 名，這是上限' };
 const ORIGIN_NOTE = { 1: '試算表', 2: 'Similarweb 平台補登', 3: '社群貢獻（Similarweb 估算）' };
 function calendar(first, last) {
   const out = [];
@@ -313,7 +317,7 @@ function fillSelects() {
   // The common comparisons are named in the list itself instead of separate buttons.
   const prevYear = `${Number(state.to.slice(0, 4)) - 1}${state.to.slice(4)}`;
   const idx = months.indexOf(state.to);
-  const named = new Map([[months[idx - 1], '上個月'], [months[idx - 3], '3 個月前'], [months[idx - 6], '6 個月前'], [prevYear, '去年同月']]);
+  const named = new Map([[months[idx - 1], '上月'], [months[idx - 3], '3 個月前'], [months[idx - 6], '6 個月前'], [prevYear, '去年同月']]);
   const fromSelect = document.getElementById('from');
   fromSelect.innerHTML = [...months].reverse().filter((m) => m < state.to).map((m) => `<option value="${m}"${m === state.from ? ' selected' : ''}>${m.slice(0, 4)}/${m.slice(4)}${named.has(m) ? ` ${named.get(m)}` : ''}</option>`).join('');
   fromSelect.disabled = state.from === state.to;
@@ -516,12 +520,13 @@ function renderResults(scoped = scopedRows()) {
     coverageNote.hidden = false;
     const collecting = coverage.withVisits < coverage.tracked || coverage.complete < coverage.tracked;
     document.getElementById('coverage-summary').textContent = collecting ? '資料收集中' : '收集進度';
-    document.getElementById('coverage-detail').innerHTML = `${monthLabel(state.to)} 已取得 ${coverage.withVisits.toLocaleString('zh-TW')} / ${coverage.tracked.toLocaleString('zh-TW')} 個追蹤網站資料，欄位完整 ${coverage.complete.toLocaleString('zh-TW')} 個（${(ratio * 100).toFixed(1)}%）。排行依已收錄的資料計算，未收錄不代表零流量。<a href="/status/collection/?month=${state.to}">查看收集進度</a>`;
+    document.getElementById('coverage-detail').innerHTML = `${monthLabel(state.to)} 已取得 ${coverage.withVisits.toLocaleString('zh-TW')} / ${coverage.tracked.toLocaleString('zh-TW')} 個追蹤網站資料，欄位完整 ${coverage.complete.toLocaleString('zh-TW')} 個（${(ratio * 100).toFixed(1)}%）。排行依已收錄的資料計算，未收錄不代表零流量。<a href="/status/collection/?month=${state.to}">查看逐站資料</a>`;
     const stamp = document.getElementById('generated');
     stamp.textContent = coverage.lastUpdatedAt ? `本月資料最後異動 ${new Date(coverage.lastUpdatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })} · 台北時間` : '本月尚無資料異動時間';
   } else { coverageNote.hidden = true; document.getElementById('generated').textContent = '本月尚無資料異動時間'; }
   document.getElementById('result-count').textContent = `${activeKey() ? `${activeKey()}・` : ''}${query ? `${(limitedTraffic ? state.data.total ?? rows.length : rows.length).toLocaleString('zh-TW')} 個搜尋結果` : limitedTraffic && state.data.total > rows.length ? `前 ${rows.length} 站，共 ${state.data.total.toLocaleString('zh-TW')} 站` : `已收錄 ${rows.length.toLocaleString('zh-TW')} 個網站`}`;
   renderHighlights(query ? [] : rows);
+  fillPhoneSort();
   const host = document.getElementById('sections');
   nearEnd.disconnect();
   host.replaceChildren(section(activeKey(), state.active.length === 1 ? state.active[0] : null, rows));
@@ -529,6 +534,31 @@ function renderResults(scoped = scopedRows()) {
   dispatchEvent(new Event('traffic:tables'));
   host.setAttribute('aria-busy', 'false');
   writeHash();
+}
+/** A phone starts with the ranking itself; what stands out in it follows the list. */
+const phone = matchMedia('(max-width: 640px)');
+const placeHighlights = () => {
+  const host = document.getElementById('highlights'), list = document.getElementById('sections');
+  if (phone.matches) list.after(host); else list.parentNode.insertBefore(host, list.parentNode.querySelector('.unit-line'));
+};
+placeHighlights();
+phone.addEventListener('change', placeHighlights);
+/** Phones show four columns, so they choose the order from a list. A column out of sight takes the change's place while it orders. */
+const PHONE_SORTS = [['rank', 1], ['change', -1], ['change', 1], ['visits', -1], ['twSearch', -1], ['twAi', -1], ['taiwan', -1], ['crux', 1], ['radar', 1], ['name', 1]];
+const plainLabel = (c) => (c.key === 'rank' ? '排名' : c.label.replace(/<[^>]*>/g, ''));
+const hiddenOnPhones = (key) => COLS.findIndex((c) => c.key === key) > 3 && key !== 'topics';
+function sortText(key, dir) {
+  const c = COLS.find((x) => x.key === key);
+  if (key === 'rank' && dir === 1) return '排名';
+  const order = key === 'rank' ? '後到前' : key === 'crux' || key === 'radar' ? (dir === 1 ? '熱門在前' : '冷門在前') : key === 'name' || key === 'topics' ? (dir === 1 ? '升冪' : '降冪') : dir === 1 ? '低到高' : '高到低';
+  // The arrow first, as in a column's heading: it is what stays in sight when the closed list is narrow.
+  return `${plainLabel(c)} ${dir === 1 ? '▲' : '▼'} ${order}`;
+}
+function fillPhoneSort() {
+  const now = currentSort();
+  const known = PHONE_SORTS.some(([key, dir]) => key === now.key && dir === now.dir);
+  document.getElementById('phone-sort').innerHTML = [...PHONE_SORTS, ...(known ? [] : [[now.key, now.dir]])]
+    .map(([key, dir]) => `<option value="${key}:${dir}"${key === now.key && dir === now.dir ? ' selected' : ''}>${sortText(key, dir)}</option>`).join('');
 }
 /** What moved most in the ranking shown: one site each for growth, decline and the share arriving from AI tools. */
 function renderHighlights(rows) {
@@ -576,7 +606,8 @@ function rankingRow(r, cal) {
     twSearch: twCell(r, r.twSearch), twAi: twCell(r, r.twAi), taiwan: pct(r.taiwan), radar: radarText(r.radar) || '—',
     crux: r.crux == null ? '—' : r.cruxMonth === state.to ? cruxText(r.crux) : `<span title="${esc(`${monthLabel(r.cruxMonth)} 的資料`)}">${cruxText(r.crux)}</span>`,
   };
-  tr.innerHTML = COLS.map((c) => `<td class="${c.cls}">${cells[c.key]}</td>`).join('');
+  const by = currentSort().key;
+  tr.innerHTML = COLS.map((c) => `<td class="${c.cls}${c.key === by && hiddenOnPhones(by) ? ' sorted' : ''}" data-name="${plainLabel(c)}">${cells[c.key]}</td>`).join('');
   const pts = cal.map((k) => ({ key: k, value: twVisits(state.data.sites[r.domain].m[k]) }));
   tr.querySelector('.spark-cell').append(lineChart(pts, { width: 64, height: 24, pad: { t: 3, r: 3, b: 3, l: 3 }, mark: state.from === state.data.months[state.data.months.indexOf(state.to) - 1] ? null : state.from, yMin0: false, label: '台灣造訪' }));
   return tr;
@@ -607,7 +638,7 @@ function section(label, topic, rows) {
     const comparison = c.key === 'change' && state.from !== state.to
       ? `<time class="change-compare" datetime="${state.from.slice(0, 4)}-${state.from.slice(4)}">對比 ${state.from.slice(0, 4)}/${state.from.slice(4)}</time>`
       : '';
-    return `<th scope="col" class="${c.cls}"${c.sort ? ` aria-sort="${on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}"` : ''}>${c.sort ? `<button type="button" data-sort="${c.key}"${c.key === 'rank' ? ' aria-label="排名"' : ''}${c.title ? ` title="${c.title}"` : ''}>${c.label}<span class="arrow${on ? ' active' : ''}" aria-hidden="true">${on ? (sort.dir === 1 ? '▲' : '▼') : '↕'}</span></button>` : c.label}${comparison}</th>`;
+    return `<th scope="col" class="${c.cls}${on && hiddenOnPhones(c.key) ? ' sorted' : ''}"${c.sort ? ` aria-sort="${on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}"` : ''}>${c.sort ? `<button type="button" data-sort="${c.key}"${c.key === 'rank' ? ' aria-label="排名"' : ''}${c.title ? ` title="${c.title}"` : ''}>${c.label}<span class="arrow${on ? ' active' : ''}" aria-hidden="true">${on ? (sort.dir === 1 ? '▲' : '▼') : '↕'}</span></button>` : c.label}${comparison}</th>`;
   }).join('');
   el.querySelectorAll('[data-sort]').forEach((button) => { button.addEventListener('click', () => {
     const c = COLS.find((x) => x.key === button.dataset.sort);
@@ -616,6 +647,7 @@ function section(label, topic, rows) {
     renderResults();
     document.querySelector(`[data-sort="${c.key}"]`).focus({ preventScroll: true });
   }); });
+  el.querySelector('table').classList.toggle('sorted-elsewhere', hiddenOnPhones(sort.key));
   const tbody = el.querySelector('tbody');
   const cal = calendar(state.data.months[0], state.to).slice(-SPARK_MONTHS);
   const more = el.querySelector('.table-more');
@@ -828,6 +860,12 @@ document.getElementById('to').addEventListener('change', (ev) => {
   if (state.from >= state.to) state.from = months[months.indexOf(state.to) - 1] ?? months[0];
   resetList();
   render();
+});
+document.getElementById('phone-sort').addEventListener('change', (ev) => {
+  const [key, dir] = ev.target.value.split(':');
+  state.sort[activeKey() ?? '__all'] = { key, dir: Number(dir) };
+  resetList();
+  renderResults();
 });
 document.getElementById('from').addEventListener('change', (ev) => { state.from = ev.target.value; resetList(); render(); });
 document.getElementById('source').addEventListener('change', (ev) => { state.source = ev.target.value || null; resetList(); render(); });
