@@ -301,6 +301,43 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(await rows(pool, 'SELECT * FROM fetch_state')).toEqual([]);
     expect(request).not.toHaveBeenCalled();
   });
+  it('saves a low-traffic partial panel once, including genuine zero shares', async () => {
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');
+    const panelReader = vi.fn(async (_: string, domain: string) => ({
+      status: 200,
+      retryAt: null,
+      summary: summary(domain).replace('3.2B', '43').replace('00:03:04', 'N/A'),
+      shares: { domain, month: '202610', countries: [{ code: 'TW', share: 1 }], channels: { GenAi: 0 } },
+    }));
+    const options = { config: paired(), panelReader, only: ['a.tw'] };
+    expect(await runOnce(pool, { ...options, now: () => at })).toMatchObject({ ok: 1 });
+    expect(
+      await rows(
+        pool,
+        `SELECT JSON_VALUE(payload,'$.visits') visits,JSON_VALUE(payload,'$.channels.GenAi') ai,
+      JSON_CONTAINS_PATH(payload,'one','$.timeOnSite') duration, JSON_LENGTH(fields) n FROM contributor_observations`,
+      ),
+    ).toEqual([{ visits: '43', ai: '0', duration: 0, n: 5 }]);
+    await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3600000) });
+    expect(panelReader).toHaveBeenCalledTimes(1);
+  });
+  it('shares a confirmed empty result across nodes for the configured retry window only', async () => {
+    const config = { ...paired(), collectionRetryHours: 3 };
+    const panelReader = vi.fn(async (_: string, domain: string) => ({
+      status: null,
+      retryAt: null,
+      summary: domain + ' Visits Over Time No data available',
+    }));
+    const options = { config, panelReader, only: ['a.tw'] };
+    expect(await runOnce(pool, { ...options, now: () => at })).toMatchObject({ sent: 1, ok: 0 });
+    expect(await rows(pool, 'SELECT outcome,http_status FROM sends')).toEqual([{ outcome: 'no-data', http_status: null }]);
+    expect(await rows(pool, 'SELECT id FROM contributor_observations')).toEqual([]);
+    await pool.query("UPDATE sends SET node_id='node-a'");
+    await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3600000) });
+    expect(panelReader).toHaveBeenCalledTimes(1);
+    await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3 * 3600000) });
+    expect(panelReader).toHaveBeenCalledTimes(2);
+  });
   it('keeps another node eligible after a browser error but deduplicates an accepted panel globally', async () => {
     await pool.query(
       `INSERT INTO sends (node_id,domain,target_month,at,outcome,response_meta)

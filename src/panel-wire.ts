@@ -23,9 +23,9 @@ export const PANEL_AGENT = 'xvfb-' + PANEL_VERSION + '+';
 export const PROFILE_AGENT = PANEL_AGENT + 'profiles.';
 interface PanelMetrics {
   visits: number;
-  bounceRate: number;
-  pagesPerVisit: number;
-  timeOnSite: number;
+  bounceRate?: number;
+  pagesPerVisit?: number;
+  timeOnSite?: number;
 }
 
 export interface PanelReply {
@@ -41,20 +41,19 @@ export function validPanelMetrics(metrics?: PanelMetrics): PanelMetrics | undefi
   const { visits, bounceRate, pagesPerVisit, timeOnSite } = metrics;
   if (
     !Number.isSafeInteger(visits) ||
-    visits < 1000 ||
+    visits < 1 ||
     visits > 1e12 ||
-    !Number.isFinite(bounceRate) ||
-    bounceRate < 0 ||
-    bounceRate > 1 ||
-    !Number.isFinite(pagesPerVisit) ||
-    pagesPerVisit <= 0 ||
-    pagesPerVisit > Number.MAX_SAFE_INTEGER ||
-    !Number.isFinite(timeOnSite) ||
-    timeOnSite < 0 ||
-    timeOnSite > 359999
+    (bounceRate !== undefined && !(Number.isFinite(bounceRate) && bounceRate >= 0 && bounceRate <= 1)) ||
+    (pagesPerVisit !== undefined && !(Number.isFinite(pagesPerVisit) && pagesPerVisit > 0 && pagesPerVisit <= Number.MAX_SAFE_INTEGER)) ||
+    (timeOnSite !== undefined && !(Number.isFinite(timeOnSite) && timeOnSite >= 0 && timeOnSite <= 359999))
   )
     return;
-  return { visits, bounceRate, pagesPerVisit, timeOnSite };
+  return {
+    visits,
+    ...(bounceRate !== undefined && { bounceRate }),
+    ...(pagesPerVisit !== undefined && { pagesPerVisit }),
+    ...(timeOnSite !== undefined && { timeOnSite }),
+  };
 }
 
 // Protocol 2 accepts an HTTP envelope. Keep visible text distinct from a raw

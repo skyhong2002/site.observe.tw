@@ -381,14 +381,21 @@ export async function runOnce(
             db,
             // An old four-field success may need one upgrade. Cache backfills
             // add richer observations, and new successes record panelFields
-            // even when the provider has no shares. Neither should loop.
+            // even when the provider has no shares. Historical repairs annotate
+            // the charged error without rewriting the original outcome.
+            // Share confirmed no-data waits across nodes, not browser failures.
             `SELECT s.domain FROM sends s WHERE s.target_month=? AND JSON_VALUE(s.response_meta,'$.httpClient')='xvfb'
-             AND ((s.outcome='ok' AND (JSON_VALUE(s.response_meta,'$.panelFields') IS NOT NULL OR NOT EXISTS (
+             AND ((s.outcome='no-data' AND s.at>?) OR JSON_VALUE(s.response_meta,'$.panelBackfilled')=1 OR (s.outcome='ok' AND (JSON_VALUE(s.response_meta,'$.panelFields') IS NOT NULL OR NOT EXISTS (
                SELECT 1 FROM contributor_observations o
                WHERE o.domain=s.domain AND o.target_month=s.target_month AND o.source_node='xvfb-panel'
                GROUP BY o.domain, o.target_month HAVING MAX(JSON_LENGTH(o.fields))=4
              ))) OR (s.node_id=? AND s.outcome IN ('error','pending') AND s.at>?))`,
-            [activeMonth, config.collectorNode, new Date(started.getTime() - DAY)],
+            [
+              activeMonth,
+              new Date(started.getTime() - config.collectionRetryHours * 3600000),
+              config.collectorNode,
+              new Date(started.getTime() - DAY),
+            ],
           )
         ).map((r) => r.domain),
       );
@@ -544,7 +551,7 @@ export async function runOnce(
       let data: Record<string, unknown>;
       try {
         if (panelDir) {
-          await collectPanel(
+          const saved = await collectPanel(
             pool,
             send.insertId,
             domain,
@@ -561,7 +568,11 @@ export async function runOnce(
             now,
             config,
           );
-          tally.ok++;
+          if (saved) tally.ok++;
+          else {
+            tally.failed++;
+            tally.note = 'Similarweb panel has no visit data';
+          }
           break;
         }
         // Record the actual HTTP response before parsing, including success and malformed JSON.

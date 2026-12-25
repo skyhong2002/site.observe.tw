@@ -1,0 +1,59 @@
+import { expect, it } from 'vitest';
+import { parseDisplayedPanel } from '../src/extension-panel.js';
+import { panelSummary } from '../src/xvfb.ts';
+import { panelShares } from '../tools/xvfb-panel.ts';
+
+const domain = 'example.org';
+const month = '202611';
+const summary =
+  'example.org Visits Over Time All Traffic Nov 2026 Bounce Rate 35.76% Pages per Visit 1.02 Monthly Visits 500 Avg. Visit Duration N/A';
+const response = (engagement = {}) =>
+  panelShares(
+    {
+      SiteName: domain,
+      Engagments: { Year: 2026, Month: 11, Visits: '500', BounceRate: '0.35758', PagePerVisit: '1.021', TimeOnSite: '0', ...engagement },
+      EstimatedMonthlyVisits: { '2026-11-01': 500 },
+    },
+    domain,
+    new Date('2026-12-20'),
+  );
+const read = (text = summary, shares = response()) => panelSummary({ summary: text, shares, status: 200, retryAt: null }, domain, month);
+
+it('fills explicit gaps with matched metrics without changing the displayed values', () => {
+  expect(read()).toMatchObject({ source: 'mixed', payload: { visits: 500, bounceRate: 35.76 / 100, pagesPerVisit: 1.02, timeOnSite: 0 } });
+  expect(read(summary.replace('500', 'N/A').replace('35.76%', 'N/A').replace('1.02', 'N/A'))?.payload).toEqual(response()?.fallback);
+  expect(read(summary.replace('N/A', '00:01:00'))?.payload.timeOnSite).toBe(60);
+  expect(read(summary.replace('500', '43'), { ...response()!, fallback: undefined })?.payload).toEqual({
+    visits: 43,
+    bounceRate: 35.76 / 100,
+    pagesPerVisit: 1.02,
+  });
+  expect(read('', response())?.payload.visits).toBe(500);
+  expect(() => parseDisplayedPanel(summary, domain)).toThrow();
+});
+it('keeps missing values unknown and rejects conflicting or unsafe evidence', () => {
+  for (const shares of [response({ TimeOnSite: null }), { ...response()!, month: '202610' }, { ...response()!, domain: 'other.org' }])
+    expect(read(summary, shares)?.payload).not.toHaveProperty('timeOnSite');
+  expect(read(summary.replace('500', '501'))?.payload).not.toHaveProperty('timeOnSite');
+  for (const bad of [
+    'I agree ' + summary,
+    'Weekly limit reached ' + summary,
+    summary + summary,
+    summary.replace('Nov', 'Oct'),
+    summary.replace('500', '0'),
+    summary.replace('500', '<5K'),
+    summary.replace('35.76%', '101%'),
+    summary.replace('1.02', '0'),
+    summary.replace('N/A', '00:62:00'),
+  ])
+    expect(() => read(bad)).toThrow();
+});
+it('recognizes only explicit empty panels for the requested site', () => {
+  const empty = '孫東寶.tw Similarweb platform Visits Over Time No data available';
+  const reply = { status: null, summary: empty, retryAt: null };
+  expect(panelSummary(reply, 'xn--98som070a.tw', month)).toBeNull();
+  expect(() => panelSummary(reply, domain, month)).toThrow();
+  expect(() => panelSummary({ ...reply, status: 403 }, 'xn--98som070a.tw', month)).toThrow();
+  expect(() => panelSummary({ ...reply, summary: 'Oops! ' + empty }, 'xn--98som070a.tw', month)).toThrow();
+  expect(read(summary.replace('500', 'N/A').replace('35.76%', 'N/A').replace('1.02', 'N/A'), response({ Visits: '0' }))).toBeNull();
+});
