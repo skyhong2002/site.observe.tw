@@ -64,6 +64,15 @@ export function panelShares(data: Record<string, unknown>, domain: string, now =
   return { domain, month, countries, channels, ...(fallback ? { fallback } : {}) };
 }
 
+// Never turn a truncated promo or error into a confirmed empty result.
+export function panelText(text: string) {
+  const head = text.split(/Go to traffic and engagement|Top Keywords|Geography|Traffic Sources/i)[0];
+  if ((head !== text || head.length > 4096) && /Visits Over Time No data available/i.test(head.normalize('NFKC').replace(/\s+/g, ' '))) {
+    return (text.match(/Weekly usage:\s*\d+\s*\/\s*\d+/i)?.[0] ?? '') + ' Unrecognized panel';
+  }
+  return head.slice(0, 4096);
+}
+
 export async function openPanel(context: BrowserContext, domain: string, permit: () => Promise<string>): Promise<PanelReply> {
   const cdp = await context.browser()!.newBrowserCDPSession();
   const workerUrl = origin + '/background/background.js';
@@ -133,7 +142,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
     if (text === null) return false;
     if (text.trim()) sawText = true;
     if (/\b(?:Oops|I agree|limit reached|quota exceeded|weekly (?:usage )?limit|no data available)\b/i.test(text)) blocked = true;
-    result.summary = text.split(/Go to traffic and engagement|Top Keywords|Geography|Traffic Sources/i)[0].slice(0, 4096);
+    result.summary = panelText(text);
     return true;
   };
   const until = Date.now() + 25000;

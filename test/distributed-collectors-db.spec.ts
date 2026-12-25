@@ -347,6 +347,28 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3 * 3600000) });
     expect(panelReader).toHaveBeenCalledTimes(2);
   });
+  it('matches shared empty waits to the actual older month selected for a direct collector', async () => {
+    const direct = { ...config('node-a'), collectionEnabled: true, xvfbDir: '/private/panel' };
+    await pool.query("INSERT INTO collection_months (month,created_at) VALUES ('202609',?)", [at]);
+    await pool.query("INSERT INTO collection_domains (month,domain,enrolled_at,attempts,last_attempt_at) VALUES ('202610','a.tw',?,1,?)", [
+      at,
+      at,
+    ]);
+    const candidate = (await loadCandidates(pool, direct, at)).find((c) => c.domain === 'a.tw');
+    expect(candidate?.collection?.month).toBe('202609');
+    await pool.query(
+      `INSERT INTO sends (node_id,domain,target_month,at,outcome,response_meta)
+        VALUES ('local','a.tw','202609',?,'no-data','{"httpClient":"xvfb"}')`,
+      [at],
+    );
+    const request = vi.fn(async () => new Response(answer('a.tw')));
+    const options = { config: direct, only: ['a.tw'], request, now: () => at };
+    await runOnce(pool, options);
+    expect(request).not.toHaveBeenCalled();
+    await pool.query("UPDATE sends SET target_month='202610'");
+    await runOnce(pool, options);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
   it('keeps another node eligible after a browser error but deduplicates an accepted panel globally', async () => {
     await pool.query(
       `INSERT INTO sends (node_id,domain,target_month,at,outcome,response_meta)

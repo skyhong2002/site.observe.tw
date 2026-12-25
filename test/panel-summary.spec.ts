@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { parseDisplayedPanel } from '../src/extension-panel.js';
 import { panelSummary } from '../src/xvfb.ts';
-import { panelShares } from '../tools/xvfb-panel.ts';
+import { panelShares, panelText } from '../tools/xvfb-panel.ts';
 
 const domain = 'example.org';
 const month = '202611';
@@ -53,6 +53,7 @@ it('recognizes only explicit empty panels for the requested site', () => {
   const reply = { status: null, summary: empty, retryAt: null };
   expect(panelSummary(reply, 'xn--98som070a.tw', month)).toBeNull();
   expect(() => panelSummary(reply, domain, month)).toThrow();
+  expect(() => panelSummary({ ...reply, summary: panelText(empty + ' Top Keywords quota exceeded') }, 'xn--98som070a.tw', month)).toThrow();
   expect(() => panelSummary({ ...reply, status: 403 }, 'xn--98som070a.tw', month)).toThrow();
   for (const text of ['Oops! ' + empty, 'Oops ' + empty, empty + ' for this subscription', 'I agree ' + empty]) {
     expect(() => panelSummary({ ...reply, summary: text }, 'xn--98som070a.tw', month)).toThrow();
