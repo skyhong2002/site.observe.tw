@@ -66,6 +66,9 @@ export function panelShares(data: Record<string, unknown>, domain: string, now =
 
 // Never turn a truncated promo or error into a confirmed empty result.
 export function panelText(text: string) {
+  // Keep an explicit quota stop even beyond a section boundary or the IPC text cap.
+  if (/\b(?:limit reached|quota exceeded|weekly (?:usage )?limit)\b/i.test(text.normalize('NFKC').replace(/\s+/g, ' ')))
+    return 'quota exceeded';
   const head = text.split(/Go to traffic and engagement|Top Keywords|Geography|Traffic Sources/i)[0];
   if ((head !== text || head.length > 4096) && /Visits Over Time No data available/i.test(head.normalize('NFKC').replace(/\s+/g, ' '))) {
     return (text.match(/Weekly usage:\s*\d+\s*\/\s*\d+/i)?.[0] ?? '') + ' Unrecognized panel';
@@ -141,8 +144,8 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
       .catch(() => null);
     if (text === null) return false;
     if (text.trim()) sawText = true;
-    if (/\b(?:Oops|I agree|limit reached|quota exceeded|weekly (?:usage )?limit|no data available)\b/i.test(text)) blocked = true;
     result.summary = panelText(text);
+    if (result.summary === 'quota exceeded' || /\b(?:Oops|I agree|no data available)\b/i.test(text)) blocked = true;
     return true;
   };
   const until = Date.now() + 25000;
@@ -154,7 +157,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   if (result.status === 200 && !result.retryAt && shares) {
     const details = await Promise.race([shares, page.waitForTimeout(2000).then(() => undefined)]);
     // A consent or limit screen can arrive while the response body is resolving.
-    if (details?.fallback && !(await samplePanel())) delete details.fallback;
+    if (details?.fallback && result.summary !== 'quota exceeded' && !(await samplePanel())) delete details.fallback;
     if (details && result.status === 200 && !result.retryAt) {
       // Never substitute over a consent, limit, error or conflicting visible panel.
       if (blocked || !canRecover || matchingResponses !== 1) delete details.fallback;

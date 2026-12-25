@@ -17,6 +17,7 @@ import { backoffState, finishRecovery, refuseProvider } from '../src/provider-ba
 import { loadCandidates, runConfig, runOnce } from '../src/scheduler.ts';
 import { TrafficFetchError, trafficChannels } from '../src/similarweb.ts';
 import { serviceStatus } from '../src/status.ts';
+import { panelText } from '../tools/xvfb-panel.ts';
 
 const url = process.env.SITE_TEST_DB_URL;
 const at = new Date('2026-11-20T00:00:00Z');
@@ -483,7 +484,8 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
   });
   it('limits only this profile on a weekly limit screen without an upstream refusal', async () => {
     await pool.query("INSERT INTO collector_groups VALUES ('local','shared',2),('node-a','shared',2)");
-    const panelReader = async () => ({ status: null, retryAt: null, summary: 'Weekly limit reached' });
+    const summary = panelText('Weekly usage: 2/15 a.tw Visits Over Time No data available Top Keywords quota exceeded');
+    const panelReader = async () => ({ status: null, retryAt: null, summary });
     expect(await runOnce(pool, { config: panelConfig(), now: () => at, panelReader })).toMatchObject({
       sent: 1,
       failed: 1,
