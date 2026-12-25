@@ -65,13 +65,18 @@ export function panelShares(data: Record<string, unknown>, domain: string, now =
 }
 
 // Never turn a truncated promo or error into a confirmed empty result.
-export function panelText(text: string) {
-  const head = text.split(/Go to traffic and engagement|Top Keywords|Geography|Traffic Sources/i)[0];
-  // A populated panel can list arbitrary keywords. An empty caption has no such section.
-  const empty = /Visits Over Time No data available/i.test(head.normalize('NFKC').replace(/\s+/g, ' '));
-  const notice = (empty ? text : head).normalize('NFKC').replace(/\s+/g, ' ');
-  if (/\b(?:limit reached|quota exceeded|weekly (?:usage )?limit)\b/i.test(notice)) return 'quota exceeded';
-  if (empty && (head !== text || head.length > 4096)) {
+export function panelText(text: string, domain: string) {
+  const head = text.split(/(?:^|\s)(?:Go to traffic and engagement|Top Keywords|Geography|Traffic Sources)(?=\s|$)/i)[0];
+  const normalized = text.normalize('NFKC').replace(/\s+/g, ' ');
+  // Only a validated summary can separate arbitrary keyword text from an actual quota notice.
+  if (/\b(?:limit reached|quota exceeded|weekly (?:usage )?limit)\b/i.test(normalized)) {
+    try {
+      parsePanelFields(head, domain);
+    } catch {
+      return 'quota exceeded';
+    }
+  }
+  if ((head !== text || head.length > 4096) && /Visits Over Time No data available/i.test(normalized)) {
     return (text.match(/Weekly usage:\s*\d+\s*\/\s*\d+/i)?.[0] ?? '') + ' Unrecognized panel';
   }
   return head.slice(0, 4096);
@@ -145,7 +150,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
       .catch(() => null);
     if (text === null) return false;
     if (text.trim()) sawText = true;
-    result.summary = panelText(text);
+    result.summary = panelText(text, domain);
     if (result.summary === 'quota exceeded' || /\b(?:Oops|I agree|no data available)\b/i.test(text)) blocked = true;
     return true;
   };

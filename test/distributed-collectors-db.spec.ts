@@ -484,7 +484,10 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
   });
   it('limits only this profile on a weekly limit screen without an upstream refusal', async () => {
     await pool.query("INSERT INTO collector_groups VALUES ('local','shared',2),('node-a','shared',2)");
-    const summary = panelText('Weekly usage: 2/15 a.tw Visits Over Time No data available Top Keywords quota exceeded');
+    const summary = panelText(
+      'Weekly usage: 2/15 geography.tw Visits Over Time No data available Top Keywords quota exceeded',
+      'geography.tw',
+    );
     const panelReader = async () => ({ status: null, retryAt: null, summary });
     expect(await runOnce(pool, { config: panelConfig(), now: () => at, panelReader })).toMatchObject({
       sent: 1,

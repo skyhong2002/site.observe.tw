@@ -53,7 +53,9 @@ it('recognizes only explicit empty panels for the requested site', () => {
   const reply = { status: null, summary: empty, retryAt: null };
   expect(panelSummary(reply, 'xn--98som070a.tw', month)).toBeNull();
   expect(() => panelSummary(reply, domain, month)).toThrow();
-  expect(() => panelSummary({ ...reply, summary: panelText(empty + ' Top Keywords quota exceeded') }, 'xn--98som070a.tw', month)).toThrow();
+  expect(() =>
+    panelSummary({ ...reply, summary: panelText(empty + ' Top Keywords quota exceeded', 'xn--98som070a.tw') }, 'xn--98som070a.tw', month),
+  ).toThrow();
   expect(() => panelSummary({ ...reply, status: 403 }, 'xn--98som070a.tw', month)).toThrow();
   for (const text of ['Oops! ' + empty, 'Oops ' + empty, empty + ' for this subscription', 'I agree ' + empty]) {
     expect(() => panelSummary({ ...reply, summary: text }, 'xn--98som070a.tw', month)).toThrow();
@@ -62,8 +64,12 @@ it('recognizes only explicit empty panels for the requested site', () => {
 });
 
 it('keeps keyword text separate from a quota notice in the summary', () => {
-  const keyword = panelText(summary + ' Top Keywords quota exceeded');
+  const keyword = panelText(summary + ' Top Keywords quota exceeded', domain);
   expect(read(keyword)?.source).toBe('mixed');
-  expect(panelText('Weekly usage limit reached Top Keywords')).toBe('quota exceeded');
-  expect(panelText(' '.repeat(4100) + 'quota exceeded')).toBe('quota exceeded');
+  const site = summary.replace(domain, 'geography.tw');
+  expect(panelText(site + ' Top Keywords quota exceeded', 'geography.tw').trim()).toBe(site);
+  expect(panelText('geography.tw Visits Over Time No data available Top Keywords quota exceeded', 'geography.tw')).toBe('quota exceeded');
+  expect(panelText('Top Keywords Weekly limit reached', domain)).toBe('quota exceeded');
+  expect(panelText('Weekly usage limit reached Top Keywords', domain)).toBe('quota exceeded');
+  expect(panelText(' '.repeat(4100) + 'quota exceeded', domain)).toBe('quota exceeded');
 });
