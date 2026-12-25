@@ -60,3 +60,10 @@ it('recognizes only explicit empty panels for the requested site', () => {
   }
   expect(read(summary.replace('500', 'N/A').replace('35.76%', 'N/A').replace('1.02', 'N/A'), response({ Visits: '0' }))).toBeNull();
 });
+
+it('keeps keyword text separate from a quota notice in the summary', () => {
+  const keyword = panelText(summary + ' Top Keywords quota exceeded');
+  expect(read(keyword)?.source).toBe('mixed');
+  expect(panelText('Weekly usage limit reached Top Keywords')).toBe('quota exceeded');
+  expect(panelText(' '.repeat(4100) + 'quota exceeded')).toBe('quota exceeded');
+});

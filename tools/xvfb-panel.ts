@@ -66,11 +66,12 @@ export function panelShares(data: Record<string, unknown>, domain: string, now =
 
 // Never turn a truncated promo or error into a confirmed empty result.
 export function panelText(text: string) {
-  // Keep an explicit quota stop even beyond a section boundary or the IPC text cap.
-  if (/\b(?:limit reached|quota exceeded|weekly (?:usage )?limit)\b/i.test(text.normalize('NFKC').replace(/\s+/g, ' ')))
-    return 'quota exceeded';
   const head = text.split(/Go to traffic and engagement|Top Keywords|Geography|Traffic Sources/i)[0];
-  if ((head !== text || head.length > 4096) && /Visits Over Time No data available/i.test(head.normalize('NFKC').replace(/\s+/g, ' '))) {
+  // A populated panel can list arbitrary keywords. An empty caption has no such section.
+  const empty = /Visits Over Time No data available/i.test(head.normalize('NFKC').replace(/\s+/g, ' '));
+  const notice = (empty ? text : head).normalize('NFKC').replace(/\s+/g, ' ');
+  if (/\b(?:limit reached|quota exceeded|weekly (?:usage )?limit)\b/i.test(notice)) return 'quota exceeded';
+  if (empty && (head !== text || head.length > 4096)) {
     return (text.match(/Weekly usage:\s*\d+\s*\/\s*\d+/i)?.[0] ?? '') + ' Unrecognized panel';
   }
   return head.slice(0, 4096);
