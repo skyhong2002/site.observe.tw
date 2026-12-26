@@ -51,6 +51,8 @@ export async function startRequest(pool: Pool, email: string, raw: unknown, wish
     if ((await rows(conn, "SELECT 1 FROM watches WHERE requester=? AND domain=? AND kind='watch'", [MANUAL, domain])).length)
       return 'tracked';
     if (wish) {
+      // Serialize submissions across all logins for this account until commit.
+      if (!(await rows(conn, 'SELECT token_hash FROM sessions WHERE email=? FOR UPDATE', [email])).length) return 'expired';
       const [count] = await rows<{ n: number }>(conn, 'SELECT COUNT(*) AS n FROM watch_wishes WHERE email=?', [email]);
       if (count.n >= 10) return 'full';
       await conn.query('INSERT INTO watch_wishes(domain,email,requested_at) VALUES (?,?,UTC_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE id=id', [
@@ -91,7 +93,7 @@ export async function verifyWatch(
     const [consumed] = await conn.query('DELETE FROM watch_challenges WHERE ' + active + ' AND domain=?', [...args, row.domain]);
     if (!('affectedRows' in consumed) || !consumed.affectedRows) return 'expired';
     await conn.query('DELETE FROM watch_wishes WHERE domain=?', [row.domain]);
-    await addWatches(conn, MANUAL, [row.domain], { by: email });
+    await addWatches(conn, MANUAL, [row.domain], { by: email, verified: true });
     return 'verified';
   });
 }

@@ -14,3 +14,6 @@ CREATE TABLE watch_wishes (
   requested_at DATETIME(3) NOT NULL,
   KEY wishes_by_user (email)
 );
+
+-- Lock only the requesting account's sessions while enforcing its wish limit.
+CREATE INDEX sessions_email ON sessions (email);

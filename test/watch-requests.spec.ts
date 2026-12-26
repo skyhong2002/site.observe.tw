@@ -81,6 +81,7 @@ describe.skipIf(!url)('watch requests', () => {
     expect(attempts.map((a) => a.headers.location).sort()).toEqual(['/watch/?result=expired', '/watch/?result=verified']);
     expect(resolveTxt).toHaveBeenLastCalledWith('owner.tw.');
     expect(await queue()).toEqual(['owner.tw']);
+    expect(await rows(pool, "SELECT action FROM watch_log WHERE domain='owner.tw'")).toEqual([{ action: 'add:verified' }]);
     expect((await post('reader', 'remove', { domain: 'owner.tw' }, origin, '/watch/remove')).statusCode).toBe(403);
     expect((await post('reader', 'add', { domain: 'other.tw' }, origin, '/watch/')).statusCode).toBe(403);
     expect((await page('')).html()).not.toContain('reader@example.com');
@@ -99,6 +100,17 @@ describe.skipIf(!url)('watch requests', () => {
     await pool.query('UPDATE watch_challenges SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR');
     expect((await post('reader', 'verify', { code })).headers.location).toContain('result=expired');
     expect(await queue()).toEqual([]);
+  });
+  it('limits simultaneous wishes across sessions to ten pending per account', async () => {
+    for (let i = 0; i < 9; i++) await post('other', 'wish', { domain: `test${i}.tw` });
+    await pool.query(
+      "INSERT INTO sessions(token_hash,email,created_at,expires_at) VALUES (?, 'other@example.com', UTC_TIMESTAMP(), UTC_TIMESTAMP()+INTERVAL 1 DAY)",
+      [createHash('sha256').update('second').digest('hex')],
+    );
+    const last = await Promise.all([post('other', 'wish', { domain: 'one.tw' }), post('second', 'wish', { domain: 'two.tw' })]);
+    expect(last.map((r) => r.headers.location).sort()).toEqual(['/watch/?result=full', '/watch/?result=pending']);
+    expect(await rows(pool, 'SELECT domain FROM watch_wishes')).toHaveLength(10);
+    await pool.query('DELETE FROM watch_wishes');
   });
   it('only adds the stored wish after a current admin approves, once', async () => {
     const domain = 'wish.tw';

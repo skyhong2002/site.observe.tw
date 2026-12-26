@@ -70,6 +70,19 @@ describe.skipIf(!url)('technology scans with a database', () => {
   });
   afterEach(() => setRulesForTest(undefined));
 
+  it('keeps reader-verified domains off the browser in scheduled and manual retries', async () => {
+    await pool.query("INSERT INTO watch_log(at,email,action,domain) VALUES (?, 'reader@example.com', 'add:verified', 'news.com.tw')", [
+      NOW,
+    ]);
+    const http = fake({});
+    const browser = fake({});
+    const options = { rules, fetchPage: http.fetchPage, fallback: browser.fetchPage };
+    await runTech(pool, { ...options, now: () => NOW, pauseMs: 0 });
+    await checkNow(pool, 'news.com.tw', { ...options, now: new Date(NOW.getTime() + 31 * 86_400_000) });
+    expect(http.sent.filter((d) => d === 'news.com.tw')).toHaveLength(2);
+    expect(browser.sent).toEqual(['me.blog.tw']);
+  });
+
   it('scans standing lists only, stores detections, and keeps the snapshot through a later failure', async () => {
     const first = fake({ 'news.com.tw': 'WordPress 6.8', 'me.blog.tw': 'Hugo 0.150.0' });
     expect(await runTech(pool, { rules, fetchPage: first.fetchPage, now: () => NOW, pauseMs: 0 })).toMatchObject({ sent: 2, ok: 2 });

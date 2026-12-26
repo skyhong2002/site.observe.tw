@@ -1040,7 +1040,7 @@ export function buildApp(
     const user = await editors.currentUser(request);
     return loginPage(request.query.error, editors.enabled, user && { label: user.name || user.email, admin: editors.isEditor(user.email) });
   });
-  const requestsEnabled = watchRequestsEnabled && editors.enabled;
+  const requestsEnabled = watchRequestsEnabled && !!login?.admins.size;
   const refreshWatchLists = () => {
     views.clear();
     coverageCache.clear();
