@@ -3512,7 +3512,7 @@ a.tag:hover,
 }
 .status-counts {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
   gap: 8px;
   margin: 16px 0 0;
   padding-top: 12px;

@@ -1,37 +1,32 @@
 import { type Pool, rows } from './db.ts';
 import { collectorEnabled } from './distributed-collectors.ts';
+import { requestCounts, statusOutcome } from './request-diagnostics.ts';
 import type { RunConfig } from './scheduler.ts';
 
 /** Only explicitly attributed local sends count; legacy unknown sources stay unknown. */
 export async function localCollectorStatus(pool: Pool, config: RunConfig, now = new Date()) {
-  const refused = `(outcome='refused' OR COALESCE(http_status,0) IN (401,403,429)
-    OR COALESCE(JSON_VALUE(response_meta,'$.reason'),'')='quota-exceeded'
-    OR COALESCE(JSON_VALUE(response_meta,'$.quotaExceeded'),'') IN ('true','1')
-    OR COALESCE(JSON_VALUE(response_meta,'$.exceeded'),'') IN ('true','1'))`;
-  const success = `(outcome='ok' AND NOT ${refused}
-    AND COALESCE(JSON_VALUE(response_meta,'$.reason'),'')<>'no-data')`;
-  const [[heartbeat], [last], [activity], [contribution], [latest]] = await Promise.all([
+  const [[heartbeat], [last], activity, [contribution], [latest]] = await Promise.all([
     rows<{ at: Date | null }>(pool, 'SELECT MAX(started_at) AS at FROM runs WHERE started_at<=?', [now]),
     rows<{ id: number; domain: string; at: Date; outcome: string; http_status: number | null }>(
       pool,
-      "SELECT id,domain,at,outcome,http_status FROM sends WHERE node_id='local' AND at<=? ORDER BY id DESC LIMIT 1",
+      `SELECT id,domain,at,${statusOutcome} AS outcome,http_status FROM sends WHERE node_id='local' AND at<=? ORDER BY id DESC LIMIT 1`,
       [now],
     ),
-    rows<{ requests: number; successful: number; refused: number; pending: number }>(
+    rows<{ bucket: string; n: number }>(
       pool,
-      `SELECT COUNT(*) AS requests,COALESCE(SUM(${success}),0) AS successful,
-        COALESCE(SUM(${refused}),0) AS refused,COALESCE(SUM(outcome='pending'),0) AS pending
-        FROM sends WHERE node_id='local' AND at>=? AND at<=?`,
+      `SELECT ${statusOutcome} AS bucket,COUNT(*) AS n FROM sends WHERE node_id='local' AND at>=? AND at<=? GROUP BY bucket`,
       [new Date(now.getTime() - 86_400_000), now],
     ),
-    rows<{ domains: number }>(pool, `SELECT COUNT(DISTINCT domain) AS domains FROM sends WHERE node_id='local' AND at<=? AND ${success}`, [
-      now,
-    ]),
+    rows<{ domains: number }>(
+      pool,
+      `SELECT COUNT(DISTINCT domain) AS domains FROM sends WHERE node_id='local' AND at<=? AND ${statusOutcome}='ok'`,
+      [now],
+    ),
     rows<{ domain: string; at: Date; month: string | null }>(
       pool,
       `SELECT domain,at,COALESCE(JSON_VALUE(response_meta,'$.latestProfileMonth'),
         JSON_VALUE(response_meta,'$.latestMonth'),target_month) AS month
-        FROM sends WHERE node_id='local' AND at<=? AND ${success} ORDER BY id DESC LIMIT 1`,
+        FROM sends WHERE node_id='local' AND at<=? AND ${statusOutcome}='ok' ORDER BY id DESC LIMIT 1`,
       [now],
     ),
   ]);
@@ -59,13 +54,7 @@ export async function localCollectorStatus(pool: Pool, config: RunConfig, now = 
           expired: false,
         }
       : null,
-    last24h: {
-      requests: Number(activity.requests),
-      successfulRequests: Number(activity.successful),
-      refused: Number(activity.refused),
-      failed: Number(activity.requests) - Number(activity.successful) - Number(activity.refused) - Number(activity.pending),
-      pending: Number(activity.pending),
-    },
+    last24h: requestCounts(activity),
     contribution: {
       domains: Number(contribution.domains),
       latest:

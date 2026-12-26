@@ -3,6 +3,7 @@ import { configuredNodes } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
 import { collectorControl, collectorEnabled, distributedEnabled } from './distributed-collectors.ts';
 import { localCollectorStatus } from './local-collector-status.ts';
+import { requestCounts, statusOutcome } from './request-diagnostics.ts';
 import type { RunConfig } from './scheduler.ts';
 
 /** Public, read-only summaries. A heartbeat is independent of upstream success. */
@@ -21,14 +22,14 @@ export async function contributorStatus(pool: Pool, now = new Date(), config?: R
       http_status: number | null;
     }>(
       pool,
-      `SELECT j.source_node,j.send_id,s.domain,j.created_at,j.expires_at,j.claimed_at,j.completed_at,s.outcome,s.http_status
+      `SELECT j.source_node,j.send_id,s.domain,j.created_at,j.expires_at,j.claimed_at,j.completed_at,${statusOutcome} AS outcome,s.http_status
       FROM contributor_jobs j JOIN (SELECT source_node,MAX(send_id) AS send_id FROM contributor_jobs GROUP BY source_node) recent
       ON j.send_id=recent.send_id JOIN sends s ON s.id=j.send_id`,
     ),
-    rows<{ source_node: string; outcome: string; n: number }>(
+    rows<{ source_node: string; bucket: string; n: number }>(
       pool,
-      `SELECT j.source_node,s.outcome,COUNT(*) AS n FROM contributor_jobs j JOIN sends s ON s.id=j.send_id
-       WHERE s.at>=? AND s.at<=? GROUP BY j.source_node,s.outcome`,
+      `SELECT j.source_node,${statusOutcome} AS bucket,COUNT(*) AS n FROM contributor_jobs j JOIN sends s ON s.id=j.send_id
+       WHERE s.at>=? AND s.at<=? GROUP BY j.source_node,bucket`,
       [new Date(now.getTime() - 86_400_000), now],
     ),
     rows<{ source_node: string; domains: number; observations: number }>(
@@ -73,7 +74,6 @@ export async function contributorStatus(pool: Pool, now = new Date(), config?: R
           : online
             ? 'online'
             : 'offline';
-      const counts = new Map(activity.filter((row) => row.source_node === id).map((row) => [row.outcome, Number(row.n)]));
       return {
         id,
         state,
@@ -92,13 +92,7 @@ export async function contributorStatus(pool: Pool, now = new Date(), config?: R
               expired: job.outcome === 'pending' && job.expires_at <= now,
             }
           : null,
-        last24h: {
-          requests: [...counts.values()].reduce((sum, n) => sum + n, 0),
-          successfulRequests: counts.get('ok') ?? 0,
-          refused: counts.get('refused') ?? 0,
-          failed: [...counts.entries()].reduce((sum, [outcome, n]) => sum + (['ok', 'refused', 'pending'].includes(outcome) ? 0 : n), 0),
-          pending: counts.get('pending') ?? 0,
-        },
+        last24h: requestCounts(activity.filter((row) => row.source_node === id)),
         contribution: {
           domains: Number(contribution?.domains ?? 0),
           observations: Number(contribution?.observations ?? 0),
