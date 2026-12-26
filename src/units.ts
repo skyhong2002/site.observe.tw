@@ -14,6 +14,10 @@ export const UNITS_SCRIPT = `<script>
     const [size, name] = n >= 1e8 ? [1e8, '億'] : n >= 1e4 ? [1e4, '萬'] : [1, ''];
     return [Number((n / size).toPrecision(digits)).toLocaleString('en-US', { maximumFractionDigits: 3 }), name];
   };
+  const converted = (_, text, unit) => {
+    const [value, name] = say(text, unit);
+    return name ? value + ' ' + name : value;
+  };
   const kept = new WeakMap();
   // Only the parts of the page that changed: the full table has thousands of figures.
   const within = (root, selector) => [...(root.matches(selector) ? [root] : []), ...root.querySelectorAll(selector)];
@@ -29,6 +33,12 @@ export const UNITS_SCRIPT = `<script>
       if (number.data !== found[1] + value) number.data = found[1] + value;
       if (unit.textContent !== name) unit.textContent = name;
     }
+    // Only the final visit count, never a number in the tag name or domain.
+    for (const link of within(root, '.cloud a[title], .leaders a[title]')) {
+      const original = kept.get(link) ?? link.title;
+      kept.set(link, original);
+      link.title = zh ? original.replace(/(\\d[\\d.]*)([kmb])$/, converted) : original;
+    }
     const inside = root.closest(TEXT);
     for (const host of inside ? [root] : within(root, TEXT)) {
       const walk = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
@@ -38,7 +48,7 @@ export const UNITS_SCRIPT = `<script>
         // Text written again since the last pass is a new original.
         const original = was && node.data === was.shown ? was.original : node.data;
         const shown = zh
-          ? original.replace(/(?<![\\w.-])(\\d[\\d.]*)([kmb])(?![\\w.-])/g, (_, text, unit) => { const [value, name] = say(text, unit); return name ? value + ' ' + name : value; })
+          ? original.replace(/(?<![\\w.-])(\\d[\\d.]*)([kmb])(?![\\w.-])/g, converted)
           : original;
         if (shown !== original || was) kept.set(node, { original, shown });
         if (node.data !== shown) node.data = shown;

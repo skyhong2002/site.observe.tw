@@ -1501,14 +1501,6 @@
     margin: 0;
   }
 }
-.watch-skipped {
-  margin: 0 0 20px;
-  overflow-wrap: anywhere;
-}
-.watch-skipped ul {
-  margin: 6px 0;
-  padding-left: 22px;
-}
 @media (max-width: 760px) {
   .status-technical > summary {
     line-height: 24px;

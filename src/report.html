@@ -607,7 +607,7 @@ function rankingRow(r, cal) {
   };
   const by = currentSort().key;
   tr.innerHTML = COLS.map((c) => `<td class="${c.cls}${c.key === by && hiddenOnPhones(by) ? ' sorted' : ''}" data-name="${plainLabel(c)}">${cells[c.key]}</td>`).join('');
-  const pts = cal.map((k) => ({ key: k, value: twVisits(state.data.sites[r.domain].m[k]) }));
+  const pts = cal.map((k) => ({ key: k, value: k === state.to ? r.twVisits : twVisits(state.data.sites[r.domain].m[k]) }));
   tr.querySelector('.spark-cell').append(lineChart(pts, { width: 64, height: 24, pad: { t: 3, r: 3, b: 3, l: 3 }, mark: state.from === state.data.months[state.data.months.indexOf(state.to) - 1] ? null : state.from, yMin0: false, label: '台灣造訪' }));
   return tr;
 }

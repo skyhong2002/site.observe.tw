@@ -1460,8 +1460,8 @@ describe.skipIf(!url)('with a database', () => {
     });
     const back = new URL(String(added.headers.location), 'https://site.observe.tw');
     expect([back.pathname, back.searchParams.get('added'), back.searchParams.get('refused')]).toEqual(['/watch/', '2', '3']);
-    // The lines passed over come back by name, not only as a count.
-    expect(back.searchParams.get('skipped')?.split('\n')).toHaveLength(3);
+    // What was typed never reaches an address, which browsers and logs keep.
+    expect([...back.searchParams.keys()]).toEqual(['added', 'refused']);
     expect(await rows(pool, "SELECT domain, added_by, note FROM watches WHERE requester = 'manual' ORDER BY domain")).toEqual([
       { domain: 'x.com.tw', added_by: 'sky9109@gmail.com', note: '吉進要的' },
       { domain: 'y.com.tw', added_by: 'sky9109@gmail.com', note: '吉進要的' },

@@ -1985,8 +1985,11 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     if (policy.reason === 'waiting-for-month') return '尚未取得新月份資料，無法估算完成時間';
     const eta = status.throughput?.conditionalCompletionAt;
     if (!eta) return '近 24 小時未存到目標月份資料，無法估算完成時間';
+    // The rate covers every unfinished site; those waiting for a person are not part of what finishes by itself.
+    const counted = Date.parse(status.throughput!.hourly.at(-1)!.endingAt);
+    const automatic = remaining - (collection?.manualNeeded ?? 0);
     const earliest = Math.max(
-      Date.parse(eta),
+      counted + Math.round(((Date.parse(eta) - counted) * automatic) / remaining),
       collection?.latestRetryAt ? Date.parse(collection.latestRetryAt) : 0,
       next ? Date.parse(next) : 0,
     );
@@ -2190,7 +2193,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       nav: 'status',
       method: methodPart(
         '如何閱讀本頁',
-        '<p>查看本頁只讀取本站資料。月份進度包含自動資料、可信社群與人工補登。先用全部尚未完整的站數除以近 24 小時成功儲存目標月份資料的相異站數，假設速度不變、每站一次就能補齊。自動收集的估計完成時間取此推算、各站最早可重試時間與排程可恢復時間中最晚者。實際可能更久，需人工補登的網站另列。</p><p>最近請求只列 Similarweb 的收集紀錄，成功代表程式已解析並保存資料，不代表所有網域都已發布該月份。</p><p>最早可送出時間綜合本機限速、冷卻與探查預算，並非逐站預約時間。等待期間的排程檢查只讀本站資料庫。</p>',
+        '<p>查看本頁只讀取本站資料。月份進度包含自動資料、可信社群與人工補登。先用可自動補齊的未完整站數除以近 24 小時成功儲存目標月份資料的相異站數，假設速度不變、每站一次就能補齊。自動收集的估計完成時間取此推算、各站最早可重試時間與排程可恢復時間中最晚者。實際可能更久，需人工補登的網站另列。</p><p>最近請求只列 Similarweb 的收集紀錄，成功代表程式已解析並保存資料，不代表所有網域都已發布該月份。</p><p>最早可送出時間綜合本機限速、冷卻與探查預算，並非逐站預約時間。等待期間的排程檢查只讀本站資料庫。</p>',
       ),
     },
   );
@@ -2317,7 +2320,6 @@ export function watchPage({
   manual,
   others,
   flash,
-  skipped = [],
   totals,
   list = null,
   queue = new Map(),
@@ -2333,7 +2335,6 @@ export function watchPage({
   manual: WatchRow[];
   others: Array<{ requester: string; domains: number }>;
   flash: string | null;
-  skipped?: string[];
   totals?: { manual: number; list?: number };
   /** Another requester's standing list, shown read-only. */
   list?: { requester: string; rows: WatchRow[] } | null;
@@ -2405,12 +2406,7 @@ ${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` 
 <p class="watch-tag-empty" data-tag-empty hidden>沒有符合的標籤。</p><small>不選就不加新標籤；已有標籤會保留。</small></fieldset>
 <div class="watch-submit"><button type="submit" class="primary">加入追蹤</button><span data-tag-count role="status" hidden></span></div></form></details>${WATCH_TAG_SCRIPT}`
     : `<p class="note quiet-note">僅限指定管理員加入或移除網域。${loginEnabled && !signedIn ? '管理員請<a href="/auth/google?next=/watch/">登入</a>。' : ''}</p>`;
-  const feedback = flash
-    ? notice(flash.startsWith('已') ? (skipped.length || flash.includes('略過') ? 'warn' : 'ok') : 'error', displayHtml(flash))
-    : '';
-  const skippedLines = skipped.length
-    ? `<div class="watch-skipped"><strong>略過的內容</strong><ul>${skipped.map((line) => `<li><code>${html(line)}</code></li>`).join('')}</ul></div>`
-    : '';
+  const feedback = flash ? notice(flash.startsWith('已') ? (flash.includes('略過') ? 'warn' : 'ok') : 'error', displayHtml(flash)) : '';
   const content = rows.length
     ? `<div class="manage-list-head">
     <a class="manage-action" href="/status/collection/?unupdated=1">查看全部尚未更新的網站 →</a>
@@ -2431,7 +2427,7 @@ ${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` 
       title: '追蹤網域',
       dek: `追蹤名單與各站最新一個月的全站造訪${targetMonth ? '，目標月份為 ' + monthLabel(targetMonth) : ''}。`,
     },
-    `${feedback}${skippedLines}${tabs}${form}<section class="block" id="list" aria-label="${requesterLabel(list?.requester ?? 'manual')}">${content}</section>`,
+    `${feedback}${tabs}${form}<section class="block" id="list" aria-label="${requesterLabel(list?.requester ?? 'manual')}">${content}</section>`,
     {
       nav: 'watch',
       method: `${TRAFFIC_METHOD}${methodPart('更新方式與其他來源', `<p>Similarweb 依缺漏佇列、限速與冷卻決定是否送出資料請求；每小時的排程檢查可完全不送出請求。網站技術掃描與 Cloudflare Radar 使用獨立的每日排程，不使用 Similarweb 額度；Radar 只補尚未嘗試且沒有排名的網域。Similarweb 只提供最新一個月的搜尋與 AI 占比，開始追蹤後才會逐月保存。</p><p>其他來源：${services.map((o) => `<a href="/watch/?list=${encodeURIComponent(o.requester)}#list">${requesterLabel(o.requester)} ${o.domains} 個</a>`).join('、') || '沒有'}。這些清單由各服務自己維護。「資料月份」以本站從 Similarweb 抓到的最新造訪量為準，不含人工補登。</p>`)}`,

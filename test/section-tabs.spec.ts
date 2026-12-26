@@ -52,7 +52,7 @@ it('renders the shared search and mobile navigation controls, and puts the site 
   expect($('.page-head').next().attr('class')).toBe('subnav');
 });
 
-it('shows the full watch totals, labels the public subset and safely lists skipped lines', () => {
+it('shows the full watch totals, labels the public subset and warns about skipped lines', () => {
   const rows = Array.from({ length: 30 }, (_, i) => ({
     domain: 'site' + i + '.tw',
     requester: 'manual',
@@ -88,7 +88,6 @@ it('shows the full watch totals, labels the public subset and safely lists skipp
       },
       totals: { manual: 57, list: 48 },
       flash: '已加入 2 個網域，1 行略過。',
-      skipped: ['bad <img>'],
     }),
   );
   expect(
@@ -109,8 +108,6 @@ it('shows the full watch totals, labels the public subset and safely lists skipp
   expect($('#list [href*="unupdated"]').attr('href')).toBe('/status/collection/?unupdated=1');
   expect($('.watch-scope').first().text()).toContain('只能搜尋前 30 站');
   expect($('.manage-count').first().text()).toBe('前 30 站，共 48 站');
-  expect($('.watch-skipped li').text()).toBe('bad <img>');
-  expect($('.watch-skipped img')).toHaveLength(0);
   expect($('.flash.is-warn')).toHaveLength(1);
   expect(SOURCE_LABEL.blog).toBe('部落格');
 });

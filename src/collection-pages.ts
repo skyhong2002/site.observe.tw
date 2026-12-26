@@ -142,11 +142,11 @@ function missingCell(e: CollectionEntry) {
     <div class="phone-gap">${status}<div>${count}<p>${html(fields.join('、'))}</p></div></div>`;
 }
 
-/** `nodes`: how many collectors each keep their own allowance; the single site-wide figures do not apply then. */
-function schedulingNote(policy?: FetchPolicy, nodes = 0) {
+/** `nodes`: given when collectors each keep their own allowance, even with none active; the single site-wide figures do not apply then. */
+function schedulingNote(policy?: FetchPolicy, nodes?: number) {
+  if (nodes !== undefined)
+    return `<details class="collection-schedule"><summary><strong>Similarweb：${nodes ? `${nodes} 個` : '各'}節點分別收集</strong></summary><p>每個節點有自己的速率與等待時間，沒有單一的全站上限；逐站依收集優先順序分派。各節點現況見<a href="/status/">總覽</a>的技術細節。</p></details>`;
   if (!policy) return '';
-  if (nodes)
-    return `<details class="collection-schedule"><summary><strong>Similarweb：${nodes} 個節點分別收集</strong></summary><p>每個節點有自己的速率與等待時間，沒有單一的全站上限；逐站依收集優先順序分派。各節點現況見<a href="/status/">總覽</a>的技術細節。</p></details>`;
   const reason =
     (
       {
@@ -177,7 +177,7 @@ export function collectionPage(
     expedite = { enabled: false },
     search = '',
     unupdated = false,
-    nodes = 0,
+    nodes,
   }: { expedite?: { enabled: boolean; notice?: 'add' | 'remove' }; search?: string; unupdated?: boolean; nodes?: number } = {},
 ) {
   const { month, summary } = collection;

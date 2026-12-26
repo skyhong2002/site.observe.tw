@@ -31,7 +31,7 @@ const page = () =>
       '',
       3,
       'units',
-    )}<p class="figure-text">上月 45.00m，見 v1.5m-beta</p>${lineChart(
+    )}<div class="cloud"><a title="5k：1 個網站，累計 45.00m">5k</a></div><p class="figure-text">上月 45.00m，見 v1.5m-beta</p>${lineChart(
       [
         { month: '202610', value: 40 },
         { month: '202611', value: 53 },
@@ -65,6 +65,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await figures()).toEqual(chinese);
       expect(await tab.locator('.figure-text').innerText()).toBe('上月 4,500 萬，見 v1.5m-beta');
       expect(await tab.locator('.chart-wide .tick').allTextContents()).toContain('6,000 萬');
+      expect(await tab.locator('.cloud a').getAttribute('title')).toBe('5k：1 個網站，累計 4,500 萬');
       // Sorting keeps working on the stored values.
       await tab.locator('#units').getByRole('button', { name: '全站造訪' }).click();
       expect(await names()).toEqual(['c.tw', 'a.tw', 'b.tw', 'd.tw']);
@@ -83,6 +84,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect((await figures()).slice(0, 4)).toEqual(english);
       expect(await tab.locator('.figure-text').innerText()).toBe('上月 45.00m，見 v1.5m-beta');
 
+      expect(await tab.locator('.cloud a').getAttribute('title')).toBe('5k：1 個網站，累計 45.00m');
       const why = tab.locator('.why');
       const estimate = tab.locator('button.estimate');
       expect(await estimate.count()).toBe(1);

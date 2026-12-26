@@ -1046,7 +1046,6 @@ export function buildApp(
       domain?: string;
       back?: string;
       note?: string;
-      skipped?: string;
     };
   }>('/watch/', async (request, reply) => {
     const [user, manual, others] = await Promise.all([
@@ -1093,7 +1092,6 @@ export function buildApp(
       queue,
       refused,
       topicsByDomain: sites,
-      skipped: typeof q.skipped === 'string' ? q.skipped.slice(0, 1000).split('\n').filter(Boolean).slice(0, 10) : [],
       totals: { manual: manual.length, ...(listOf ? { list: listed.length } : {}) },
       tagChoices,
       draft: draftDomain
@@ -1207,15 +1205,6 @@ export function buildApp(
           : `/watch/?${new URLSearchParams({
               added: String(r.added.length),
               ...(body?.domain === undefined ? { refused: String(r.refused.length) } : {}),
-              // Which lines were passed over, cut to what an address can carry.
-              ...(r.refused.length
-                ? {
-                    skipped: r.refused
-                      .slice(0, 10)
-                      .map((line) => line.slice(0, 80))
-                      .join('\n'),
-                  }
-                : {}),
             })}`,
         303,
       );
@@ -1240,11 +1229,10 @@ export function buildApp(
     const month = request.query.month ?? currentMonth;
     const search = collectionSearchText(request.query.q);
     if (!validCollectionMonth(month)) return reply.code(400).send({ error: 'invalid month' });
-    const [collection, months, editor, policy, collectors] = await Promise.all([
+    const [collection, months, editor, collectors] = await Promise.all([
       loadCollection(pool, config, month),
       collectionMonths(pool, config),
       editors.currentEditor(request),
-      fetchPolicy(pool, config),
       distributedStatus(pool, config),
     ]);
     const state = ['all', 'missing', 'pending', 'retry', 'retry-wait', 'manual-needed', 'complete'].includes(request.query.state ?? '')
@@ -1271,12 +1259,12 @@ export function buildApp(
       Math.max(1, Math.floor(Number(request.query.page) || 1)),
       publicDomain(request.query.saved) || '',
       validCollectionSource(request.query.source),
-      policy,
+      collectors?.mode === 'distributed' ? undefined : await fetchPolicy(pool, config),
       validCollectionSort(request.query.sort),
       {
         search,
         unupdated: request.query.unupdated === '1',
-        nodes: collectors?.mode === 'distributed' ? collectors.activeNodes.length : 0,
+        nodes: collectors?.mode === 'distributed' ? collectors.activeNodes.length : undefined,
         expedite: {
           enabled: config.collectionEnabled && month === currentMonth,
           notice: request.query.expedite === 'add' || request.query.expedite === 'remove' ? request.query.expedite : undefined,

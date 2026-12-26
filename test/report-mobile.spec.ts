@@ -298,6 +298,16 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await page.locator('.report-main').innerText()).not.toContain('下方仍是上一次的結果');
       await page.locator('#retry').click();
       await page.waitForSelector('.ranking-table tbody tr:nth-child(3)');
+      // The published figure can differ from the product of the rounded inputs.
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.route('**/api/v1/history**', (route) =>
+        route.fulfill({ json: { ...data, listed: { 'site0.tw': { rank: 1, taiwanVisits: 9.8 } } } }),
+      );
+      await page.goto(address);
+      const published = page.locator('.ranking-table tbody tr').first();
+      await published.locator('.spark').hover({ position: { x: 61, y: 12 } });
+      expect(await published.locator('.traffic-cell').first().textContent()).toBe('9.8m');
+      expect(await page.locator('#tip').innerText()).toContain('台灣造訪 9.8m');
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

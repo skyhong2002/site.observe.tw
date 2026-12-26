@@ -628,7 +628,8 @@ describe.skipIf(!url)('monthly collection database', () => {
     expect(early.text().replace(/\s+/g, ' ')).toContain('自動收集最快 11/13 18:00 後完成');
     expect(early.find('.status-manual').text()).toContain('1 站需人工補登，不會自動完成');
     expect(early.find('.status-manual').attr('href')).toContain('state=manual-needed');
-    expect(next('2026-11-14T14:00:00Z').text().replace(/\s+/g, ' ')).toContain('最快 11/14 22:00 後完成');
+    // 150 hours for all three at this rate is 100 for the two that finish by themselves.
+    expect(next('2026-11-16T16:00:00Z').text().replace(/\s+/g, ' ')).toContain('最快 11/14 22:00 後完成');
   });
   it('retries missing data with a durable delay and a monthly attempt budget, but does not penalize refusals', async () => {
     await watch('retry.tw');
