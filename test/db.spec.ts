@@ -73,6 +73,88 @@ describe.skipIf(!url)('with a database', () => {
       [new Date('2026-10-20T00:00:00Z'), new Date('2026-10-20T00:00:00Z')],
     );
 
+  it('tells the public the same change and rank on every page, rounded only after comparing', async () => {
+    const at = new Date('2026-10-20T00:00:00Z');
+    const site = async (
+      domain: string,
+      name: string,
+      before: number,
+      now: number,
+      share: number,
+      search = [0.4, 0.4],
+      topics = ['新聞'],
+    ) => {
+      for (const [month, visits, fromSearch] of [
+        ['202608', before, search[0]],
+        ['202609', now, search[1]],
+      ] as const) {
+        await pool.query('INSERT INTO traffic_months (domain, month, visits, first_seen_at, fetched_at) VALUES (?, ?, ?, ?, ?)', [
+          domain,
+          month,
+          visits,
+          at,
+          at,
+        ]);
+        await pool.query('INSERT INTO traffic_profiles (domain, month, profile, first_seen_at, fetched_at) VALUES (?, ?, ?, ?, ?)', [
+          domain,
+          month,
+          JSON.stringify({ month, countries: [{ code: 'TW', share }], channels: { SearchOrganic: fromSearch } }),
+          at,
+          at,
+        ]);
+      }
+      await pool.query('INSERT INTO site_metadata (domain, name, topics, updated_at, updated_by) VALUES (?, ?, ?, ?, ?)', [
+        domain,
+        name,
+        JSON.stringify(topics),
+        at,
+        'editor@example.com',
+      ]);
+      await pool.query("INSERT INTO watches (requester, domain, kind, requested_at) VALUES ('manual', ?, 'watch', ?)", [domain, at]);
+    };
+    // 14.44m → 14.73m is +2.0%; rounded first it would read 14m → 15m, +7.1%.
+    await site('haifeng.com.tw', '海風', 14_440_000, 14_730_000, 0.96, [0.4449, 0.4551]);
+    await site('daoyu.com.tw', '島嶼', 11_000_000, 10_400_000, 0.946, undefined, ['新聞', '購物']);
+    const server = app();
+    const history = (await server.inject('/api/v1/history?month=202609&from=202608')).json();
+    expect(history.total).toBe(2);
+    expect(history.listed['haifeng.com.tw']).toMatchObject({ rank: 1, taiwanVisits: 14 });
+    // A reader learns no more of a change than the published figures already tell.
+    expect(history.listed['haifeng.com.tw']).not.toHaveProperty('growth');
+    const table = load((await server.inject('/table/?month=202609&from=202608')).body);
+    expect(table('#ranking tbody tr').first().text()).toContain('▲2%');
+    expect(table('.results-line').text()).toContain('2 個網站');
+    // The site's own page: visits +2.0%, search 44.49% → 45.51% reads 44% → 46%, and its change says that and no more.
+    const own = load((await server.inject('/site/haifeng.com.tw/')).body);
+    expect(own('.hero-change .delta').text()).toBe('▲2%');
+    expect(own('.site-stats .shift').first().text()).toBe('▲2 個百分點');
+    expect(own('.share-row .shift').first().text()).toBe('▲2 個百分點');
+    expect(own('.hero-facts dd').first().text()).toBe('約 14m');
+    // Tag totals keep their meaning when a tag is excluded; what each choice would list is beside them.
+    const excluding = (await server.inject('/api/v1/history?month=202609&from=202608&exclude=新聞')).json();
+    expect(excluding.filterTopics).toEqual([
+      { topic: '新聞', sites: 2 },
+      { topic: '購物', sites: 1 },
+    ]);
+    expect(excluding.filterCounts).toEqual([
+      { topic: '新聞', sites: 2 },
+      { topic: '購物', sites: 0 },
+    ]);
+    // 10.4m × 94.6% is 9.8m wherever the page says it; from rounded figures it would be 9.5m.
+    const island = load((await server.inject('/site/daoyu.com.tw/')).body);
+    expect(island('.hero-facts dd').first().text()).toBe('約 9.8m');
+    expect(island('.composition .chart-box').eq(1).find('.share-visits').first().text()).toContain('9.8m');
+    // The header's search opens an exact match and lists the rest.
+    const exact = await server.inject(`/search/?q=${encodeURIComponent('海風')}`);
+    expect([exact.statusCode, exact.headers.location]).toEqual([303, '/site/haifeng.com.tw/']);
+    const listed = load((await server.inject('/search/?q=com.tw')).body);
+    expect(listed('#search-results tbody tr')).toHaveLength(2);
+    expect(listed('#search-results .site-name').first().attr('href')).toBe('/site/haifeng.com.tw/');
+    expect(load((await server.inject('/search/?q=nothing')).body)('.empty').text()).toContain('沒有符合「nothing」的網站');
+    expect((await server.inject('/search/suggest?q=dao')).json()).toEqual({ sites: [{ domain: 'daoyu.com.tw', name: '島嶼' }] });
+    await server.close();
+  });
+
   it('fills missing icons by priority and immediately serves a newly discovered domain', async () => {
     const bytes = Buffer.from('ffd8ffe0', 'hex');
     const found = { body: bytes, type: 'image/jpeg' };
@@ -513,7 +595,7 @@ describe.skipIf(!url)('with a database', () => {
     expect($('.status-dashboard').text()).not.toContain('Similarweb 待抓佇列');
     expect(requests.map((r) => r.sendId)).toEqual(originalOrder);
     const empty = load(statusPage(base));
-    expect(empty('#status-requests .empty').text()).toContain('尚無請求或預留紀錄');
+    expect(empty('.status-recent .empty').text()).toContain('尚無請求或預留紀錄');
     expect(empty('.status-current').text()).not.toContain('恢復正常');
   });
 
@@ -717,7 +799,7 @@ describe.skipIf(!url)('with a database', () => {
     const without = (await server.inject(`/api/v1/rankings?month=202609&exclude=${encodeURIComponent('新聞')}`)).json();
     expect(without.exclude).toEqual(['新聞']);
     expect(without.sites.map((s: { domain: string; rank: number }) => [s.domain, s.rank])).toEqual([['b.com.tw', 1]]);
-    expect((await server.inject(`/table/?month=202609&exclude=${encodeURIComponent('新聞')}`)).body).toContain('排除 新聞');
+    expect((await server.inject(`/table/?month=202609&exclude=${encodeURIComponent('新聞')}`)).body).toContain('不含 新聞');
     expect((await server.inject('/site/a.com.tw/')).body).toContain('清楚的名稱');
     expect((await server.inject('/api/v1/sites/a.com.tw')).json()).toMatchObject({ name: '清楚的名稱', topics: ['台灣', '新聞', '社群'] });
     expect((await server.inject('/api/v1/topics/all?topic=新聞')).json().sites.map((s: { domain: string }) => s.domain)).toEqual([
@@ -769,8 +851,8 @@ describe.skipIf(!url)('with a database', () => {
     );
     // Both sites now carry 非台灣: the pages leave them out until told otherwise; the API leaves nothing out unless asked.
     const fresh = app();
-    expect((await fresh.inject('/table/?month=202609')).body).toContain('排除 非台灣');
-    expect((await fresh.inject('/table/?month=202609&exclude=')).body).not.toContain('排除 非台灣');
+    expect((await fresh.inject('/table/?month=202609')).body).toContain('不含 非台灣');
+    expect((await fresh.inject('/table/?month=202609&exclude=')).body).not.toContain('不含 非台灣');
     expect((await fresh.inject('/api/v1/rankings?month=202609')).json().exclude).toEqual([]);
     await fresh.close();
     await server.close();
@@ -1347,7 +1429,7 @@ describe.skipIf(!url)('with a database', () => {
     const reader = await signIn();
     expect(reader.location).toBe('/watch/');
     const readerPage = load((await server.inject({ url: '/watch/', headers: { cookie: reader.cookie } })).body);
-    expect(readerPage('.flash').text()).toBe('僅限指定管理員加入或移除網域。');
+    expect(readerPage('.quiet-note').text()).toBe('僅限指定管理員加入或移除網域。');
     expect(readerPage('.watch-form')).toHaveLength(0);
     expect((await form(reader.cookie, '/watch/', { domains: 'x.com.tw' })).statusCode).toBe(403);
     expect((await form(reader.cookie, '/watch/remove', { domain: 'x.com.tw' })).statusCode).toBe(403);
@@ -1360,8 +1442,8 @@ describe.skipIf(!url)('with a database', () => {
     const legacyCookie = cookie?.replace(/^site_session=/, 'traffic_session=');
     expect((await server.inject({ url: '/watch/', headers: { cookie: legacyCookie } })).body).toContain('加入追蹤');
     const publicPage = load((await server.inject('/watch/')).body);
-    expect(publicPage('.flash').text()).toBe('僅限指定管理員加入或移除網域。管理員請登入。');
-    expect(publicPage('.flash a').attr('href')).toBe('/auth/google?next=/watch/');
+    expect(publicPage('.quiet-note').text()).toBe('僅限指定管理員加入或移除網域。管理員請登入。');
+    expect(publicPage('.quiet-note a').attr('href')).toBe('/auth/google?next=/watch/');
     expect(publicPage('.watch-form')).toHaveLength(0);
     const editorPage = load((await server.inject({ url: '/watch/', headers: { cookie } })).body);
     expect(editorPage('.watch-form [name=tagMode][checked]').val()).toBe('auto');
@@ -1376,7 +1458,10 @@ describe.skipIf(!url)('with a database', () => {
       domains: 'https://www.x.com.tw/news/1\ny.com.tw, not a domain',
       note: '吉進要的',
     });
-    expect(added.headers.location).toBe('/watch/?added=2&refused=3');
+    const back = new URL(String(added.headers.location), 'https://site.observe.tw');
+    expect([back.pathname, back.searchParams.get('added'), back.searchParams.get('refused')]).toEqual(['/watch/', '2', '3']);
+    // What was typed never reaches an address, which browsers and logs keep.
+    expect([...back.searchParams.keys()]).toEqual(['added', 'refused']);
     expect(await rows(pool, "SELECT domain, added_by, note FROM watches WHERE requester = 'manual' ORDER BY domain")).toEqual([
       { domain: 'x.com.tw', added_by: 'sky9109@gmail.com', note: '吉進要的' },
       { domain: 'y.com.tw', added_by: 'sky9109@gmail.com', note: '吉進要的' },
@@ -1463,11 +1548,13 @@ describe.skipIf(!url)('with a database', () => {
     expect(updated('.watch-form [name="note"], .watch-form textarea, .watch-form select')).toHaveLength(0);
     const labelsFor = (domain: string) =>
       updated('tr')
-        .filter((_, tr) => updated(tr).find('.site-name').text() === domain)
+        .filter((_, tr) => updated(tr).find('.site-name').attr('href') === `/site/${domain}/`)
         .find('.tag')
         .map((_, a) => updated(a).text())
         .get();
     expect(labelsFor('x.com.tw')).toEqual(['其他', '新聞媒體', '科技']);
+    expect(updated('a.site-name[href="/site/y.com.tw/"]').text()).toBe('Existing name');
+    expect(updated('#manual-watches .site-domain').text()).toContain('y.com.tw');
     expect(labelsFor('y.com.tw')).toEqual(['科技', '新聞媒體']);
     expect(updated('tbody').text()).not.toContain('吉進要的');
     expect(await rows(pool, "SELECT name FROM site_metadata WHERE domain = 'y.com.tw'")).toEqual([{ name: 'Existing name' }]);
@@ -1712,8 +1799,8 @@ describe.skipIf(!url)('with a database', () => {
     );
     expect(ranks.map((r) => [r.domain, radarLabel({ rank: r.rank, bucket: r.bucket, bucketLowerBound: r.bucket_lower_bound })])).toEqual([
       ['a.com.tw', '第 12 名'],
-      ['b.com.tw', '前 20,000 名'],
-      ['c.com.tw', '未入前 200,000 名'],
+      ['b.com.tw', '前 2 萬名'],
+      ['c.com.tw', '未入前 20 萬名'],
     ]);
     // A new domain is attempted once; a refusal is not retried.
     await pool.query("INSERT INTO watches (requester, domain, kind, requested_at) VALUES ('tag', 'new.tw', 'watch', ?)", [now]);
@@ -1738,7 +1825,7 @@ describe.skipIf(!url)('with a database', () => {
       domains: { 'a.com.tw': [{ rank: 12, bucket: null, dateEnd: '2026-10-20T00:00:00.000Z' }] },
     });
     expect(Object.keys(res.json().domains)).toEqual(['a.com.tw']);
-    expect((await server.inject('/site/c.com.tw/')).body).toContain('未入前 200,000 名');
+    expect((await server.inject('/site/c.com.tw/')).body).toContain('未入前 20 萬名');
     await server.close();
   });
 });

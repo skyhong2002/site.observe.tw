@@ -34,6 +34,8 @@ function open(storage = new Map<string, string>(), overrides: Partial<ManualForm
   };
   const otherMonth = { value: String($('#manual-other-month').val()) };
   const picker = {
+    parentElement: { close: () => {}, showModal: () => {} },
+    querySelector: () => ({ hidden: true, addEventListener: () => {} }),
     elements: { namedItem: () => otherMonth },
     addEventListener: (event: string, fn: Listener) => listeners.set('picker-' + event, fn),
   };

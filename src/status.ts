@@ -237,7 +237,20 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     policy: effectivePolicy,
     egressExperiment,
     requests,
-    collection: collection ? { month: collection.month, ...collection.summary } : null,
+    collection: collection
+      ? {
+          month: collection.month,
+          ...collection.summary,
+          // Waiting sites aren't in the ready queue yet. Manual and complete sites never delay automatic completion.
+          latestRetryAt: collection.entries.reduce<string | null>(
+            (latest, entry) =>
+              entry.status === 'retry-wait' && entry.nextAttemptAt && (!latest || entry.nextAttemptAt > latest)
+                ? entry.nextAttemptAt
+                : latest,
+            null,
+          ),
+        }
+      : null,
     priority: config.priority,
     coolingDownUntil: distributed?.mode === 'distributed' ? effectivePolicy.coolingDownUntil : (cooling?.toISOString() ?? null),
     refusedSince: refused?.toISOString() ?? null,

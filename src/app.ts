@@ -42,7 +42,8 @@ import {
 } from './crowd.ts';
 import { loadCrux } from './crux.ts';
 import { inTransaction, type Pool, rows } from './db.ts';
-import { collectorPermit, distributedEnabled } from './distributed-collectors.ts';
+import { collectorPermit, distributedEnabled, distributedStatus } from './distributed-collectors.ts';
+import { displayDomainText } from './domain-display.ts';
 import { fetchPolicy } from './fetch-policy.ts';
 import { buildHistory, type History } from './history.ts';
 import { iconDomains, knownIconDomain } from './icon-catalog.ts';
@@ -68,6 +69,7 @@ import { availableMonths, monthView, resolveProfile, type SiteMonth, shiftMonth,
 import { publicOrigin, registerLegacyOrigin } from './origin.ts';
 import {
   discoverPage,
+  errorPage,
   JS_FLAG,
   loginPage,
   METHOD_LINK,
@@ -76,8 +78,10 @@ import {
   rankingPage,
   SITE_CARD_SCRIPT,
   type SitePage,
+  searchPage,
   sectionTabs,
   similarPage,
+  siteFigures,
   siteFooter,
   siteHeader,
   sitePage,
@@ -109,6 +113,7 @@ import { techDomainPage, techOverview, techPage, techSection } from './tech-page
 import { checkNow, knownTechDomains, lastTechRun, loadTech, type TechRecord } from './tech-scan.ts';
 import { aggregateTopics } from './topics.ts';
 import { limitedTraffic, limitRows, publicTraffic, trafficAccess, twoDigits, visibleChannel } from './traffic-access.ts';
+import { unitLine } from './units.ts';
 import { watchTagSuggestions } from './watch-tags.ts';
 
 const CACHE_MS = 60_000;
@@ -122,6 +127,7 @@ const REPORT = readFileSync(new URL('./report.html', import.meta.url), 'utf8')
   .replace('<!--js-->', JS_FLAG)
   .replace('<!--tabs-->', sectionTabs('report'))
   .replace('<!--method-->', METHOD_LINK)
+  .replace('<!--units-->', unitLine(true))
   .replace('<!--header-->', siteHeader('report'))
   .replace('</body>', `${SITE_CARD_SCRIPT}</body>`)
   .replace(
@@ -149,6 +155,15 @@ const CSV_CHANNELS: Array<[TrafficChannel, string]> = [
   ['Affiliate', '聯盟行銷'],
 ];
 const PUBLIC_ORIGIN = publicOrigin();
+/** What a person is told when a page or a form cannot be served. */
+const ERROR_TEXT: Record<number, [title: string, dek: string]> = {
+  400: ['這個要求沒辦法處理', '月份、網域或選項不正確，請回上一頁再選一次'],
+  403: ['沒有完成這個動作', '請從本站的頁面重新送出，或確認登入的帳號有權限'],
+  404: ['找不到這個頁面', '這個網站或月份不在資料裡，可能已經移除'],
+  409: ['現在不能這樣做', '資料剛才有變動，請重新整理後再試一次'],
+  429: ['操作太頻繁', '請稍等一分鐘再試'],
+  500: ['暫時無法顯示', '網站出了點問題，資料沒有遺失，請稍後重新整理'],
+};
 /** Tags the ranking pages leave out until a visitor brings them back. */
 const DEFAULT_EXCLUDE = ['非台灣'];
 
@@ -197,10 +212,28 @@ export function buildApp(
   app.addHook('preSerialization', async (request, _reply, payload) =>
     request.url.split('?')[0] === '/api/v1/openapi.json' ? payload : publicTraffic(payload),
   );
+  // The same refusals read as JSON to programs and as a page with a way on to people in a browser.
+  app.addHook('onSend', async (request, reply, payload) => {
+    if (
+      reply.statusCode < 400 ||
+      typeof payload !== 'string' ||
+      !request.headers.accept?.includes('text/html') ||
+      /^\/(?:api\/|internal\/|healthz\b|readyz\b)/.test(request.url) ||
+      !String(reply.getHeader('content-type')).includes('application/json')
+    )
+      return payload;
+    const [title, dek] = ERROR_TEXT[reply.statusCode] ?? (reply.statusCode < 500 ? ERROR_TEXT[400] : ERROR_TEXT[500]);
+    reply.type('text/html; charset=utf-8').removeHeader('content-length');
+    return errorPage(title, dek, reply.statusCode);
+  });
   // Every page's header shows the sign-in state; pages themselves stay unaware of it.
   app.addHook('onSend', async (request, reply, payload) => {
     if (typeof payload !== 'string' || !payload.includes('<!--who-->')) return payload;
-    const user = await editors.currentUser(request);
+    // The page about a failure must not fail on the same database.
+    const user = await editors.currentUser(request).catch((error) => {
+      if (reply.statusCode >= 400) return null;
+      throw error;
+    });
     if (user) reply.header('cache-control', 'private, no-store');
     const rendered = !user || !editors.isEditor(user.email) ? payload.replace(/<div><h2>管理<\/h2>.*?<\/div>/g, '') : payload;
     return rendered.replace('<!--who-->', whoSlot(user, editors.enabled, request.url, Boolean(user && editors.isEditor(user.email))));
@@ -292,6 +325,11 @@ export function buildApp(
           .filter(Boolean),
       ),
     ].filter((t) => !wanted.includes(t));
+    // What choosing each tag would list now: sites carrying it, less those another excluded tag leaves out.
+    const chips = topics.map(({ topic: tag }) => ({
+      topic: tag,
+      sites: list.filter((s) => s.topics.includes(tag) && !s.topics.some((t) => t !== tag && exclude.includes(t))).length,
+    }));
     const matchesTopics = (tags: string[]) =>
       !wanted.length || (query.topicMode === 'or' ? wanted.some((t) => tags.includes(t)) : wanted.every((t) => tags.includes(t)));
     const kept = list.filter((s) => matchesTopics(s.topics) && !s.topics.some((t) => exclude.includes(t)));
@@ -308,7 +346,8 @@ export function buildApp(
     );
     const compared = reportComparison(kept, previous, includePreviousOnly);
     const queryText = (query.q ?? '').trim().toLowerCase();
-    const placed = limitRows(compared.filter((s) => !queryText || `${s.name} ${s.domain}`.toLowerCase().includes(queryText)));
+    const matched = compared.filter((s) => !queryText || `${s.name} ${s.domain}`.toLowerCase().includes(queryText));
+    const placed = limitRows(matched);
     const show: 'share' | 'change' = query.show === 'change' && from ? 'change' : 'share';
     const unit: 'share' | 'count' | 'tw' = query.unit === 'count' || query.unit === 'tw' ? query.unit : 'share';
     return {
@@ -318,11 +357,14 @@ export function buildApp(
       show,
       unit,
       topics,
+      chips,
       topic,
       exclude,
       source,
       sources,
       list: placed,
+      /** Matching sites before the public limit. */
+      total: matched.length,
       coverage: (await coverageFor([month]))[month],
     };
   };
@@ -688,7 +730,10 @@ export function buildApp(
 
   app.setNotFoundHandler((request, reply) => {
     if (!request.url.startsWith('/api/') && !request.url.startsWith('/internal/') && request.headers.accept?.includes('text/html'))
-      return reply.code(404).type('text/html').send(notFoundPage('找不到這個頁面'));
+      return reply
+        .code(404)
+        .type('text/html')
+        .send(errorPage('找不到這個頁面', '網址可能打錯，或這一頁已經搬走', 404));
     return reply.code(404).send({ error: 'not_found' });
   });
   // Pages.
@@ -706,11 +751,12 @@ export function buildApp(
     const r = publicTraffic(await rankingFor({ ...request.query, exclude: request.query.exclude ?? DEFAULT_EXCLUDE.join(',') }));
     reply.type('text/html; charset=utf-8');
     return r
-      ? rankingPage(r.month, r.months, r.topics, r.topic, r.list, r.source, r.sources, r.exclude, {
+      ? rankingPage(r.month, r.months, r.chips, r.topic, r.list, r.source, r.sources, r.exclude, {
           from: r.from,
           show: r.show,
           unit: r.unit,
           coverage: r.coverage,
+          total: r.total,
         })
       : rankingPage('', [], [], null, []);
   });
@@ -718,6 +764,49 @@ export function buildApp(
     reply.type('text/html; charset=utf-8');
     return topicsPage(publicTraffic(await allTopics()), request.query.topic);
   });
+  // Finding one site by name or domain, from the header of every page.
+  const findSites = async (raw: unknown) => {
+    const q = collectionSearchText(raw);
+    const text = q.toLocaleLowerCase();
+    const domain = publicDomain(q);
+    const [{ month }, { sites }] = await Promise.all([pickMonth(undefined), tagContext()]);
+    if (!text) return { q, month, exact: null, found: [] };
+    const traffic = new Map((month ? await view(month) : []).map((s) => [s.domain, s]));
+    const at = (site: ManagedSite) => {
+      const name = displayDomainText(site.name).toLocaleLowerCase();
+      const host = displayDomainText(site.domain).toLocaleLowerCase();
+      if (site.domain === domain || host === text || name === text) return 0;
+      if (name.startsWith(text) || host.startsWith(text)) return 1;
+      return name.includes(text) || host.includes(text) || (domain !== null && site.domain.includes(domain)) ? 2 : null;
+    };
+    const found = [...sites.values()]
+      .flatMap((site) => {
+        const order = at(site);
+        const now = traffic.get(site.domain);
+        return order === null
+          ? []
+          : [
+              {
+                domain: site.domain,
+                name: site.name,
+                topics: site.topics,
+                visits: now?.visits ?? null,
+                order,
+              },
+            ];
+      })
+      .sort((a, b) => a.order - b.order || (b.visits ?? -1) - (a.visits ?? -1) || a.domain.localeCompare(b.domain));
+    return { q, month, exact: found.filter((s) => s.order === 0).length === 1 ? found[0].domain : null, found };
+  };
+  app.get<{ Querystring: { q?: string } }>('/search/', async (request, reply) => {
+    const r = await findSites(request.query.q);
+    if (r.exact) return reply.redirect(`/site/${r.exact}/`, 303);
+    reply.type('text/html; charset=utf-8');
+    return searchPage({ q: r.q, month: r.month, total: r.found.length, found: publicTraffic(limitRows(r.found)) });
+  });
+  app.get<{ Querystring: { q?: string } }>('/search/suggest', async (request) => ({
+    sites: (await findSites(request.query.q)).found.slice(0, 8).map((s) => ({ domain: s.domain, name: s.name })),
+  }));
   // /sources/ charted channels across sites for an hour on 2026-10-24; that comparison is the full table's now.
   app.get('/sources/', async (_request, reply) => reply.redirect('/table/', 301));
   // The tags page used to live at /topics/; old links and bookmarks keep working.
@@ -764,8 +853,12 @@ export function buildApp(
     ]);
     const entry = collection?.entries.find((e) => e.domain === site.domain);
     const notice = request.query.expedite;
+    const names = (await tagContext()).sites;
     return sitePage(
-      publicTraffic(site),
+      {
+        ...publicTraffic({ ...site, figures: siteFigures(site, publicTraffic(site)) }),
+        similarNames: Object.fromEntries(site.similarSites.map((d) => [d, names.get(d)?.name ?? d])),
+      },
       !!editor,
       {
         loginEnabled: editors.enabled,
@@ -785,6 +878,7 @@ export function buildApp(
             notice: notice === 'add' || notice === 'remove' || notice === 'unavailable' ? notice : undefined,
           }
         : undefined,
+      config.collectionEnabled ? collectionMonth(config) : undefined,
     );
   });
   // Votes, added tags and admin overrides from the site page's tag block; back to the block afterwards.
@@ -883,7 +977,17 @@ export function buildApp(
     if (!(await requireEditor(request, reply, request.url))) return reply;
     const domain = publicDomain(request.params.domain);
     if (!domain || !(await knownTechDomains(pool)).includes(domain)) return reply.code(404).send({ error: 'unknown_domain' });
-    return reply.type('text/html').send(manualTechPage(domain, (await loadManualTech(pool, [domain])).get(domain) ?? []));
+    return reply
+      .type('text/html')
+      .send(
+        manualTechPage(
+          domain,
+          (await loadManualTech(pool, [domain])).get(domain) ?? [],
+          '',
+          {},
+          (await tagContext()).sites.get(domain)?.name,
+        ),
+      );
   });
   app.post<{ Params: { domain: string }; Body: Record<string, unknown> }>('/tech/:domain/manual/', async (request, reply) => {
     const editor = await requireEditor(request, reply, request.url);
@@ -899,7 +1003,15 @@ export function buildApp(
       return reply
         .code(400)
         .type('text/html')
-        .send(manualTechPage(domain, (await loadManualTech(pool, [domain])).get(domain) ?? [], error.message));
+        .send(
+          manualTechPage(
+            domain,
+            (await loadManualTech(pool, [domain])).get(domain) ?? [],
+            error.message,
+            request.body,
+            (await tagContext()).sites.get(domain)?.name,
+          ),
+        );
     }
   });
   app.post<{ Params: { domain: string } }>('/tech/:domain/check', async (request, reply) => {
@@ -919,7 +1031,8 @@ export function buildApp(
   });
   app.get<{ Querystring: { error?: string } }>('/login/', async (request, reply) => {
     reply.type('text/html; charset=utf-8');
-    return loginPage(request.query.error, editors.enabled);
+    const user = await editors.currentUser(request);
+    return loginPage(request.query.error, editors.enabled, user && { label: user.name || user.email, admin: editors.isEditor(user.email) });
   });
   // Editors (SITE_ADMIN_EMAILS) add and remove domains by hand.
   const watchBack = (back: unknown) => (typeof back === 'string' && /^\/(?!\/)[^\s\\#]*$/.test(back) ? back : null);
@@ -940,7 +1053,7 @@ export function buildApp(
       watchList(pool, MANUAL),
       rows<{ requester: string; domains: number }>(
         pool,
-        'SELECT requester, COUNT(DISTINCT domain) AS domains FROM watches WHERE requester <> ? GROUP BY requester ORDER BY requester',
+        "SELECT requester, COUNT(DISTINCT domain) AS domains FROM watches WHERE requester <> ? AND kind = 'watch' GROUP BY requester ORDER BY requester",
         [MANUAL],
       ),
     ]);
@@ -948,6 +1061,7 @@ export function buildApp(
     const q = request.query;
     const listOf = typeof q.list === 'string' && q.list !== 'sheet' && others.some((o) => o.requester === q.list) ? q.list : null;
     const [{ entries, refusedSince: refused }, { sites }] = await Promise.all([loadQueue(pool, config), tagContext()]);
+    const listed = listOf ? await watchList(pool, listOf) : [];
     const draftDomain = editor ? publicDomain(q.domain) : null;
     const draftTags = draftDomain ? ((await watchTagSuggestions(pool, [draftDomain], sites)).get(draftDomain) ?? []) : [];
     const tagChoices = editor ? tagUsage(sites.values()) : [];
@@ -961,22 +1075,24 @@ export function buildApp(
           : q.error === 'invalid'
             ? '沒有可以加入的網域。請輸入像 example.com.tw 的網域或完整網址。'
             : q.added !== undefined
-              ? `已加入 ${Number(q.added) || 0} 個網域${Number(q.refused) ? `，${Number(q.refused)} 行看不懂而略過` : ''}，已排進抓取佇列。`
+              ? `已加入 ${Number(q.added) || 0} 個網域${Number(q.refused) ? `，${Number(q.refused)} 行看不懂而略過` : ''}。`
               : q.removed
                 ? `已停止追蹤 ${q.removed}。已抓到的資料會保留。`
                 : null;
     reply.type('text/html; charset=utf-8');
     return watchPage({
+      targetMonth: collectionMonth(config),
       editor,
       loginEnabled: editors.enabled,
       signedIn: !!user,
       manual: publicTraffic(limitRows(manual)),
       others: others.map((o) => ({ ...o, domains: Number(o.domains) })),
       flash,
-      list: listOf ? { requester: listOf, rows: publicTraffic(limitRows(await watchList(pool, listOf))) } : null,
+      list: listOf ? { requester: listOf, rows: publicTraffic(limitRows(listed)) } : null,
       queue,
       refused,
       topicsByDomain: sites,
+      totals: { manual: manual.length, ...(listOf ? { list: listed.length } : {}) },
       tagChoices,
       draft: draftDomain
         ? { domain: draftDomain, tags: draftTags, back: watchBack(q.back), note: typeof q.note === 'string' ? q.note.slice(0, 255) : '' }
@@ -1086,7 +1202,10 @@ export function buildApp(
       return reply.redirect(
         back
           ? `${back}${back.includes('?') ? '&' : '?'}added=${r.added.length}`
-          : `/watch/?added=${r.added.length}${body?.domain === undefined ? `&refused=${r.refused.length}` : ''}`,
+          : `/watch/?${new URLSearchParams({
+              added: String(r.added.length),
+              ...(body?.domain === undefined ? { refused: String(r.refused.length) } : {}),
+            })}`,
         303,
       );
     },
@@ -1110,11 +1229,11 @@ export function buildApp(
     const month = request.query.month ?? currentMonth;
     const search = collectionSearchText(request.query.q);
     if (!validCollectionMonth(month)) return reply.code(400).send({ error: 'invalid month' });
-    const [collection, months, editor, policy] = await Promise.all([
+    const [collection, months, editor, collectors] = await Promise.all([
       loadCollection(pool, config, month),
       collectionMonths(pool, config),
       editors.currentEditor(request),
-      fetchPolicy(pool, config),
+      distributedStatus(pool, config),
     ]);
     const state = ['all', 'missing', 'pending', 'retry', 'retry-wait', 'manual-needed', 'complete'].includes(request.query.state ?? '')
       ? request.query.state!
@@ -1128,6 +1247,7 @@ export function buildApp(
         from,
         await loadCollectionReport(pool, collection, from),
         { ...request.query, q: search },
+        !!editor,
       );
     }
     return collectionPage(
@@ -1139,11 +1259,12 @@ export function buildApp(
       Math.max(1, Math.floor(Number(request.query.page) || 1)),
       publicDomain(request.query.saved) || '',
       validCollectionSource(request.query.source),
-      policy,
+      collectors?.mode === 'distributed' ? undefined : await fetchPolicy(pool, config),
       validCollectionSort(request.query.sort),
       {
         search,
         unupdated: request.query.unupdated === '1',
+        nodes: collectors?.mode === 'distributed' ? collectors.activeNodes.length : undefined,
         expedite: {
           enabled: config.collectionEnabled && month === currentMonth,
           notice: request.query.expedite === 'add' || request.query.expedite === 'remove' ? request.query.expedite : undefined,
@@ -1244,6 +1365,22 @@ export function buildApp(
     return {
       ...data,
       filterTopics: result?.topics ?? [],
+      /** What choosing each tag would list, less the sites another excluded tag leaves out. */
+      filterCounts: result?.chips ?? [],
+      total: result?.total ?? 0,
+      // The rank and figures /api/v1/rankings publishes, so the pages agree. The change is left to the page, from the rounded history.
+      listed: Object.fromEntries(
+        (result?.list ?? []).map((s) => [
+          s.domain,
+          {
+            rank: s.rank,
+            taiwanVisits: s.taiwanVisits,
+            taiwanSearchVisits: s.taiwanSearchVisits,
+            taiwanAiVisits: s.taiwanAiVisits,
+            aiShare: s.aiShare,
+          },
+        ]),
+      ),
       sites: Object.fromEntries(Object.entries(data.sites).filter(([domain]) => domains.has(domain))),
       radar: Object.fromEntries(Object.entries(data.radar).filter(([domain]) => domains.has(domain))),
       crux: Object.fromEntries(Object.entries(data.crux).filter(([domain]) => domains.has(domain))),

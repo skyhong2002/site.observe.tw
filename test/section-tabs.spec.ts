@@ -1,6 +1,6 @@
 import { load } from 'cheerio';
 import { expect, it } from 'vitest';
-import { layout, sectionTabs, siteCrumbs, siteHeader } from '../src/pages.ts';
+import { layout, SOURCE_LABEL, sectionTabs, siteCrumbs, siteHeader, watchPage } from '../src/pages.ts';
 
 it('keeps the traffic views separate from status and missing data', () => {
   for (const [view, label] of [
@@ -16,19 +16,16 @@ it('keeps the traffic views separate from status and missing data', () => {
     expect($('[aria-current=page]').text()).toBe(label);
   }
   for (const [view, label] of [
-    ['status', '更新狀態'],
-    ['missing', '尚未有資料'],
+    ['status', '總覽'],
+    ['collection', '逐站資料'],
   ] as const) {
     const $ = load(sectionTabs(view));
     expect(
       $('.subnav a')
         .map((_, el) => $(el).text())
         .get(),
-    ).toEqual(['更新狀態', '尚未有資料']);
+    ).toEqual(['總覽', '逐站資料']);
     expect($('[aria-current=page]').text()).toBe(label);
-    const url = new URL($('.subnav a').last().attr('href')!, 'https://site.observe.tw');
-    expect(url.searchParams.get('source')).toBe('none');
-    expect(url.searchParams.get('state')).toBe('all');
     const header = load(siteHeader(view));
     expect(header('.site-nav [aria-current=true]').text()).toBe('資料更新狀態');
   }
@@ -53,4 +50,64 @@ it('renders the shared search and mobile navigation controls, and puts the site 
   expect($('.breadcrumbs [aria-current=page]').text()).toBe('相似網站');
   expect($('#main').children().first().attr('class')).toBe('breadcrumbs');
   expect($('.page-head').next().attr('class')).toBe('subnav');
+});
+
+it('shows the full watch totals, labels the public subset and warns about skipped lines', () => {
+  const rows = Array.from({ length: 30 }, (_, i) => ({
+    domain: 'site' + i + '.tw',
+    requester: 'manual',
+    addedBy: null,
+    note: null,
+    requestedAt: new Date(0),
+    lastSuccessAt: null,
+    lastAttemptAt: null,
+    lastResponseAt: null,
+    failures: 0,
+    lastError: null,
+    latestMonth: null,
+    latestVisits: null,
+  }));
+  const $ = load(
+    watchPage({
+      editor: null,
+      loginEnabled: true,
+      manual: rows,
+      targetMonth: '202611',
+      others: [
+        { requester: 'blog', domains: 19 },
+        { requester: 'tag', domains: 48 },
+      ],
+      list: {
+        requester: 'tag',
+        rows: rows.map((row, i) => ({
+          ...row,
+          latestMonth: ['202611', '202610', '202512'][i] ?? null,
+          latestVisits: i < 3 ? 100 : null,
+          lastSuccessAt: new Date(),
+        })),
+      },
+      totals: { manual: 57, list: 48 },
+      flash: '已加入 2 個網域，1 行略過。',
+    }),
+  );
+  expect(
+    $('.manage-sources a')
+      .toArray()
+      .map((a) => $(a).text()),
+  ).toEqual(['手動追蹤 57', '媒體 48', '部落格 19']);
+  expect($('.manage-sources [aria-current]').attr('href')).toBe('/watch/?list=tag');
+  expect($('#manual-watches')).toHaveLength(0);
+  expect(
+    $('#source-watches .compact-state')
+      .slice(0, 4)
+      .toArray()
+      .map((c) => $(c).text()),
+  ).toEqual(['已有 11 月', '仍為 10 月', '仍為 2025/12', '尚無資料']);
+  expect($('#source-watches .watch-brief.late')).toHaveLength(2);
+  expect($('#source-watches').text()).not.toContain('已更新');
+  expect($('#list [href*="unupdated"]').attr('href')).toBe('/status/collection/?unupdated=1');
+  expect($('.watch-scope').first().text()).toContain('只能搜尋前 30 站');
+  expect($('.manage-count').first().text()).toBe('前 30 站，共 48 站');
+  expect($('.flash.is-warn')).toHaveLength(1);
+  expect(SOURCE_LABEL.blog).toBe('部落格');
 });

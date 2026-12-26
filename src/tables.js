@@ -5,6 +5,7 @@
    (data-table-filter) leave out the rows that do not match. */
 (() => {
   const tables = new Map();
+  const phone = matchMedia('(max-width: 640px)');
   let frame = 0;
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(update);
@@ -56,17 +57,83 @@
       }
     }
   }
-  function refresh() {
-    for (const tags of document.querySelectorAll('td .tags:not([tabindex])')) {
-      if (tags.closest('.tech-list')) continue;
-      tags.tabIndex = 0;
-      tags.setAttribute('role', 'group');
-      tags.setAttribute('aria-label', '標籤，可左右捲動');
+  /** On phones a .stack table shows each row as a list entry; every value then carries its column's heading. */
+  function labelRows(table, { labels, lead, hasRank, width }) {
+    if (!labels) return;
+    for (const row of table.tBodies[0]?.rows ?? []) {
+      if (row.cells.length !== width || row.dataset.labelled) continue;
+      row.dataset.labelled = 'true';
+      labels.forEach((text, i) => {
+        const cell = row.cells[i];
+        if (text) cell.dataset.label = text;
+        if (!cell.textContent.trim() && !cell.querySelector('img, svg, input, button, .favicon')) cell.classList.add('no-value');
+      });
+      if (hasRank) row.cells[lead].querySelector('.table-lead-box').dataset.rank = row.cells[0].textContent.trim();
+      if (hasRank) row.cells[lead].dataset.rank = 'true';
+      // Values marked .more wait behind one button, so a phone can run down the list.
+      if (row.querySelector(':scope > .more:not(.no-value)')) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'row-more';
+        button.setAttribute('aria-expanded', 'false');
+        button.setAttribute('aria-label', `${row.cells[lead].textContent.trim().slice(0, 40)}：更多數字`);
+        button.addEventListener('click', () => button.setAttribute('aria-expanded', String(row.classList.toggle('expanded'))));
+        row.cells[lead].append(button);
+      }
     }
+  }
+  /** The hidden headings' sorting, as one select above the list. */
+  function stackSort(shell, headers) {
+    const choices = headers.map((th, i) => ({ th, i, button: th.querySelector('button') })).filter((c) => c.button);
+    if (!choices.length) return;
+    const label = (th) => (th.querySelector('button').firstChild?.textContent ?? '').trim();
+    const box = document.createElement('div');
+    box.className = 'stack-sort';
+    box.innerHTML = '<label class="select-field"><span>排序</span><select></select></label>';
+    const select = box.querySelector('select');
+    for (const { th, i } of choices) {
+      const text = label(th) === '#' ? '名次' : label(th);
+      const [first, second] = th.classList.contains('num') ? ['descending', 'ascending'] : ['ascending', 'descending'];
+      for (const direction of [first, second]) {
+        const words = th.classList.contains('num')
+          ? { descending: '高到低', ascending: '低到高' }
+          : 'time' in th.dataset
+            ? { descending: '新到舊', ascending: '舊到新' }
+            : { ascending: '順序', descending: '反序' };
+        select.add(new Option(`${text}：${words[direction]}`, `${i}:${direction}`));
+      }
+    }
+    // Lists in the page's own order (by relevance, by time) say so until a reader sorts them.
+    if (!choices.some((c) => c.th.getAttribute('aria-sort') !== 'none'))
+      select.add(new Option(shell.querySelector('table').dataset.order ?? '頁面順序', ''), 0);
+    const sync = () => {
+      const on = choices.find((c) => ['ascending', 'descending'].includes(c.th.getAttribute('aria-sort')));
+      select.value = on ? `${on.i}:${on.th.getAttribute('aria-sort')}` : '';
+    };
+    select.addEventListener('change', () => {
+      if (!select.value) return sync();
+      const [index, direction] = select.value.split(':');
+      const th = headers[Number(index)];
+      for (let n = 0; n < 2 && th.getAttribute('aria-sort') !== direction; n++) th.querySelector('button').click();
+    });
+    shell.closest('section, main')?.addEventListener('click', (e) => e.target.closest?.('th button') && sync());
+    sync();
+    // The list's count and its order share one line.
+    const table = shell.querySelector('table');
+    const count = document.querySelector(`[data-table-count="${table.id}"]`);
+    if (table.id && count?.parentElement === shell.parentElement) {
+      const line = document.createElement('div');
+      line.className = 'list-line';
+      count.before(line);
+      line.append(count, box);
+    } else shell.before(box);
+  }
+  function refresh() {
     for (const table of document.querySelectorAll('.scroll > table')) {
       if (!table.tHead) continue;
       if (tables.has(table)) {
         pinRows(table, tables.get(table).pin);
+        labelRows(table, tables.get(table).pin);
         continue;
       }
       const scroller = table.parentElement;
@@ -95,13 +162,19 @@
       const lead = table.dataset.pin === 'none' ? -1 : headers.findIndex((cell) => cell.classList.contains('l'));
       const hasRank = lead === 1 && !!table.tBodies[0]?.rows[0]?.cells[0]?.classList.contains('rank');
       if (hasRank) table.classList.add('with-rank');
-      const pin = { lead, hasRank, width: headers.length };
+      const labels = table.classList.contains('stack')
+        ? headers.map((cell) => (cell.dataset.short ?? cell.textContent).replace(/[↕↑↓▲▼]/g, '').trim())
+        : null;
+      const pin = { lead, hasRank, width: headers.length, labels };
       pinRows(table, pin);
+      labelRows(table, pin);
       for (const cell of headers) cell.scope = 'col';
       if (table.hasAttribute('data-sortable')) {
         sortable(table, headers);
+        // A handful of rows needs no sorting.
+        if (labels && table.tBodies[0].rows.length > 5) stackSort(shell, headers);
         paged(table, shell);
-      }
+      } else if (labels && phone.matches) paged(table, shell);
       scroller.addEventListener('scroll', schedule, { passive: true });
       resize.observe(table);
       tables.set(table, { scroller, shell, head, pin, hint });
@@ -163,10 +236,10 @@
     });
     paint();
   }
-  // Tables start with PAGE rows. 「瀏覽更多」 adds the next PAGE and from then on
+  // Tables start with their first rows: 50 on a desktop, 20 on a phone, or data-phone-rows there. 「瀏覽更多」 adds as many again and from then on
   // rows keep coming while scrolling down. Rows a filter leaves out carry
-  // data-out; sorting or filtering starts again from the first PAGE rows.
-  const PAGE = 50;
+  // data-out; sorting or filtering starts again from the first rows.
+  const firstRows = (table) => (phone.matches ? Number(table.dataset.phoneRows) || 20 : 50);
   const pages = new Map();
   const nearEnd = new IntersectionObserver(
     (entries) => {
@@ -182,7 +255,7 @@
     bar.className = 'table-more';
     bar.innerHTML = '<span role="status"></span><button type="button">瀏覽更多</button>';
     shell.after(bar);
-    const p = { limit: PAGE, endless: false, bar };
+    const p = { size: firstRows(table), limit: firstRows(table), endless: false, bar };
     pages.set(table, p);
     bar.querySelector('button').addEventListener('click', () => {
       p.endless = true;
@@ -203,7 +276,7 @@
       if (!out) matched++;
     }
     const shown = Math.min(p.limit, matched);
-    p.bar.hidden = matched <= PAGE;
+    p.bar.hidden = matched <= p.size;
     p.bar.firstChild.textContent = `已顯示 ${shown.toLocaleString('zh-TW')}／${matched.toLocaleString('zh-TW')} 列`;
     p.bar.lastChild.hidden = p.endless || shown >= matched;
     // Observing again reports at once whether the end is still in view.
@@ -213,13 +286,13 @@
     return matched;
   }
   function grow(table) {
-    pages.get(table).limit += PAGE;
+    pages.get(table).limit += pages.get(table).size;
     showRows(table);
   }
   function restart(table) {
     const p = pages.get(table);
     if (!p) return null;
-    p.limit = PAGE;
+    p.limit = p.size;
     p.endless = false;
     return showRows(table);
   }
@@ -271,6 +344,164 @@
     if (location.hash === '#method') openMethod();
   });
   if (location.hash === '#method') openMethod();
+  // Filters that lie open on a desktop start folded on a phone.
+  const wide = matchMedia('(min-width: 641px)');
+  const fold = () => {
+    for (const box of document.querySelectorAll('details[data-wide-open]')) {
+      box.open = wide.matches;
+      // A chart's heading is not a control on desktops, so Tab passes it by.
+      if (box.classList.contains('channel-tile')) box.firstElementChild.tabIndex = wide.matches ? -1 : 0;
+    }
+  };
+  fold();
+  wide.addEventListener('change', fold);
+  // Why a figure is an estimate or a ceiling: a tap, a click or the keyboard opens the reason beside it.
+  const why = document.createElement('div');
+  why.className = 'why';
+  why.id = 'why';
+  why.hidden = true;
+  why.setAttribute('role', 'status');
+  document.body.append(why);
+  let asking = null;
+  const hush = () => {
+    asking?.setAttribute('aria-expanded', 'false');
+    asking = null;
+    why.hidden = true;
+  };
+  document.addEventListener('click', (event) => {
+    const button = event.target.closest?.('[data-why]');
+    if (!button || button === asking) return why.contains(event.target) || hush();
+    hush();
+    asking = button;
+    button.setAttribute('aria-expanded', 'true');
+    why.textContent = button.dataset.why;
+    why.hidden = false;
+    const at = button.getBoundingClientRect();
+    why.style.left = `${Math.max(12, Math.min(at.left, innerWidth - why.offsetWidth - 12))}px`;
+    why.style.top = `${at.bottom + why.offsetHeight + 12 < innerHeight ? at.bottom + 6 : at.top - why.offsetHeight - 6}px`;
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !asking) return;
+    asking.focus();
+    hush();
+  });
+  addEventListener('scroll', hush, { capture: true, passive: true });
+  addEventListener('resize', hush);
+  // The header's search suggests sites while typing; Enter without a choice opens the full results.
+  const finder = document.getElementById('header-search');
+  if (finder) {
+    const input = finder.querySelector('input');
+    const list = document.createElement('ul');
+    list.id = 'site-suggest';
+    list.className = 'site-suggest';
+    list.hidden = true;
+    list.setAttribute('role', 'listbox');
+    list.setAttribute('aria-label', '符合的網站');
+    finder.append(list);
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'false');
+    input.setAttribute('aria-controls', list.id);
+    let asked = 0;
+    let timer;
+    let at = -1;
+    const close = () => {
+      asked++;
+      list.hidden = true;
+      at = -1;
+      input.setAttribute('aria-expanded', 'false');
+      input.removeAttribute('aria-activedescendant');
+    };
+    const choose = (next) => {
+      const items = [...list.children];
+      at = (next + items.length) % items.length;
+      items.forEach((item, i) => {
+        item.setAttribute('aria-selected', String(i === at));
+      });
+      input.setAttribute('aria-activedescendant', items[at].id);
+    };
+    const option = (site, i) => {
+      const show = window.displayDomainText ?? ((text) => text);
+      const item = document.createElement('li');
+      item.id = `site-suggest-${i}`;
+      item.setAttribute('role', 'option');
+      item.setAttribute('aria-selected', 'false');
+      const link = document.createElement('a');
+      link.href = `/site/${encodeURIComponent(site.domain)}/`;
+      link.tabIndex = -1;
+      const icon = document.createElement('span');
+      icon.className = 'favicon';
+      icon.dataset.letter = [...show(site.name).trim()][0]?.toUpperCase() ?? '';
+      const image = document.createElement('img');
+      image.src = `/icon/${encodeURIComponent(site.domain)}?v=2`;
+      image.alt = '';
+      image.addEventListener('error', () => image.remove());
+      icon.append(image);
+      const name = document.createElement('strong');
+      name.textContent = show(site.name);
+      const domain = document.createElement('span');
+      domain.textContent = site.name === site.domain ? '' : show(site.domain);
+      link.append(icon, name, domain);
+      item.append(link);
+      return item;
+    };
+    const suggest = async () => {
+      const q = input.value.trim();
+      if (!q) return close();
+      const turn = ++asked;
+      try {
+        const response = await fetch(`/search/suggest?q=${encodeURIComponent(q)}`);
+        const { sites } = await response.json();
+        if (turn !== asked || document.activeElement !== input) return;
+        list.replaceChildren(...sites.map(option));
+        at = -1;
+        input.removeAttribute('aria-activedescendant');
+        list.hidden = !sites.length;
+        input.setAttribute('aria-expanded', String(!list.hidden));
+      } catch {
+        if (turn === asked) close();
+      }
+    };
+    input.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = setTimeout(suggest, 140);
+    });
+    input.addEventListener('keydown', (event) => {
+      if (list.hidden || event.isComposing) return;
+      if (event.key === 'ArrowDown') choose(at + 1);
+      else if (event.key === 'ArrowUp') choose(at < 0 ? -1 : at - 1);
+      else if (event.key === 'Enter' && at >= 0) list.children[at].querySelector('a').click();
+      else if (event.key === 'Escape') {
+        event.stopPropagation();
+        close();
+      } else return;
+      event.preventDefault();
+    });
+    // Leave a tapped suggestion time to be followed.
+    finder.addEventListener('focusout', (event) => {
+      if (!finder.contains(event.relatedTarget)) setTimeout(close, 150);
+    });
+  }
+  // The part of a long page now under the header, marked in its jump row.
+  const jump = document.querySelector('.jump');
+  if (jump) {
+    const links = [...jump.querySelectorAll('a')];
+    const parts = links.map((a) => document.getElementById(a.hash.slice(1)));
+    const mark = () => {
+      const passed = parts.filter((part) => part && part.getBoundingClientRect().top <= jump.getBoundingClientRect().bottom + 24);
+      const atEnd = innerHeight + scrollY >= document.documentElement.scrollHeight - 2;
+      const current = passed.length ? passed.at(-1) : null;
+      links.forEach((a, i) => {
+        const on = !!current && parts[i] === current;
+        if (on && a.getAttribute('aria-current') !== 'true' && !atEnd)
+          jump.scrollTo({ left: a.offsetLeft - jump.clientWidth / 2 + a.offsetWidth / 2 });
+        if (on) a.setAttribute('aria-current', 'true');
+        else a.removeAttribute('aria-current');
+      });
+    };
+    addEventListener('scroll', () => requestAnimationFrame(mark), { passive: true });
+    mark();
+  }
   // Update only the tag panel after a vote; plain form posts remain the no-JS fallback.
   document.addEventListener('submit', async (event) => {
     const form = event.target;

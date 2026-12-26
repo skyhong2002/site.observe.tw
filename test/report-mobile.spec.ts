@@ -86,14 +86,14 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(csv.searchParams.get('topicMode')).toBe('or');
       expect(csv.searchParams.get('topic')?.split(',')).toEqual(['新聞', '科技']);
       const mode = page.getByRole('group', { name: '標籤比對方式' });
-      const and = mode.getByRole('radio', { name: /^AND/ });
-      const or = mode.getByRole('radio', { name: /^OR/ });
+      const and = mode.getByRole('radio', { name: /^同時/ });
+      const or = mode.getByRole('radio', { name: /^任一/ });
       expect(await or.isChecked()).toBe(true);
       const filtered = page.waitForRequest((request) => {
         const url = new URL(request.url());
         return url.pathname === '/api/v1/history' && url.searchParams.get('topicMode') === 'and';
       });
-      await mode.getByText('AND', { exact: true }).click();
+      await mode.getByText('同時', { exact: true }).click();
       await filtered;
       await waitForFilter('科技', '已包含', 1);
       expect(await page.locator('.ranking-table tbody tr').getAttribute('data-site')).toBe('site0.tw');
@@ -126,9 +126,13 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect((await chipOrder()).slice(0, 3)).toEqual(['科技', '新聞', '非台灣']);
       for (const width of [375, 390]) {
         await page.setViewportSize({ width, height: 844 });
-        await page.waitForFunction("document.querySelector('#topic-strip').getBoundingClientRect().height <= 29");
+        await page.waitForFunction("document.querySelector('#topic-strip').getBoundingClientRect().height <= 33");
       }
-      await tag.click();
+      // A chosen tag says what it does and has its own way out, without stepping through the states.
+      expect(await tag.innerText()).toContain('不含 新聞');
+      expect(await tech.innerText()).toContain('只看 科技');
+      expect(await mode.isVisible()).toBe(false);
+      await page.getByRole('button', { name: '取消不含 新聞' }).click();
       await waitForFilter('新聞', '未選取', 2);
       expect(await tag.getAttribute('aria-pressed')).toBe('false');
       await tech.click();
@@ -168,12 +172,88 @@ it.skipIf(!existsSync(chromium.executablePath()))(
             ),
           ),
       ).toBe(true);
-      const allColumns = page.getByRole('checkbox', { name: '顯示所有欄位' });
-      await allColumns.check();
+      // Every column on a phone is a named figure under its site, never a table wider than the screen.
+      const allColumns = page.getByRole('checkbox', { name: '全部欄位' });
       const table = page.locator('.ranking-table');
-      expect(await table.evaluate((el) => el.parentElement!.scrollWidth > el.parentElement!.clientWidth)).toBe(true);
+      const row = table.locator('tbody tr').first();
+      for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await allColumns.check();
+        expect(await table.evaluate((el) => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth)).toBe(true);
+        expect(await row.locator('td').evaluateAll((cells) => cells.every((cell) => cell.getClientRects().length > 0))).toBe(true);
+        expect(await row.locator('td').nth(5).getAttribute('data-name')).toBe('全站造訪');
+        await allColumns.uncheck();
+      }
       expect(await page.locator('.table-scroll-hint').count()).toBe(0);
-      await allColumns.uncheck();
+      // The order is chosen from a list; a column out of sight takes the change's place, and the address keeps the choice.
+      const order = page.getByRole('combobox', { name: '排序' });
+      expect(await order.inputValue()).toBe('rank:1');
+      const shown = () =>
+        table.locator('thead th').evaluateAll((heads) => heads.filter((th) => th.getClientRects().length).map((th) => th.className));
+      expect((await shown()).at(-1)).toContain('change-cell');
+      await order.selectOption('visits:-1');
+      expect(await order.inputValue()).toBe('visits:-1');
+      expect((await shown()).at(-1)).toContain('sorted');
+      expect(await table.locator('th.sorted').innerText()).toContain('全站造訪');
+      expect(await table.locator('th.sorted').getAttribute('aria-sort')).toBe('descending');
+      expect(page.url()).toContain('sort=visits');
+      // Each choice of tags keeps its own order, and the list says the one in use.
+      await page.locator('.mobile-filter-drawer summary').click();
+      await tag.click();
+      await waitForFilter('新聞', '已包含', 4);
+      expect(await order.inputValue()).toBe('rank:1');
+      await order.selectOption('name:1');
+      expect(await order.inputValue()).toBe('name:1');
+      expect(page.url()).toContain('sort=name');
+      // A small control's wider touch area never reaches the one beside or above it, however the line breaks.
+      for (const width of [320, 360, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        expect(
+          await page.locator('#reset').evaluate((button) => {
+            const box = button.getBoundingClientRect();
+            return [0.1, 0.5, 0.9].every((x) =>
+              [1, box.height / 2, box.height - 1].every((y) => {
+                const hit = button.ownerDocument.elementFromPoint(box.left + box.width * x, box.top + y);
+                return hit === button;
+              }),
+            );
+          }),
+        ).toBe(true);
+      }
+      await tag.click();
+      await tag.click();
+      await waitForFilter('新聞', '未選取', 4);
+      expect(await order.inputValue()).toBe('visits:-1');
+      await page.locator('.mobile-filter-drawer summary').click();
+      await order.selectOption('rank:1');
+      expect((await shown()).at(-1)).toContain('change-cell');
+      // The list comes first on a phone, in rows no taller than a thumb needs.
+      expect(
+        await page
+          .locator('#sections')
+          .evaluate((list) =>
+            Boolean(list.compareDocumentPosition(list.ownerDocument.querySelector('#highlights')!) & list.DOCUMENT_POSITION_FOLLOWING),
+          ),
+      ).toBe(true);
+      // These rows carry a source mark, 3px more than a plain row's 44.
+      expect((await row.boundingBox())!.height).toBeLessThanOrEqual(47);
+      expect(await order.evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).fontSize)).toBe('16px');
+      // An open search has the header to itself, at a size an iPhone does not zoom to; every header control is 44px.
+      const header = page.locator('header.site');
+      const sizes = await header.locator('button, .login-link').evaluateAll((all) =>
+        all
+          .map((el) => el.getBoundingClientRect())
+          .filter((box) => box.width)
+          .map((box) => Math.min(box.width, box.height)),
+      );
+      expect(Math.min(...sizes)).toBeGreaterThanOrEqual(44);
+      await page.getByRole('button', { name: '搜尋網站', exact: true }).click();
+      const input = header.locator('input[name=q]');
+      expect((await input.boundingBox())!.width).toBeGreaterThan(240);
+      expect(await input.evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).fontSize)).toBe('16px');
+      expect(await header.locator('[data-site-menu]').isVisible()).toBe(false);
+      await page.keyboard.press('Escape');
+      expect(await header.locator('[data-site-menu]').isVisible()).toBe(true);
       expect(await page.locator('#coverage-summary').innerText()).toBe('資料收集中');
       expect(await page.locator('#coverage-detail').isVisible()).toBe(false);
       await page.locator('#coverage-summary').focus();
@@ -206,11 +286,33 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await page.locator('#topic-strip').evaluate((strip) => strip.getBoundingClientRect().bottom)).toBeLessThanOrEqual(
         lastSelectedBottom,
       );
+      // The first ranking failing leaves nothing "below" to speak of: say it could not load, and load it on request.
+      let requests = 0;
+      await page.route('**/api/v1/history**', (route) =>
+        ++requests === 2 ? route.fulfill({ status: 503, body: '' }) : route.fulfill({ json: data }),
+      );
+      await page.goto('about:blank');
+      await page.goto(address);
+      await page.locator('#retry').waitFor();
+      expect(await page.locator('#sections').innerText()).toContain('暫時無法取得流量資料');
+      expect(await page.locator('.report-main').innerText()).not.toContain('下方仍是上一次的結果');
+      await page.locator('#retry').click();
+      await page.waitForSelector('.ranking-table tbody tr:nth-child(3)');
+      // The published figure can differ from the product of the rounded inputs.
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.route('**/api/v1/history**', (route) =>
+        route.fulfill({ json: { ...data, listed: { 'site0.tw': { rank: 1, taiwanVisits: 9.8 } } } }),
+      );
+      await page.goto(address);
+      const published = page.locator('.ranking-table tbody tr').first();
+      await published.locator('.spark').hover({ position: { x: 61, y: 12 } });
+      expect(await published.locator('.traffic-cell').first().textContent()).toBe('9.8m');
+      expect(await page.locator('#tip').innerText()).toContain('台灣造訪 9.8m');
       expect(errors).toEqual([]);
     } finally {
       await browser.close();
       await app.close();
     }
   },
-  20000,
+  25000,
 );

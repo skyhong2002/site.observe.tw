@@ -13,14 +13,14 @@ import type { TrafficChannel, TrafficProfile } from './similarweb.ts';
 export const manualChannels = [
   ['Direct', '直接造訪（Direct）'],
   ['Referrals', '其他網站連入（Referral）'],
-  ['SocialOrganic', '自然社群（Organic Social）'],
+  ['SocialOrganic', '社群（Organic Social）'],
   ['SocialPaid', '社群廣告（Paid Social）'],
   ['SearchPaid', '搜尋廣告（Paid Search）'],
   ['Mail', '電子郵件（Email）'],
-  ['DisplayAds', '展示廣告（Display Ads）'],
+  ['DisplayAds', '展示型廣告（Display Ads）'],
   ['Affiliate', '聯盟行銷（Affiliate）'],
 ] as const;
-export const manualDesktopChannels = [['SearchOrganic', '自然搜尋'], ['GenAi', 'Gen AI'], ...manualChannels] as const;
+export const manualDesktopChannels = [['SearchOrganic', '自然搜尋'], ['GenAi', 'AI 工具（Gen AI）'], ...manualChannels] as const;
 export function parseManualChannels(body: Record<string, unknown>) {
   const channels: Partial<Record<TrafficChannel, number>> = {};
   for (const [key, label] of manualChannels) {

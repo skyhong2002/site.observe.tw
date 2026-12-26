@@ -6,6 +6,7 @@ import { expect, it } from 'vitest';
 import { apiDocsPage } from '../src/api-docs.ts';
 import { type Collection, coverageFields } from '../src/collection.ts';
 import { collectionPage, sortCollectionEntries } from '../src/collection-pages.ts';
+import { editSitePage, manageSitesPage } from '../src/metadata-pages.ts';
 import { layout, section, table, tableDescription } from '../src/pages.ts';
 import { STYLE, TABLES_SCRIPT } from '../src/style.ts';
 
@@ -63,15 +64,40 @@ const collection: Collection = {
   },
 };
 
+it('explains additional visible tags without adding them to the saved fixed tags', () => {
+  const site = {
+    domain: 'test.tw',
+    name: '測試',
+    topics: ['新聞', '科技', '體育', '直播', '影片'],
+    baseTopics: ['新聞', '科技', '體育'],
+    revision: 1,
+    custom: true,
+  };
+  const $ = load(editSitePage(site, site.topics));
+  expect($('.edit-votes').text()).toContain('另有 2 個標籤由投票或 AI 判定而顯示：直播、影片');
+  expect($('.edit-votes a').attr('href')).toBe('/site/test.tw/#tags');
+  expect($('[name=topics]').text()).not.toContain('直播');
+  const list = load(manageSitesPage([site]));
+  expect(list('#managed-sites .tag:not(.over)')).toHaveLength(3);
+  expect(list('#managed-sites .tag-rest').text()).toBe('+2');
+});
 it('lists only sites without automatic or manual data in the selected month', () => {
   const fixture = {
     ...collection,
     entries: [entries[0], { ...entries[1], hasAutomatic: true }, { ...entries[2], hasManual: true }, { ...entries[3], hasCommunity: true }],
   };
   const page = load(collectionPage(fixture, ['202610'], false, 'all', 0, 1, '', 'none'));
-  expect(page('h1').text()).toBe('2026/10 尚未有資料的網站');
+  expect(page('h1').text()).toBe('2026/10 逐站資料');
   expect(page('#collection-entries tbody tr')).toHaveLength(1);
+  expect(page('#collection-entries th')).toHaveLength(6);
+  expect(page('.collection-action, .priority-form, select[name=priority], .collection-overview')).toHaveLength(0);
   expect(page('#collection-entries .collection-site a').attr('href')).toBe('/site/site-0.example.tw/');
+  // A visitor arriving from the status page's priority links sees the condition, keeps it on the next search and can clear it.
+  const core = load(collectionPage(fixture, ['202610'], false, 'all', 2));
+  expect(core('#collection-filter summary').text()).toContain('優先級：核心');
+  expect(core('#collection-filter input[name=priority]').val()).toBe('2');
+  expect(core('#collection-filter').text()).toContain('清除');
+  expect(page('#collection-filter input[name=priority]')).toHaveLength(0);
 });
 
 it('sorts the whole collection by saved update time before pagination, keeps unknowns last, and preserves worker ordering', () => {
@@ -88,6 +114,7 @@ it('sorts the whole collection by saved update time before pagination, keeps unk
   expect(first('#collection-entries tbody tr').eq(1).find('.collection-site a').attr('href')).toBe('/site/site-120.example.tw/');
   expect(first('th[aria-sort=descending]').text()).toContain('最新更新');
   expect(first('#collection-entries .favicon img')).toHaveLength(100);
+  expect(first('#collection-entries tbody tr').eq(1).find('.manage-action.is-complete').text()).toBe('修改');
   const next = new URL(first('a[rel=next]').attr('href')!, 'https://example.tw');
   expect(next.searchParams.get('sort')).toBe('updated-desc');
   expect(next.searchParams.get('state')).toBe('all');
@@ -100,6 +127,10 @@ it('sorts the whole collection by saved update time before pagination, keeps unk
   const search = (q: string) =>
     load(collectionPage(fixture, ['202610'], true, 'all', 0, 1, '', 'all', undefined, 'updated-desc', { search: q }));
   const byName = search('非常長');
+  expect(byName('#header-search input').val()).toBe('');
+  expect(byName('.manage-filter input[name=q]').val()).toBe('非常長');
+  expect(byName('.pagination')).toHaveLength(0);
+  expect(byName('option[value=none]').text()).toContain('（1）');
   expect(byName('#collection-entries tbody tr')).toHaveLength(1);
   expect(byName('#collection-entries .collection-site a').attr('href')).toBe('/site/site-0.example.tw/');
   const matching = search('example.tw');
@@ -145,7 +176,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
               '紀錄',
               table(
                 '<th class="l">工作</th><th class="num">次數</th><th class="l">備註</th>',
-                [2, 100, 10]
+                [2, 100, 10, 9, 19, 4]
                   .map(
                     (n) =>
                       `<tr><td class="l">工作 ${n}</td><td class="num">${n}</td><td class="l prose-cell">${tableDescription('長篇說明及網址 https://example.tw/'.repeat(20))}</td></tr>`,
@@ -208,7 +239,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.locator('#collection-summary').getByRole('button', { name: '追蹤' }).click();
       expect(await page.locator('#collection-summary tbody tr').first().innerText()).toContain('100');
       const missing = page.locator('.collection-missing').first();
-      expect(await missing.innerText()).toContain('缺 11 項');
+      expect(await missing.innerText()).toContain('缺 11／11');
       expect(await missing.locator('li').first().isVisible()).toBe(false);
       expect(
         await page
@@ -227,10 +258,27 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           true,
         );
         const scroller = page.locator('#collection-entries').locator('..');
-        await scroller.evaluate((e) => {
-          e.scrollLeft = e.scrollWidth;
-        });
-        await page.waitForFunction("document.querySelector('#collection-entries').parentElement.dataset.scrollX === 'end'");
+        const phone = width <= 640;
+        if (phone) {
+          expect(await scroller.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+          const row = page.locator('#collection-entries tbody tr').first();
+          // When it may be tried again is part of the status; the rest of the row opens.
+          expect(await row.locator('.phone-gap .collection-status').innerText()).toMatch(/後重試$/);
+          const priority = row.locator('td[data-label="優先級"]');
+          expect(await priority.isVisible()).toBe(false);
+          expect(await row.evaluate((e) => e.getBoundingClientRect().height)).toBeLessThanOrEqual(96);
+          await row.locator('.row-more').click();
+          expect(await priority.isVisible()).toBe(true);
+          expect(await row.locator('.collection-missing summary').isVisible()).toBe(false);
+          expect(await row.locator('.phone-gap').innerText()).toContain('渠道：自然搜尋');
+          await row.locator('.row-more').click();
+          expect(await row.locator('.phone-gap p').isVisible()).toBe(false);
+        } else {
+          await scroller.evaluate((e) => {
+            e.scrollLeft = e.scrollWidth;
+          });
+          await page.waitForFunction("document.querySelector('#collection-entries').parentElement.dataset.scrollX === 'end'");
+        }
         const action = page.locator('#collection-entries tbody tr').first().getByRole('link', { name: '補登', exact: true });
         expect(
           await action.evaluate((e) => {
@@ -239,13 +287,23 @@ it.skipIf(!existsSync(chromium.executablePath()))(
             return box.right <= viewport.right && box.left >= viewport.left;
           }),
         ).toBe(true);
-        expect(await scroller.locator('..').locator('..').locator('.table-scroll-hint:visible').count()).toBe(1);
+        if (phone) expect(await action.evaluate((link) => link.getBoundingClientRect().height)).toBeGreaterThanOrEqual(40);
+        expect(await scroller.locator('..').locator('..').locator('.table-scroll-hint:visible').count()).toBe(phone ? 0 : 1);
       }
       await page.getByRole('navigation', { name: '逐站缺漏上方分頁' }).getByRole('link', { name: '下一頁' }).click();
       expect(new URL(page.url()).searchParams.get('priority')).toBe('2');
       expect(new URL(page.url()).searchParams.get('sort')).toBe('updated-desc');
+      // A phone starts with 20 rows; the rest of the page is one tap away.
+      expect(await page.locator('#collection-entries tbody tr:visible').count()).toBe(20);
+      await page.locator('.table-more:visible button').click();
       expect(await page.locator('#collection-entries tbody tr:visible').count()).toBe(21);
       expect(await page.locator('.priority-form [name=page]').first().inputValue()).toBe('2');
+      await page.locator('.collection-line select[name=sort]').selectOption('request-desc');
+      await page.waitForURL(/sort=request-desc/);
+      expect(new URL(page.url()).searchParams.get('sort')).toBe('request-desc');
+      await page.setViewportSize({ width: 1280, height: 844 });
+      await page.getByRole('link', { name: '最近抓取', exact: true }).click();
+      expect(new URL(page.url()).searchParams.get('sort')).toBe('request-asc');
       await page.getByRole('link', { name: '最近抓取', exact: true }).click();
       expect(new URL(page.url()).searchParams.get('sort')).toBe('request-desc');
       expect(await page.locator('th[aria-sort=descending]').innerText()).toContain('最近抓取');
@@ -253,13 +311,32 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(new URL(page.url()).searchParams.get('sort')).toBe('request-asc');
       expect(await page.locator('th[aria-sort=ascending]').innerText()).toContain('最近抓取');
       await page.goto(origin + '/status/collection/?state=complete');
-      expect(await page.locator('.empty').innerText()).toBe('沒有符合條件的網域。');
-      expect(await page.locator('.pagination').innerText()).toContain('第 1 / 1 頁');
+      expect(await page.locator('.empty').innerText()).toContain('沒有符合條件的網域');
+      expect(await page.locator('.empty a.button').getAttribute('href')).toContain('state=all');
+      expect(await page.locator('.collection-line, #collection-entries').count()).toBe(0);
+      // The search stays, so a filter that finds nothing can be corrected in place.
+      expect(await page.locator('.manage-filter input[name=q]').isVisible()).toBe(true);
+      expect(await page.locator('.pagination').count()).toBe(0);
       expect(await page.locator('.pagination a').count()).toBe(0);
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 844 });
         await page.goto(origin + '/api/');
+        const phone = width <= 640;
+        expect((await page.locator('.doc-endpoint[open]').count()) === 0).toBe(phone);
+        expect(await page.locator('#rules > ul li').count()).toBe(3);
+        if (phone) await page.locator('.doc-endpoint > summary').first().click();
+        await page.locator('.doc-fields summary').first().click();
+        expect(await page.locator('.doc-properties').first().isVisible()).toBe(true);
+        expect(
+          await page
+            .locator('.doc-properties:visible, .doc-main pre:visible')
+            .evaluateAll((els) => els.every((e) => e.scrollWidth <= e.clientWidth)),
+        ).toBe(true);
         expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
+        await page.goto(origin + '/api/#api-status');
+        expect(await page.locator('#api-status[open]').count()).toBe(1);
+        await page.goto(origin + '/api/?direct=1#api-rankings');
+        expect(await page.locator('#api-rankings[open]').count()).toBe(1);
         await page.goto(origin + '/descriptions/');
         await page.locator('.data-table').waitFor();
         expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
@@ -267,12 +344,13 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         expect(await description.innerText()).toBe('長篇說明及網址 https://example.tw/'.repeat(20));
         expect(await description.evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
         expect(await page.locator('.table-lead').count()).toBe(0);
-        await page.getByRole('button', { name: '次數' }).click();
+        if (width > 640) await page.getByRole('button', { name: '次數' }).click();
+        else await page.locator('.stack-sort select').selectOption({ label: '次數：高到低' });
         expect(await page.locator('tbody tr td:nth-child(2)').first().innerText()).toBe('100');
       }
       await page.setViewportSize({ width: 320, height: 844 });
       await page.goto(origin + '/status/collection/?source=none');
-      expect(await page.locator('.subnav [aria-current=page]').innerText()).toBe('尚未有資料');
+      expect(await page.locator('.subnav [aria-current=page]').innerText()).toBe('逐站資料');
       expect(await page.locator('.subnav a:visible').count()).toBe(2);
       expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
       const noScript = await browser.newContext({ javaScriptEnabled: false });
@@ -291,4 +369,70 @@ it.skipIf(!existsSync(chromium.executablePath()))(
     }
   },
   30_000,
+);
+
+it.skipIf(!existsSync(chromium.executablePath()))(
+  'keeps bulk selection across filters and tracks unsaved name and tag changes',
+  async () => {
+    const sites = entries.map(({ domain, name }) => ({ domain, name, topics: ['新聞'], baseTopics: ['新聞'], revision: 2, custom: true }));
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 320, height: 844 } });
+      await page.route('**/*', async (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname === '/style.css') return route.fulfill({ contentType: 'text/css', body: STYLE });
+        if (url.pathname === '/tables.js') return route.fulfill({ contentType: 'text/javascript', body: TABLES_SCRIPT });
+        if (url.pathname === '/sites/' || url.pathname === '/edit/')
+          return route.fulfill({
+            contentType: 'text/html',
+            body: url.pathname === '/sites/' ? manageSitesPage(sites) : editSitePage(sites[1], ['新聞', '科技']),
+          });
+        return route.abort();
+      });
+      await page.goto('https://example.tw/sites/');
+      expect(
+        await page
+          .locator('.manage-check')
+          .first()
+          .evaluate((e) => Math.min(e.clientWidth, e.clientHeight)),
+      ).toBeGreaterThanOrEqual(40);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      expect(
+        await page
+          .locator('.site-select')
+          .first()
+          .evaluate((e) => Math.min(e.offsetWidth, e.offsetHeight)),
+      ).toBeGreaterThanOrEqual(24);
+      await page.setViewportSize({ width: 320, height: 844 });
+      expect(await page.locator('#selection-bar').isVisible()).toBe(false);
+      await page.locator('.site-select').first().check();
+      await page.locator('#manage-search').fill('site-110.');
+      await page.locator('.site-select:visible').check();
+      await page.locator('#open-bulk').click();
+      expect(await page.locator('#tag-search-0').evaluate((e) => e.matches(':focus'))).toBe(true);
+      expect(await page.locator('#domains').inputValue()).toBe([sites[0].domain, sites[110].domain].join('\n'));
+      await page.locator('#domains').fill(sites[1].domain);
+      await page.keyboard.press('Escape');
+      await page.locator('#manage-search').fill('');
+      expect(await page.locator('.site-select').nth(1).isChecked()).toBe(true);
+      await page.locator('#clear-selection').click();
+      expect(await page.locator('#selection-bar').isVisible()).toBe(false);
+      await page.locator('#paste-domains').click();
+      expect(await page.locator('#domains').evaluate((e) => e.matches(':focus'))).toBe(true);
+      await page.keyboard.press('Escape');
+      await page.goto('https://example.tw/edit/');
+      const state = page.locator('[data-edit-state]');
+      expect(await state.innerText()).toBe('尚無變更');
+      await page.locator('#site-name').fill('改名');
+      expect(await state.innerText()).toBe('尚未儲存');
+      await page.locator('#site-name').fill(sites[1].name);
+      await page.locator('[data-tag="科技"]').click();
+      expect(await state.innerText()).toBe('尚未儲存');
+      await page.getByRole('button', { name: '還原' }).click();
+      expect(await state.innerText()).toBe('尚無變更');
+    } finally {
+      await browser.close();
+    }
+  },
+  30000,
 );

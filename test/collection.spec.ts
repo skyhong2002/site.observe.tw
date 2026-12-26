@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { load } from 'cheerio';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.ts';
 import {
@@ -15,8 +16,10 @@ import {
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
 import { fetchPolicy } from '../src/fetch-policy.ts';
 import { parseManualDetails, setManualMonth } from '../src/manual.ts';
+import { statusPage } from '../src/pages.ts';
 import { dueDomains, loadCandidates, runConfig, runOnce } from '../src/scheduler.ts';
 import { type TrafficProfile, trafficChannels } from '../src/similarweb.ts';
+import { serviceStatus } from '../src/status.ts';
 import { saveTraffic } from '../src/store.ts';
 
 const at = new Date('2026-11-10T10:00:00Z');
@@ -106,6 +109,54 @@ describe.skipIf(!url)('monthly collection database', () => {
     }) as unknown as typeof fetch;
     return { sent, request };
   };
+  it('prioritises missing reports by comparison traffic and removes a saved report without marking all fields complete', async () => {
+    const domains = ['first.tw', 'second.tw', 'third.tw'];
+    await watch(...domains);
+    await syncCollections(pool, config(), at);
+    for (const [i, domain] of domains.entries()) await save(domain, '202609', (3 - i) * 1000000);
+    await save('first.tw', '202610', 60100000, null);
+    const origin = 'https://example.tw';
+    const cookie = 'site_session=report-editor';
+    await pool.query('INSERT INTO sessions (token_hash,email,created_at,expires_at) VALUES (?,?,NOW(),DATE_ADD(NOW(),INTERVAL 1 DAY))', [
+      createHash('sha256').update('report-editor').digest('hex'),
+      'editor@example.tw',
+    ]);
+    const app = buildApp(pool, {
+      config: config(),
+      login: { clientId: 'id', clientSecret: 'secret', origin, admins: new Set(['editor@example.tw']) },
+      logger: false,
+    });
+    try {
+      const report = async () =>
+        load((await app.inject({ url: '/status/collection/?month=202610&view=report&source=all&needs=report', headers: { cookie } })).body);
+      const before = await report();
+      expect(
+        before('.report-site a')
+          .map((_, site) => before(site).text())
+          .get(),
+      ).toEqual(domains);
+      const manual = before('#report-collection .manage-action').first().attr('href')!;
+      expect(manual).toBe('/site/first.tw/manual/?month=202610');
+      const response = await app.inject({
+        method: 'POST',
+        url: manual.split('?')[0],
+        headers: { cookie, origin, 'content-type': 'application/x-www-form-urlencoded' },
+        payload: new URLSearchParams({ month: '202610', visits: '60.10M', taiwan: '61.57', search: '25', ai: '0.2' }).toString(),
+      });
+      expect(response.statusCode).toBe(303);
+      const after = await report();
+      expect(
+        after('.report-site a')
+          .map((_, site) => after(site).text())
+          .get(),
+      ).toEqual(domains.slice(1));
+      expect(after('.report-scope').text()).toContain('報表已齊 1 站');
+      const progress = load((await app.inject('/status/collection/?month=202610&q=first.tw')).body);
+      expect(progress('.collection-missing-count').first().text()).toMatch(/缺 [1-9]／11/);
+    } finally {
+      await app.close();
+    }
+  });
   it('filters missing report sites by tags and exports both selected months including prior-only websites', async () => {
     await watch('current.tw', 'missing.tw', 'other.tw');
     await save('current.tw', '202608', 4_000_000);
@@ -125,8 +176,9 @@ describe.skipIf(!url)('monthly collection database', () => {
       const missing = await app.inject('/status/collection/?month=202610&from=202608&source=none&topic=電商&exclude=');
       expect(missing.statusCode).toBe(200);
       expect(missing.body).toContain('id="report-collection"');
-      expect(missing.body).toContain('/site/missing.tw/manual/?month=202610');
-      expect(missing.body).not.toContain('/site/other.tw/manual/');
+      expect(missing.body).toContain('/site/missing.tw/');
+      expect(missing.body).not.toContain('/site/other.tw/');
+      expect(missing.body).not.toContain('/manual/?month=202610');
       expect(missing.body).toContain('部落格');
       const response = await app.inject('/api/v1/rankings.csv?month=202610&from=202608&topic=電商&exclude=');
       expect(response.statusCode).toBe(200);
@@ -458,10 +510,9 @@ describe.skipIf(!url)('monthly collection database', () => {
       await watch('z.tw');
       await save('z.tw', month, 100, null);
       const watchPage = await app.inject({ url: '/watch/', headers: { cookie } });
-      const globalSearch =
-        '<form id="header-search" class="site-search search-field" action="/status/collection/" method="get" role="search"';
+      const globalSearch = '<form id="header-search" class="site-search search-field" action="/search/" method="get" role="search"';
       expect(watchPage.body).toContain(globalSearch);
-      expect(watchPage.body).toContain('name="unupdated" value="1"');
+      expect(load(watchPage.body)('#list [href*="unupdated"]')).toHaveLength(0);
       expect((await app.inject('/')).body).toContain(globalSearch);
       expect((await app.inject('/tag/')).body).toContain(globalSearch);
       const q = 'https://www.a.tw/news/';
@@ -557,6 +608,29 @@ describe.skipIf(!url)('monthly collection database', () => {
     expect(after.entries.find((e) => e.domain === 'b.tw')).toMatchObject({ priorityOverride: 0, expeditedAt: null });
     expect(after.queue.map((e) => e.domain)).toEqual(['a.tw']);
   });
+  it('keeps automatic completion after the last retry and separates manual work', async () => {
+    await watch('later.tw', 'sooner.tw', 'manual.tw');
+    await syncCollections(pool, config(), at);
+    await recordCollectionAttempt(pool, '202610', 'sooner.tw', new Date(at.getTime() - DAY), 'response');
+    await recordCollectionAttempt(pool, '202610', 'later.tw', at, 'response');
+    for (let i = 0; i < 3; i++) await recordCollectionAttempt(pool, '202610', 'manual.tw', at, 'no-data');
+    const base = await serviceStatus(pool, config(), at);
+    expect(base.collection).toMatchObject({ manualNeeded: 1, waitingRetry: 2, latestRetryAt: '2026-11-13T10:00:00.000Z' });
+    const status = {
+      ...base,
+      policy: { ...base.policy, reason: null, resumeAt: null },
+      contributors: { ...base.contributors, local: null, nodes: [] },
+    };
+    const next = (eta: string | null) =>
+      load(statusPage({ ...status, throughput: { ...base.throughput!, conditionalCompletionAt: eta } }))('.status-collection');
+    expect(next(null).text()).toContain('無法估算');
+    const early = next('2026-11-10T14:00:00Z');
+    expect(early.text().replace(/\s+/g, ' ')).toContain('自動收集最快 11/13 18:00 後完成');
+    expect(early.find('.status-manual').text()).toContain('1 站需人工補登，不會自動完成');
+    expect(early.find('.status-manual').attr('href')).toContain('state=manual-needed');
+    // 150 hours for all three at this rate is 100 for the two that finish by themselves.
+    expect(next('2026-11-16T16:00:00Z').text().replace(/\s+/g, ' ')).toContain('最快 11/14 22:00 後完成');
+  });
   it('retries missing data with a durable delay and a monthly attempt budget, but does not penalize refusals', async () => {
     await watch('retry.tw');
     await syncCollections(pool, config(), at);
@@ -643,6 +717,8 @@ describe.skipIf(!url)('monthly collection database', () => {
       expect(page.statusCode).toBe(200);
       expect(page.body).toContain('逐站缺漏');
       expect(page.body).not.toContain('儲存優先級');
+      expect(page.body).not.toContain('/site/a.tw/manual/');
+      expect(page.body).not.toContain('<th class="l">操作</th>');
       expect((await app.inject('/api/v1/collection?month=202613')).statusCode).toBe(400);
       const write = await app.inject({
         method: 'POST',

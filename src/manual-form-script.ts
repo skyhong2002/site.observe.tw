@@ -5,6 +5,12 @@ export const MANUAL_FORM_SCRIPT = `<script>
   const month = form.elements.namedItem('month');
   const picker = document.getElementById('manual-month-picker');
   const otherMonth = picker.elements.namedItem('month');
+  const earlier = picker.parentElement;
+  const cancel = picker.querySelector('[data-month-cancel]');
+  earlier.close();
+  cancel.hidden = false;
+  cancel.addEventListener('click', () => earlier.close());
+  month.add(new Option('輸入更早月份…', 'earlier'));
   const fields = [...form.querySelectorAll('input[name], textarea[name]')];
   const status = document.getElementById('manual-draft-status');
   const discard = document.getElementById('manual-discard');
@@ -78,6 +84,17 @@ export const MANUAL_FORM_SCRIPT = `<script>
   form.addEventListener('input', remember);
   form.addEventListener('change', (event) => {
     if (event.target !== month) { remember(); return; }
+    if (month.value === 'earlier') {
+      month.value = active;
+      otherMonth.value = active.slice(0, 4) + '-' + active.slice(4);
+      earlier.showModal();
+      otherMonth.focus();
+      return;
+    }
+    if (form.dataset.hasError === 'true') {
+      form.dataset.hasError = 'false';
+      document.getElementById('manual-error').hidden = true;
+    }
     remember();
     active = month.value;
     for (const field of form.querySelectorAll('[aria-invalid]')) field.removeAttribute('aria-invalid');
@@ -100,6 +117,7 @@ export const MANUAL_FORM_SCRIPT = `<script>
     event.preventDefault();
     const selection = { month: otherMonth.value.replace('-', ''), accepted: false };
     form.dispatchEvent(new CustomEvent('manual:select-month', { detail: selection }));
+    if (selection.accepted) earlier.close();
   });
   discard.addEventListener('click', () => {
     if (!confirm('放棄這個月份尚未儲存的草稿？')) return;

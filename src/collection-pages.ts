@@ -1,15 +1,40 @@
-import { type Collection, type CollectionEntry, canExpedite, FIELD_LABELS, PRIORITY_LABELS } from './collection.ts';
+import { type Collection, type CollectionEntry, canExpedite, coverageFields, FIELD_LABELS, PRIORITY_LABELS } from './collection.ts';
 import { cruxLabel } from './crux.ts';
 import { displayDomainText } from './domain-display.ts';
 import type { FetchPolicy } from './fetch-policy.ts';
-import { CHANNELS, domainSearch, favicon, html, layout, section, table, tw, unupdatedFilter } from './pages.ts';
+import { CHANNELS, domainSearch, emptyState, favicon, fieldScope, html, layout, notice, table, tw, unupdatedFilter } from './pages.ts';
 import { publicDomain } from './similarweb.ts';
 
+// Server sorting applies to the entire result, not just the rows loaded on this page.
+// Move the original control on phones so there is still exactly one GET parameter.
+export const collectionLine = (
+  id: string,
+  count: string,
+) => `<div class="list-line collection-line"><p class="results-line" role="status" data-table-count="${id}">${count}</p><div class="stack-sort"></div></div>
+<script>
+(() => {
+  const line = document.currentScript.previousElementSibling;
+  const order = document.querySelector('.manage-filter select[name=sort]');
+  if (!order) return;
+  const label = order.closest('label');
+  const marker = document.createComment('sort');
+  label.before(marker);
+  const phone = matchMedia('(max-width: 640px)');
+  const move = () => {
+    if (phone.matches) line.lastElementChild.append(label);
+    else marker.after(label);
+  };
+  order.setAttribute('form', order.form.id);
+  order.addEventListener('change', () => { if (phone.matches) order.form.requestSubmit(); });
+  phone.addEventListener('change', move);
+  move();
+})();
+</script>`;
 const STATUS: Record<string, string> = {
-  complete: '已完成',
-  pending: '待抓',
-  retry: '待重試',
-  'retry-wait': '等待重試',
+  complete: '已齊',
+  pending: '待收集',
+  retry: '可立即重試',
+  'retry-wait': '等待重試時間',
   'manual-needed': '需要補登',
 };
 const SOURCES = [
@@ -100,15 +125,27 @@ function requestCell(e: CollectionEntry) {
     )[e.lastRequestOutcome ?? ''] ??
     e.lastRequestOutcome ??
     '結果未記錄';
-  return `<details class="collection-request"><summary>${stamp(e.lastRequestAt)}<span class="collection-http ${e.lastRequestOutcome === 'refused' || e.lastRequestOutcome === 'error' ? 'is-error' : ''}" title="${html(outcome)}">${e.lastRequestHttpStatus ?? '…'}</span></summary><div>${html(outcome)}${e.lastRequestHttpStatus ? ` · HTTP ${e.lastRequestHttpStatus}` : ''}</div></details>`;
+  const code = e.lastRequestHttpStatus;
+  const badge =
+    code && code !== 200
+      ? `<span class="collection-http ${e.lastRequestOutcome === 'refused' || e.lastRequestOutcome === 'error' ? 'is-error' : ''}">${code}</span>`
+      : '';
+  return `<details class="collection-request"><summary title="${html(outcome)}">${stamp(e.lastRequestAt)}${badge}</summary><div>${html(outcome)}${badge ? ` · HTTP ${code}` : ''}</div></details>`;
 }
 
 function missingCell(e: CollectionEntry) {
-  if (e.complete) return `<span class="collection-status is-complete">${glyph('complete')}已完成</span>`;
-  return `<details class="collection-missing"><summary><span class="collection-status">${glyph('pending')}${STATUS[e.status]}</span><span class="collection-missing-count">缺 ${e.missing.length} 項</span></summary><ul>${e.missing.map((key) => `<li>${html(fieldLabel(key))}</li>`).join('')}</ul></details>`;
+  if (e.complete) return `<span class="collection-status is-complete">${glyph('complete')}已齊</span>`;
+  const status = `<span class="collection-status is-${e.status}">${glyph(e.status === 'manual-needed' ? 'manual' : 'pending')}${e.status === 'retry-wait' && e.nextAttemptAt ? `${stamp(e.nextAttemptAt)} 後重試` : STATUS[e.status]}</span>`;
+  const count = `<span class="collection-missing-count">缺 ${e.missing.length}／${Object.keys(e.fields).length}</span>`;
+  const fields = e.missing.map(fieldLabel);
+  return `<details class="collection-missing"><summary>${status}${count}</summary><ul>${fields.map((name) => `<li>${html(name)}</li>`).join('')}</ul></details>
+    <div class="phone-gap">${status}<div>${count}<p>${html(fields.join('、'))}</p></div></div>`;
 }
 
-function schedulingNote(policy?: FetchPolicy) {
+/** `nodes`: given when collectors each keep their own allowance, even with none active; the single site-wide figures do not apply then. */
+function schedulingNote(policy?: FetchPolicy, nodes?: number) {
+  if (nodes !== undefined)
+    return `<details class="collection-schedule"><summary><strong>Similarweb：${nodes ? `${nodes} 個` : '各'}節點分別收集</strong></summary><p>每個節點有自己的速率與等待時間，沒有單一的全站上限；逐站依收集優先順序分派。各節點現況見<a href="/status/">總覽</a>的技術細節。</p></details>`;
   if (!policy) return '';
   const reason =
     (
@@ -140,25 +177,26 @@ export function collectionPage(
     expedite = { enabled: false },
     search = '',
     unupdated = false,
-  }: { expedite?: { enabled: boolean; notice?: 'add' | 'remove' }; search?: string; unupdated?: boolean } = {},
+    nodes,
+  }: { expedite?: { enabled: boolean; notice?: 'add' | 'remove' }; search?: string; unupdated?: boolean; nodes?: number } = {},
 ) {
   const { month, summary } = collection;
   source = validCollectionSource(source);
   sort = validCollectionSort(sort);
   const text = search.toLocaleLowerCase();
   const domain = publicDomain(search);
+  const eligible = collection.entries.filter(
+    (e) =>
+      (filter === 'all' || (filter === 'missing' ? !e.complete : e.status === filter)) &&
+      (!priority || e.priority === priority) &&
+      (!unupdated || !updatedAt(e)) &&
+      (!text ||
+        (domain !== null && e.domain.includes(domain)) ||
+        e.domain.includes(text) ||
+        displayDomainText(`${e.name} ${e.domain}`).toLocaleLowerCase().includes(text)),
+  );
   const filtered = sortCollectionEntries(
-    collection.entries.filter(
-      (e) =>
-        (filter === 'all' || (filter === 'missing' ? !e.complete : e.status === filter)) &&
-        (!priority || e.priority === priority) &&
-        matchesSource(e, source) &&
-        (!unupdated || !updatedAt(e)) &&
-        (!text ||
-          (domain !== null && e.domain.includes(domain)) ||
-          e.domain.includes(text) ||
-          displayDomainText(`${e.name} ${e.domain}`).toLocaleLowerCase().includes(text)),
-    ),
+    eligible.filter((e) => matchesSource(e, source)),
     sort,
   );
   const count = 100;
@@ -172,67 +210,86 @@ export function collectionPage(
   const timeHeader = (key: string, label: string) => {
     const active = sort.startsWith(`${key}-`);
     const ascending = sort === `${key}-asc`;
-    return `<th class="l"${active ? ` aria-sort="${ascending ? 'ascending' : 'descending'}"` : ''}><a class="collection-sort${active ? ' active' : ''}" href="${html(query(1, `${key}-${active && !ascending ? 'asc' : 'desc'}`))}">${label}<span aria-hidden="true">${active ? (ascending ? '↑' : '↓') : '↕'}</span></a></th>`;
+    return `<th class="l"${active ? ` aria-sort="${ascending ? 'ascending' : 'descending'}"` : ''}><a class="collection-sort${active ? ' active' : ''}" href="${html(query(1, `${key}-${active && !ascending ? 'asc' : 'desc'}`))}">${label}<span class="arrow${active ? ' active' : ''}" aria-hidden="true">${active ? (ascending ? '▲' : '▼') : '↕'}</span></a></th>`;
   };
   const pagination = (label: string) =>
-    `<nav class="pagination" aria-label="${label}"><span>符合條件 ${filtered.length} 個${filtered.length ? `，顯示 ${(at - 1) * count + 1}–${Math.min(at * count, filtered.length)} 個` : ''} · 第 ${at} / ${totalPages} 頁</span><span class="links-inline">${at > 1 ? `<a rel="prev" href="${query(at - 1)}">上一頁</a>` : ''}${at < totalPages ? `<a rel="next" href="${query(at + 1)}">下一頁</a>` : ''}</span></nav>`;
+    `<nav class="pagination" aria-label="${label}"><span>符合條件 ${filtered.length} 個<span class="page-range">${filtered.length ? `，顯示 ${(at - 1) * count + 1}–${Math.min(at * count, filtered.length)} 個` : ''}</span> · 第 ${at} / ${totalPages} 頁</span><span class="links-inline">${at > 1 ? `<a rel="prev" href="${query(at - 1)}">上一頁</a>` : ''}${at < totalPages ? `<a rel="next" href="${query(at + 1)}">下一頁</a>` : ''}</span></nav>`;
   const rows = filtered
     .slice((at - 1) * count, at * count)
     .map((e) => {
-      const fields = `<input type="hidden" name="domain" value="${html(e.domain)}"><input type="hidden" name="month" value="${month}"><input type="hidden" name="state" value="${html(filter)}"><input type="hidden" name="filterPriority" value="${priority}"><input type="hidden" name="source" value="${source}"><input type="hidden" name="sort" value="${sort}"><input type="hidden" name="page" value="${at}">${search ? `<input type="hidden" name="q" value="${html(search)}">` : ''}${unupdated ? '<input type="hidden" name="unupdated" value="1">' : ''}${source === 'none' ? '<input type="hidden" name="view" value="collection">' : ''}`;
+      const fields = `<input type="hidden" name="domain" value="${html(e.domain)}"><input type="hidden" name="month" value="${month}"><input type="hidden" name="state" value="${html(filter)}"><input type="hidden" name="filterPriority" value="${priority}"><input type="hidden" name="source" value="${source}"><input type="hidden" name="sort" value="${sort}"><input type="hidden" name="page" value="${at}">${search ? `<input type="hidden" name="q" value="${html(search)}">` : ''}${unupdated ? '<input type="hidden" name="unupdated" value="1">' : ''}${filtered.length && source === 'none' ? '<input type="hidden" name="view" value="collection">' : ''}`;
       const expediteLabel = e.expeditedAt ? '取消插隊' : '插隊';
       const expediteButton =
         editor && expedite.enabled && (e.expeditedAt || canExpedite(e))
           ? `<form method="post" action="/status/collection/priority">${fields}<button type="submit" name="expedite" value="${e.expeditedAt ? 'remove' : 'add'}" aria-label="${html(e.domain)} ${expediteLabel}">${expediteLabel}</button></form>`
           : '';
       const edit = editor
-        ? `<details class="collection-edit"><summary title="調整優先級">${html(e.priorityLabel)}</summary><form class="priority-form" method="post" action="/status/collection/priority">${fields}<select name="priority" aria-label="${html(e.domain)} 優先級">${PRIORITY_LABELS.map((label, i) => `<option value="${i}"${e.priorityOverride === i ? ' selected' : ''}>${label}</option>`).join('')}</select><button type="submit" aria-label="${html(e.domain)} 儲存優先級">儲存</button></form></details>`
-        : html(e.priorityLabel);
-      const next = e.complete
-        ? '<span class="collection-muted">—</span>'
-        : e.status === 'manual-needed'
-          ? '<span class="collection-muted">—</span>'
-          : e.nextAttemptAt
-            ? stamp(e.nextAttemptAt)
-            : '待排程安排';
-      return `<tr><td class="l"><div class="collection-site" title="${html(`${e.name} · ${e.domain}`)}">${favicon(e.domain, e.name)}<a href="/site/${html(e.domain)}/" title="${html(`${e.name} · ${e.domain}`)}">${html(e.name)}</a>${expediteButton}</div></td><td class="l">${e.cruxRank ? cruxLabel(e.cruxRank) : '<span class="collection-muted">—</span>'}</td><td class="l">${sourceCell(e)}</td><td class="l">${updatedAt(e) ? stamp(updatedAt(e)) : '<span class="collection-muted">—</span>'}</td><td class="l">${requestCell(e)}</td><td class="l">${missingCell(e)}</td><td class="l">${edit}</td><td class="l">${next}</td><td class="l"><a class="collection-action" href="/site/${html(e.domain)}/manual/?month=${month}" aria-label="${e.hasManual ? '編輯補登' : '補登'}">${glyph('manual')}${e.hasManual ? '編輯' : '補登'}</a></td></tr>`;
+        ? `<details class="collection-edit"><summary title="調整優先級" aria-label="${html(e.domain)} 調整優先級，目前為${html(e.priorityLabel)}">${html(e.priorityLabel)}</summary><form class="priority-form" method="post" action="/status/collection/priority">${fields}<select name="priority" aria-label="${html(e.domain)} 優先級">${PRIORITY_LABELS.map((label, i) => `<option value="${i}"${e.priorityOverride === i ? ' selected' : ''}>${label}</option>`).join('')}</select><button type="submit" aria-label="${html(e.domain)} 儲存優先級">儲存</button></form></details>`
+        : '';
+      const action = editor
+        ? `<td class="l wide more">${edit}</td><td class="l bare compact-extra"><div class="collection-actions">${expediteButton}<a class="collection-action manage-action${e.complete ? ' is-complete' : ''}" href="/site/${html(e.domain)}/manual/?month=${month}">${glyph('manual')}${e.complete || e.hasManual ? '修改' : '補登'}</a></div></td>`
+        : '';
+      return `<tr><td class="l"><div class="collection-site" title="${html(`${e.name} · ${e.domain}`)}">${favicon(e.domain, e.name)}<a href="/site/${html(e.domain)}/" title="${html(`${e.name} · ${e.domain}`)}">${html(e.name)}</a></div></td>
+        <td class="l bare compact-state">${missingCell(e)}</td>
+        <td class="l more">${e.cruxRank ? cruxLabel(e.cruxRank) : '<span class="collection-muted">—</span>'}</td>
+        <td class="l more wide">${sourceCell(e)}</td>
+        <td class="l compact-metric">${updatedAt(e) ? stamp(updatedAt(e)) : '<span class="collection-muted">尚未更新</span>'}</td>
+        <td class="l more wide">${requestCell(e)}</td>${action}</tr>`;
     })
     .join('');
-  const orderControl = `<label class="select-field"><span>排序</span><select name="sort">${SORTS.map(([value, label]) => `<option value="${value}"${sort === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`;
-  const otherFilters = `<label class="select-field"><span>月份</span><select name="month">${months.map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${m.slice(0, 4)}/${m.slice(4)}</option>`).join('')}</select></label><label class="select-field"><span>狀態</span><select name="state">${[['missing', '尚未完成'], ['all', '全部'], ...Object.entries(STATUS)].map(([value, label]) => `<option value="${value}"${filter === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label><label class="select-field"><span>來源</span><select name="source">${SOURCES.map(([value, label]) => `<option value="${value}"${source === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label><label class="select-field"><span>優先級</span><select name="priority">${['全部', ...PRIORITY_LABELS.slice(1)].map((label, i) => `<option value="${i}"${priority === i ? ' selected' : ''}>${label}</option>`).join('')}</select></label>${orderControl}`;
-  const controls = `<form class="toolbar-form" method="get"><input type="hidden" name="view" value="collection">${domainSearch(search)}${unupdatedFilter(unupdated, true)}<details class="collection-filter-options"><summary>更多篩選</summary><div class="toolbar">${otherFilters}<button type="submit">套用</button></div></details></form>`;
-  const sources = `<nav class="collection-source-counts" aria-label="當月資料來源">${[
-    ['all', '全部'],
-    ['automatic', '含自動資料'],
-    ['manual', '含人工補登'],
-    ['community', '含可信社群'],
-    ['none', '尚無當月資料'],
+  // A search or filter that finds nothing keeps its controls, so it can be corrected on the spot.
+  const orderControl = !collection.entries.length
+    ? ''
+    : `<label class="select-field"><span>排序</span><select name="sort">${SORTS.filter(([key]) => editor || key !== 'priority')
+        .map(([value, label]) => `<option value="${value}"${sort === value ? ' selected' : ''}>${label}</option>`)
+        .join('')}</select></label>`;
+  const otherFilters = `<label class="select-field"><span>月份</span><select name="month">${months.map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${m.slice(0, 4)}/${m.slice(4)}</option>`).join('')}</select></label><label class="select-field"><span>狀態</span><select name="state">${[['missing', '還缺欄位'], ['all', '全部'], ...Object.entries(STATUS)].map(([value, label]) => `<option value="${value}"${filter === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label><label class="select-field"><span>來源</span><select name="source">${SOURCES.map(([value, label]) => `<option value="${value}"${source === value ? ' selected' : ''}>${label}（${eligible.filter((e) => matchesSource(e, value)).length}）</option>`).join('')}</select></label>${editor ? `<label class="select-field"><span>優先級</span><select name="priority">${['全部', ...PRIORITY_LABELS.slice(1)].map((label, i) => `<option value="${i}"${priority === i ? ' selected' : ''}>${label}</option>`).join('')}</select></label>` : priority ? `<input type="hidden" name="priority" value="${priority}">` : ''}${orderControl}`;
+  const selected = [
+    filter === 'missing' ? '還缺欄位' : STATUS[filter],
+    source !== 'all' && SOURCES.find(([key]) => key === source)?.[1],
+    priority ? `優先級：${PRIORITY_LABELS[priority]}` : '',
+    sort !== 'updated-desc' && (editor || sort !== 'priority') && SORTS.find(([key]) => key === sort)?.[1],
   ]
-    .map(
-      ([value, label]) =>
-        `<a href="${html(`/status/collection/?${new URLSearchParams({ month, state: 'all', source: value, sort, ...(unupdated ? { view: 'collection' } : {}), ...searchParams })}`)}">${label} <strong>${collection.entries.filter((e) => matchesSource(e, value)).length}</strong></a>`,
-    )
-    .join('')}</nav>`;
-  const priorities = `<details class="collection-overview"><summary>重要網域進度：${summary.priorities.map((p) => `${p.label} ${p.complete} / ${p.total}`).join(' · ')}</summary>${table('<th class="l">優先級</th><th class="num">完整</th><th class="num">追蹤</th>', summary.priorities.map((p) => `<tr><td class="l" data-v="${p.priority}">${p.label}</td><td class="num">${p.complete}</td><td class="num">${p.total}</td></tr>`).join(''), '', 3, 'collection-summary', { pin: false })}</details>`;
-  const method = `<h3>資料來源與時間</h3><p>自動抓取與人工補登皆為 Similarweb 資料。來源依所選月份的已存紀錄判定；含人工補登也包含自動與人工都有資料的網域，兩類數字不可相加。點開來源可分別查看自動流量、自動組成與人工更新時間。最近送出只列明確記有目標月份的請求，包含拒絕；無紀錄不等於從未抓過。預設依最新更新時間由新到舊排列，取當月自動流量、自動組成與人工補登的最近更新；最近抓取則只看實際請求時間，失敗不算資料更新。未記錄時間的網域排在最後。畫面排序不影響抓取優先順序。所有時間為台北時間。</p><h3>完整資料與收集順序</h3><p>完整需有正數造訪量、Direct／Search Organic／Social Organic／Referrals／Display Ads／AI 六個渠道的明確值、國家占比及跳出率／每次頁數／停留時間；搜尋廣告、社群廣告、電子郵件、聯盟行銷常在小網站沒有可測值，因此不列為缺漏。未知不當作零。自動資料與人工補登可合併滿足不同欄位，原始資料各自保留。</p><p>平台若顯示 &lt;0.1%，渠道欄位請留白表示未知；若要保存界線值，可在平台詳細分布填寫 &lt;0.1%，不把它誤記成確切的 0。</p><p>核心名單依上月台灣流量取前 ${collection.settings.coreDomains} 個；編輯可指定必抓或調整優先級。同級先擴大覆蓋，每五個可送名額保留一個重試；每次重試至少間隔 ${collection.settings.retryHours} 小時，最多計入 ${collection.settings.maxAttempts} 次後列為需補登。</p>${editor && expedite.enabled ? '<p>編輯可為本期尚待自動收集的網站插隊。已插隊的網站依登記先後優先抓取，仍受重試間隔與收集限速約束。一次非拒絕的抓取完成後，網站回到一般收集順序。</p>' : ''}<p>只收到舊月份的回應不耗目標月份重試次數，尚未發布時依每日探查間隔等候。舊月份缺漏不刪除，端點已不再提供的組成列為需補登。最早可重試僅反映逐站等待，仍受全域冷卻及限速約束；不是預約時間。實際送出結果請看<a href="/status/">資料更新狀態</a>。</p>`;
-  const notice =
+    .filter(Boolean)
+    .join(' · ');
+  const controls = !collection.entries.length
+    ? ''
+    : `<form id="collection-filter" class="manage-filter" method="get"><input type="hidden" name="view" value="collection">${domainSearch(search)}${unupdatedFilter(unupdated, true)}<details><summary>篩選與排序${selected ? ' · ' + html(selected) : ''}</summary><div class="toolbar">${otherFilters}<button type="submit">套用</button></div></details>${selected || search || unupdated ? `<a href="/status/collection/?month=${month}">清除條件</a>` : ''}</form>`;
+  const empty = collection.entries.length
+    ? emptyState(
+        '沒有符合條件的網域',
+        '這個月的網站都不符合目前的搜尋或篩選條件。',
+        `<a class="button" href="/status/collection/?month=${month}&amp;state=all">查看本月全部網站</a>`,
+      )
+    : emptyState('這個月還沒有追蹤網站', '尚未建立本月的收集名單。', '<a class="button" href="/watch/">查看追蹤名單</a>');
+  const priorities = `<details class="collection-overview"><summary>各優先級進度</summary>${table('<th class="l">優先級</th><th class="num">完整</th><th class="num">追蹤</th>', summary.priorities.map((p) => `<tr><td class="l" data-v="${p.priority}">${p.label}</td><td class="num">${p.complete}</td><td class="num">${p.total}</td></tr>`).join(''), '', 3, 'collection-summary', { pin: false, order: '優先級高到低' })}</details>`;
+  const method = `<h3>資料來源與時間</h3><p>自動抓取與人工補登皆為 Similarweb 資料。來源筆數套用目前的月份、搜尋與其他篩選。來源依該月已存紀錄判定。含人工補登也包含自動與人工都有資料的網域，兩類數字不可相加。點開來源可分別查看自動流量、自動組成、人工與社群更新時間。最近送出只列明確記有目標月份的請求，包含拒絕；無紀錄不等於從未抓過。預設依最新更新時間由新到舊排列，取當月自動流量、自動組成、人工補登與可信社群的最近更新；最近抓取則只看實際請求時間，失敗不算資料更新。未記錄時間的網域排在最後。畫面排序不影響抓取優先順序。所有時間為台北時間。</p><h3>完整資料與收集順序</h3><p>完整需有正數造訪量、Direct／Search Organic／Social Organic／Referrals／Display Ads／AI 六個渠道的明確值、國家占比及跳出率／每次頁數／停留時間；搜尋廣告、社群廣告、電子郵件、聯盟行銷常在小網站沒有可測值，因此不列為缺漏。未知不當作零。自動資料與人工補登可合併滿足不同欄位，原始資料各自保留。</p><p>平台若顯示 &lt;0.1%，渠道欄位請留白表示未知；若要保存界線值，可在平台詳細分布填寫 &lt;0.1%，不把它誤記成確切的 0。</p><p>核心名單依上月台灣流量取前 ${collection.settings.coreDomains} 個${editor ? '，管理員可指定必抓或調整優先級' : ''}。同級先擴大覆蓋，每五個可送名額保留一個重試；一般重試間隔 ${collection.settings.retryHours} 小時，最多計入 ${collection.settings.maxAttempts} 次後列為需補登。</p>${editor && expedite.enabled ? '<p>管理員可為本期尚待自動收集的網站插隊。已插隊的網站依登記先後優先抓取，仍受重試間隔與收集限速約束。一次非拒絕的抓取完成後，網站回到一般收集順序。</p>' : ''}<p>只收到舊月份的回應不耗目標月份重試次數，尚未取得新月份資料時依探查間隔等候。舊月份缺漏不刪除，端點已不再提供的組成列為需補登。最早可重試僅反映逐站等待，仍受全域冷卻及限速約束；不是預約時間。實際送出結果請看<a href="/status/">資料更新狀態</a>。</p>`;
+  const feedback =
     expedite.notice === 'add'
       ? `已將 ${html(saved)} 加入優先抓取。`
       : expedite.notice === 'remove'
         ? `已取消 ${html(saved)} 的插隊。`
         : `已儲存 ${html(saved)} 的優先級。`;
   return layout(
-    '月份收集',
+    '逐站資料',
     {
-      title: `${month.slice(0, 4)}/${month.slice(4)} ${source === 'none' ? '尚未有資料的網站' : '收集進度'}`,
-      breadcrumbs: [['資料更新狀態', '/status/'], [source === 'none' ? '尚未有資料' : '收集進度']],
-      dek: '查看 Similarweb 當月資料來源、抓取紀錄與缺漏；重要網域優先收集。',
-      actions: `<a href="/status/">資料更新狀態</a><a href="/api/v1/collection?month=${month}">JSON</a>`,
-      toolbar: controls,
+      title: `${month.slice(0, 4)}/${month.slice(4)} 逐站資料`,
+      dek: '這個月每個網站收到哪些資料、還缺什麼、何時再試',
+      json: `/api/v1/collection?month=${month}`,
     },
-    `${saved ? `<p class="flash" role="status">${notice}</p>` : ''}<p class="results-line">追蹤 ${summary.total} 個，完整 ${summary.complete} 個；已有造訪量 ${summary.withVisits} 個，其中 ${summary.partial} 個仍缺其他欄位。需人工補登 ${summary.manualNeeded} 個。</p>${sources}${priorities}${schedulingNote(policy)}
-    ${section('逐站收集狀況', `<p class="note">${source === 'none' ? '只列出所選月份沒有自動資料、也沒有人工補登的網站；已有部分資料的網站不列入。' : filter === 'missing' ? '目前只顯示尚未完成的網域。' : ''}台北時間；點時間欄標題可切換排序，點來源或缺漏可看明細。</p>${pagination('逐站缺漏上方分頁')}${table(`<th class="l">網站</th><th class="l"${sort === 'crux' ? ' aria-sort="ascending"' : ''}><a class="collection-sort${sort === 'crux' ? ' active' : ''}" href="${html(query(1, 'crux'))}" title="Chrome UX Report 最新一期的台灣級距">Chrome 台灣<span aria-hidden="true">${sort === 'crux' ? '↑' : '↕'}</span></a></th><th class="l">資料來源</th>${timeHeader('updated', '最新更新')}${timeHeader('request', '最近抓取')}<th class="l">狀態／缺漏</th><th class="l">優先級</th><th class="l">最早可重試</th><th class="l">操作</th>`, rows, '沒有符合條件的網域。', 9, 'collection-entries', { sortable: false, className: 'collection-table' })}${filtered.length > count ? pagination('逐站缺漏下方分頁') : ''}`)}
+    `${editor && saved ? notice('ok', feedback) : ''}${
+      collection.entries.length
+        ? `${fieldScope(month, 'all', { report: 4, all: Object.keys(coverageFields(null, []).fields).length }, search)}<div class="collection-totals">
+      <a href="/status/collection/?month=${month}&state=complete">已齊<strong>${summary.complete} <small>/ ${summary.total} 站</small></strong></a>
+      <a href="/status/collection/?month=${month}&state=missing">還缺欄位<strong>${summary.total - summary.complete}</strong></a>
+      <span>有造訪量<strong>${summary.withVisits}</strong></span>
+      <a href="/status/collection/?month=${month}&state=manual-needed">需人工補登<strong>${summary.manualNeeded}</strong></a>
+    </div>
+    <div class="collection-info"><details class="collection-counts"><summary>進度說明</summary><p>統計當月全部追蹤網站。還缺欄位的 ${summary.total - summary.complete} 站中，${summary.missingVisits} 站缺造訪量，${summary.partial} 站有造訪量但缺其他欄位。需人工補登是指無法再自動補齊的網站，可能已有部分資料。時間均為台北時間。</p></details>${editor ? priorities : ''}${schedulingNote(policy, nodes)}</div>`
+        : ''
+    }
+    <section class="collection-list" aria-label="逐站缺漏">${controls}${filtered.length && source === 'none' ? '<p class="note">只列出當月尚無自動、人工或可信社群資料的網站。</p>' : ''}${filtered.length ? collectionLine('collection-entries', `${filtered.length} 站`) : ''}${totalPages > 1 ? pagination('逐站缺漏上方分頁') : ''}${table(`<th class="l">網站</th><th class="l">狀態／缺漏</th><th class="l"${sort === 'crux' ? ' aria-sort="ascending"' : ''}><a class="collection-sort${sort === 'crux' ? ' active' : ''}" href="${html(query(1, 'crux'))}" title="Chrome UX Report 最新一期的台灣級距">Chrome 台灣<span class="arrow${sort === 'crux' ? ' active' : ''}" aria-hidden="true">${sort === 'crux' ? '▲' : '↕'}</span></a></th><th class="l">資料來源</th>${timeHeader('updated', '最新更新')}${timeHeader('request', '最近抓取')}${editor ? '<th class="l">優先級</th><th class="l">操作</th>' : ''}`, rows, empty, editor ? 8 : 6, 'collection-entries', { sortable: false, className: 'collection-table compact-list' })}${filtered.length > count ? pagination('逐站缺漏下方分頁') : ''}</section>
     ${editor ? `<details class="collection-tools"><summary>管理月份清單</summary><form class="month-form" method="post" action="/status/collection/month"><label>月份 <input name="month" pattern="20[0-9]{2}(0[1-9]|1[0-2])" inputmode="numeric" minlength="6" maxlength="6" size="8" placeholder="YYYYMM" required></label><button type="submit">建立</button></form><p class="note">輸入過去的月份，例如 202610。</p></details>` : ''}`,
-    { nav: source === 'none' ? 'missing' : 'status', method, search },
+    { nav: 'collection', method },
   );
 }

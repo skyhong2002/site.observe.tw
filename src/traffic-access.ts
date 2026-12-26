@@ -23,7 +23,7 @@ export function publicTraffic<T>(data: T): T {
     const out: Record<string, unknown> = {};
     for (const [name, item] of Object.entries(value)) {
       if (name === 'breakdowns' || name === 'manualProfiles' || name === 'desktopChannels') continue;
-      if (name === 'channels' || name === 'prevChannels' || name === 'shares') {
+      if (name === 'channels' || name === 'prevChannels' || name === 'shares' || name === 'channelChanges') {
         out[name] =
           item == null
             ? item

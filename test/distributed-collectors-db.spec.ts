@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { load } from 'cheerio';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildApp } from '../src/app.ts';
 import { continueCollectorDispatch } from '../src/collector-continuation.ts';
 import { collectorForecastStatus } from '../src/collector-forecast.ts';
 import { collectorSchedule } from '../src/collector-schedule.ts';
@@ -59,6 +60,19 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
       at,
       at,
     ]);
+  });
+  it('keeps per-node schedules when no canary is active', async () => {
+    vi.stubEnv('SITE_COLLECTOR_CANARY_NODES', '');
+    const app = buildApp(pool, { config: { ...base(), collectionEnabled: true }, login: null, logger: false });
+    try {
+      const response = await app.inject('/status/collection/?month=202610');
+      expect(response.statusCode).toBe(200);
+      const schedule = load(response.body)('.collection-schedule').text();
+      expect(schedule).toContain('各節點分別收集');
+      expect(schedule).not.toContain('每小時最多');
+    } finally {
+      await app.close();
+    }
   });
   const panelConfig = () => ({ ...config('local'), collectionEnabled: true, xvfbDir: '/private/panel' });
   const summary = (domain: string, count = 1) =>
@@ -462,7 +476,7 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
       $('.status-counts div')
         .map((_, el) => $(el).text())
         .get(),
-    ).toEqual(['24h 已存0', '無估算2', '拒絕2', '其他失敗3', '待確認1']);
+    ).toEqual(['近 24 小時已存0', '無估算2', '拒絕2', '其他失敗3', '待確認1']);
     expect($('#status-requests .status-result').first().text()).toContain('無估算');
     expect($('#status-requests .status-result').first().hasClass('down')).toBe(false);
   });

@@ -148,7 +148,7 @@ function valueError(key, value) {
         : '';
   }
   if (key === 'visits')
-    return /^\d+(?:\.\d+)?[KMB]?$/i.test(value.replace(/,/g, '')) && parseFloat(value) > 0 ? '' : '請填大於 0 的造訪量，例如 482.4K。';
+    return /^\d+(?:\.\d+)?[KMB]?$/i.test(value.replace(/,/g, '')) && parseFloat(value) > 0 ? '' : '請填大於 0 的造訪量，例如 60.10M。';
   if (key === 'pages') return /^\d+(?:\.\d+)?$/.test(value) && Number(value) > 0 ? '' : '每次造訪頁數請填大於 0 的數字。';
   if (key === 'duration') return /^(?:\d+(?:\.\d+)?|\d+:[0-5]\d(?::[0-5]\d)?)$/.test(value) ? '' : '請填秒數、分:秒或時:分:秒。';
   return /^\d+(?:\.\d+)?$/.test(value) && Number(value) <= 100 ? '' : '請填 0–100 之間的百分比。';
