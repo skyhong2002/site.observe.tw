@@ -32,7 +32,7 @@ export interface PanelReply {
   status: number | null;
   retryAt: string | null;
   summary: string;
-  shares?: Pick<TrafficProfile, 'month' | 'countries' | 'channels'> & { domain: string; fallback?: PanelMetrics };
+  shares?: Pick<TrafficProfile, 'month' | 'countries' | 'channels'> & { domain: string; fallback?: PanelMetrics; noEstimate?: true };
 }
 
 // Validate again after IPC and copy only the four summary fields.

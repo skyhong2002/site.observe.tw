@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { parseDisplayedPanel } from '../src/extension-panel.js';
-import { panelSummary } from '../src/xvfb.ts';
+import { noEstimateChannels, panelObservation, panelSummary } from '../src/xvfb.ts';
 import { panelShares, panelText } from '../tools/xvfb-panel.ts';
 
 const domain = 'example.org';
@@ -74,4 +74,55 @@ it('keeps keyword text separate from a quota notice in the summary', () => {
   expect(panelText('Top Keywords Weekly limit reached', domain)).toBe('quota exceeded');
   expect(panelText('Weekly usage limit reached Top Keywords', domain)).toBe('quota exceeded');
   expect(panelText(' '.repeat(4100) + 'quota exceeded', domain)).toBe('quota exceeded');
+});
+
+it('requires a matching double zero to confirm an empty panel with trailing sections', () => {
+  const data = {
+    SiteName: '琳.tw',
+    Engagments: { Year: 2026, Month: 11, Visits: '0', PagePerVisit: '0' },
+    EstimatedMonthlyVisits: { '2026-11-01': 0 },
+  };
+  const site = 'xn--jgy.tw';
+  const empty = 'Weekly usage: 15/15 琳.tw Similarweb platform Visits Over Time No data available';
+  const captured = (text: string, patch = {}) =>
+    panelSummary(
+      {
+        status: 200,
+        retryAt: null,
+        summary: panelText(text, site),
+        shares: panelShares({ ...data, ...patch }, site, new Date('2026-12-20')),
+      },
+      site,
+      month,
+    );
+  const section = empty + ' Top Keywords No data available';
+  expect(captured(section)).toBeNull();
+  for (const patch of [
+    { SiteName: 'other.tw' },
+    { exceeded: true },
+    { EstimatedMonthlyVisits: {} },
+    { EstimatedMonthlyVisits: { '2026-11-01': 1 } },
+    { Engagments: { ...data.Engagments, Visits: null } },
+  ])
+    expect(() => captured(section, patch)).toThrow();
+  for (const text of [
+    section.replace('琳.tw', 'other.tw'),
+    section + ' I agree',
+    section + ' quota exceeded',
+    'Oops ' + section,
+    empty + ' for this subscription Top Keywords',
+  ])
+    expect(() => captured(text)).toThrow();
+  expect(captured(summary.replace(domain, '琳.tw').replace('500', 'N/A').replace('35.76%', 'N/A').replace('1.02', 'N/A'))).toBeNull();
+});
+
+it('keeps validated shares as diagnostics without attaching zero-estimate shares to displayed visits', () => {
+  const shares = { domain, month, noEstimate: true as const, countries: [], channels: { GenAi: 0, Direct: 1 } };
+  const reply = { status: 200, retryAt: null, summary, shares };
+  expect(noEstimateChannels(reply, domain, month)).toEqual(shares.channels);
+  expect(noEstimateChannels(reply, domain, '202610')).toBeUndefined();
+  expect(noEstimateChannels({ ...reply, status: 429 }, domain, month)).toBeUndefined();
+  expect(noEstimateChannels({ ...reply, shares: { ...shares, channels: { Direct: 0 } } }, domain, month)).toBeUndefined();
+  expect(noEstimateChannels({ ...reply, shares: { ...shares, channels: { Direct: 1, GenAi: 0.5 } } }, domain, month)).toBeUndefined();
+  expect(panelObservation(reply, domain, month, new Date('2026-12-20'))?.observation.payload).not.toHaveProperty('channels');
 });

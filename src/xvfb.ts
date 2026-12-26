@@ -16,7 +16,7 @@ import {
 } from './panel-wire.ts';
 import { finishRecovery } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
-import { publicDomain, TrafficFetchError } from './similarweb.ts';
+import { publicDomain, TrafficFetchError, trafficChannels } from './similarweb.ts';
 
 export const PANEL_NODE = 'xvfb-panel';
 export { PANEL_VERSION };
@@ -115,15 +115,25 @@ function matchesVisits(raw: string, visits: number, exact: number) {
   return Math.abs(visits - exact) <= scale / (2 * 10 ** decimals);
 }
 
-export function panelSummary({ status, retryAt, summary, shares }: PanelReply, domain: string, month: string) {
+function confirmedZero({ status, retryAt, shares }: PanelReply, domain: string, month: string) {
+  return (
+    status === 200 && !retryAt && shares?.domain === domain && shares.month === month && shares.noEstimate === true && !shares.fallback
+  );
+}
+
+export function panelSummary(reply: PanelReply, domain: string, month: string) {
+  const { status, retryAt, summary, shares } = reply;
   if (retryAt || (status !== null && status !== 200)) throw Error('No successful Similarweb panel response');
   // The extension may display a domain-specific empty state without a data request.
   const text = summary.normalize('NFKC').trim().replace(/\s+/g, ' ');
   const empty =
-    /^(?:Weekly usage: \d+\/\d+ )?(?:Sign up to get an extra \d+ per week )?([\p{L}\p{N}.-]+) (?:Similarweb platform )?Visits Over Time No data available(?: Get the full picture of your competitive landscape\. Get started with Similarweb Web Intelligence\. Try it now)?$/iu.exec(
+    /^(?:Weekly usage: \d+\/\d+ )?(?:Sign up to get an extra \d+ per week )?([\p{L}\p{N}.-]+) (?:Similarweb platform )?Visits Over Time No data available(?: Get the full picture of your competitive landscape\. Get started with Similarweb Web Intelligence\. Try it now)?( \[sections\])?$/iu.exec(
       text,
     );
-  if (empty && publicDomain(empty[1]) === domain) return null;
+  if (empty && publicDomain(empty[1]) === domain) {
+    if (!empty[2] || confirmedZero(reply, domain, month)) return null;
+    throw Error('Unconfirmed empty panel');
+  }
   if (status !== 200) throw Error('No successful Similarweb panel response');
   const fallback = shares?.domain === domain && shares.month === month ? validPanelMetrics(shares.fallback) : undefined;
   if (!text && fallback) return { payload: fallback, source: 'response' };
@@ -158,7 +168,7 @@ export function panelObservation(reply: PanelReply & { fetchedAt?: string }, dom
   const validate = (data: typeof payload) =>
     validateContributorPayload(createContributorPayload({ ...observation, payload: data }), PANEL_NODE, observed);
   let checked = validate(payload);
-  if (matched) {
+  if (matched && !shares.noEstimate) {
     // Validate the two independent groups separately. One bad share must not
     // discard the summary or the other group. Never spread the wire envelope.
     for (const key of ['countries', 'channels'] as const) {
@@ -169,6 +179,19 @@ export function panelObservation(reply: PanelReply & { fetchedAt?: string }, dom
   }
   if (!checked.ok) throw Error('Invalid Similarweb panel observation');
   return { observation: checked.payload, source: metrics.source };
+}
+
+// A zero estimate cannot be published as traffic. Keep measured channel shares on the charged send only.
+export function noEstimateChannels(reply: PanelReply, domain: string, month: string) {
+  if (!confirmedZero(reply, domain, month)) return;
+  const channels = Object.fromEntries(
+    trafficChannels.flatMap((key) => {
+      const v = reply.shares?.channels?.[key];
+      return typeof v === 'number' && v >= 0 && v <= 1 ? [[key, v]] : [];
+    }),
+  );
+  const sum = Object.values(channels).reduce((a, b) => a + b, 0);
+  return sum > 0 && sum <= 1.001 ? channels : undefined;
 }
 
 export async function collectPanel(
@@ -187,9 +210,16 @@ export async function collectPanel(
   const usage = /Weekly usage:\s*(\d+)\s*\/\s*(\d+)/i.exec(summary);
   const limited = /limit reached|quota exceeded|weekly (?:usage )?limit/i.test(summary) && !/Monthly Visits/i.test(summary);
   const remaining = limited ? 0 : usage ? Math.max(0, Number(usage[2]) - Number(usage[1])) : null;
+  // An ambiguous caption stays an error, but a confirmed empty response warrants the shared wait.
+  const noEstimate = !limited && confirmedZero(reply, domain, month);
   await pool.query('UPDATE sends SET http_status=?,response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?', [
     status,
-    JSON.stringify({ panelRemaining: remaining, panelLimit: limited ? 1 : undefined }),
+    JSON.stringify({
+      panelRemaining: remaining,
+      panelLimit: limited ? 1 : undefined,
+      panelNoEstimate: noEstimate ? 1 : undefined,
+      panelChannels: noEstimate ? noEstimateChannels(reply, domain, month) : undefined,
+    }),
     sendId,
   ]);
   if (status === 401 || status === 403 || status === 429 || retry) {

@@ -385,7 +385,8 @@ export async function runOnce(
             // the charged error without rewriting the original outcome.
             // Share confirmed no-data waits across nodes, not browser failures.
             `SELECT s.domain,s.target_month FROM sends s WHERE JSON_VALUE(s.response_meta,'$.httpClient')='xvfb'
-             AND ((s.outcome='no-data' AND s.at>?) OR (s.target_month=? AND (
+             AND ((s.at>? AND (s.outcome='no-data' OR (s.outcome='error' AND JSON_VALUE(s.response_meta,'$.panelNoEstimate')=1)))
+               OR (s.target_month=? AND (
                JSON_VALUE(s.response_meta,'$.panelBackfilled')=1 OR (s.outcome='ok' AND (JSON_VALUE(s.response_meta,'$.panelFields') IS NOT NULL OR NOT EXISTS (
                SELECT 1 FROM contributor_observations o
                WHERE o.domain=s.domain AND o.target_month=s.target_month AND o.source_node='xvfb-panel'

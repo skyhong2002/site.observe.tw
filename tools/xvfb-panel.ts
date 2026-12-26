@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { pathToFileURL } from 'node:url';
+import { domainToUnicode, pathToFileURL } from 'node:url';
 import { type BrowserContext, chromium, type Request } from 'playwright-core';
 import { parsePanelFields } from '../src/extension-panel.js';
 import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, PROFILE_IDS, parsePanelJob, validPanelMetrics } from '../src/panel-wire.ts';
@@ -46,6 +46,7 @@ function responseMetrics(data: Record<string, unknown>, month: string) {
     monthly[0][1] !== visits
   )
     return;
+  if (visits === 0) return null;
   return validPanelMetrics({
     visits,
     bounceRate: optionalDecimal(e.BounceRate),
@@ -54,18 +55,30 @@ function responseMetrics(data: Record<string, unknown>, month: string) {
   });
 }
 
+// The extension uses Unicode in the request, SiteName and visible label for IDNs.
+function matchesSite(value: unknown, domain: string) {
+  if (typeof value !== 'string') return false;
+  const name = value.toLowerCase();
+  return name === domain || (domain.includes('xn--') && name === domainToUnicode(domain));
+}
+
 // The extension owns the request. Only pass the monthly collection fields across IPC.
 export function panelShares(data: Record<string, unknown>, domain: string, now = new Date()): PanelReply['shares'] {
-  if (typeof data?.SiteName !== 'string' || data.SiteName.toLowerCase().replace(/^www\./, '') !== domain) return;
+  if (typeof data?.SiteName !== 'string' || !matchesSite(data.SiteName.replace(/^www\./i, ''), domain)) return;
   const profile = trafficProfile(data, now.toISOString().slice(0, 7).replace('-', ''));
   if (!profile) return;
   const { month, countries, channels } = profile;
   const fallback = responseMetrics(data, month);
-  return { domain, month, countries, channels, ...(fallback ? { fallback } : {}) };
+  return { domain, month, countries, channels, ...(fallback === null ? { noEstimate: true } : fallback ? { fallback } : {}) };
 }
 
 // Never turn a truncated promo or error into a confirmed empty result.
 export function panelText(text: string, domain: string) {
+  if (domain.includes('xn--')) {
+    text = text.replace(/(^|\s)([\p{L}\p{M}\p{N}.-]+)(?=\s+(?:Similarweb platform\s+)?Visits Over Time\b)/iu, (raw, space, site) =>
+      matchesSite(site, domain) ? space + domain : raw,
+    );
+  }
   const head = text.split(/(?:^|\s)(?:Go to traffic and engagement|Top Keywords|Geography|Traffic Sources)(?=\s|$)/i)[0];
   const normalized = text.normalize('NFKC').replace(/\s+/g, ' ');
   // Only a validated summary can separate arbitrary keyword text from an actual quota notice.
@@ -77,6 +90,14 @@ export function panelText(text: string, domain: string) {
     }
   }
   if ((head !== text || head.length > 4096) && /Visits Over Time No data available/i.test(normalized)) {
+    // Never send keyword rows. The worker still requires an exact caption and a verified response for the same month.
+    if (
+      head !== text &&
+      head.length <= 4000 &&
+      !/\b(?:Oops|I agree|Monthly Visits)\b/i.test(normalized) &&
+      normalized.match(/\bVisits Over Time\b/gi)?.length === 1
+    )
+      return head.trimEnd() + ' [sections]';
     return (text.match(/Weekly usage:\s*\d+\s*\/\s*\d+/i)?.[0] ?? '') + ' Unrecognized panel';
   }
   return head.slice(0, 4096);
@@ -99,7 +120,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   let canRecover = false;
   context.on('response', (response) => {
     const url = new URL(response.url());
-    if (url.origin !== 'https://data.similarweb.com' || url.searchParams.get('domain') !== domain) return;
+    if (url.origin !== 'https://data.similarweb.com' || !matchesSite(url.searchParams.get('domain'), domain)) return;
     if ([401, 403, 429].includes(result.status ?? 0) || result.retryAt) return;
     matchingResponses++;
     result.status = response.status();
@@ -141,6 +162,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   const panelUrl = (url: URL) => url.href.split(/[?#]/)[0] === origin + '/panel/panel.html';
   let sawText = false;
   let blocked = false;
+  let warning = false;
   const samplePanel = async () => {
     const frame = page.frame({ url: panelUrl });
     if (!frame) return true;
@@ -151,7 +173,8 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
     if (text === null) return false;
     if (text.trim()) sawText = true;
     result.summary = panelText(text, domain);
-    if (result.summary === 'quota exceeded' || /\b(?:Oops|I agree|no data available)\b/i.test(text)) blocked = true;
+    if (result.summary === 'quota exceeded' || /\b(?:Oops|I agree)\b/i.test(text)) warning = true;
+    if (warning || /\bno data available\b/i.test(text)) blocked = true;
     return true;
   };
   const until = Date.now() + 25000;
@@ -163,10 +186,14 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   if (result.status === 200 && !result.retryAt && shares) {
     const details = await Promise.race([shares, page.waitForTimeout(2000).then(() => undefined)]);
     // A consent or limit screen can arrive while the response body is resolving.
-    if (details?.fallback && result.summary !== 'quota exceeded' && !(await samplePanel())) delete details.fallback;
+    if ((details?.fallback || details?.noEstimate) && !warning && !(await samplePanel())) warning = true;
     if (details && result.status === 200 && !result.retryAt) {
       // Never substitute over a consent, limit, error or conflicting visible panel.
-      if (blocked || !canRecover || matchingResponses !== 1) delete details.fallback;
+      if (warning || !canRecover || matchingResponses !== 1) {
+        delete details.fallback;
+        delete details.noEstimate;
+      }
+      if (blocked) delete details.fallback;
       if (sawText && details.fallback) {
         try {
           const panel = parsePanelFields(result.summary, domain);
