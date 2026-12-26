@@ -197,8 +197,47 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await table.locator('th.sorted').innerText()).toContain('全站造訪');
       expect(await table.locator('th.sorted').getAttribute('aria-sort')).toBe('descending');
       expect(page.url()).toContain('sort=visits');
+      // Each choice of tags keeps its own order, and the list says the one in use.
+      await page.locator('.mobile-filter-drawer summary').click();
+      await tag.click();
+      await waitForFilter('新聞', '已包含', 4);
+      expect(await order.inputValue()).toBe('rank:1');
+      await order.selectOption('name:1');
+      expect(await order.inputValue()).toBe('name:1');
+      expect(page.url()).toContain('sort=name');
+      // A small control's wider touch area never reaches the one beside or above it, however the line breaks.
+      for (const width of [320, 360, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        expect(
+          await page.locator('#reset').evaluate((button) => {
+            const box = button.getBoundingClientRect();
+            return [0.1, 0.5, 0.9].every((x) =>
+              [1, box.height / 2, box.height - 1].every((y) => {
+                const hit = button.ownerDocument.elementFromPoint(box.left + box.width * x, box.top + y);
+                return hit === button;
+              }),
+            );
+          }),
+        ).toBe(true);
+      }
+      await tag.click();
+      await tag.click();
+      await waitForFilter('新聞', '未選取', 4);
+      expect(await order.inputValue()).toBe('visits:-1');
+      await page.locator('.mobile-filter-drawer summary').click();
       await order.selectOption('rank:1');
       expect((await shown()).at(-1)).toContain('change-cell');
+      // The list comes first on a phone, in rows no taller than a thumb needs.
+      expect(
+        await page
+          .locator('#sections')
+          .evaluate((list) =>
+            Boolean(list.compareDocumentPosition(list.ownerDocument.querySelector('#highlights')!) & list.DOCUMENT_POSITION_FOLLOWING),
+          ),
+      ).toBe(true);
+      // These rows carry a source mark, 3px more than a plain row's 44.
+      expect((await row.boundingBox())!.height).toBeLessThanOrEqual(47);
+      expect(await order.evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).fontSize)).toBe('16px');
       // An open search has the header to itself, at a size an iPhone does not zoom to; every header control is 44px.
       const header = page.locator('header.site');
       const sizes = await header.locator('button, .login-link').evaluateAll((all) =>

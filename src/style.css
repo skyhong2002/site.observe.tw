@@ -5436,7 +5436,7 @@ main summary {
   .site-tools {
     gap: 0;
   }
-  .site-tools :is(.theme-toggle, .login-link, .account-button) {
+  .site-tools :is(.theme-toggle:not([hidden]), .login-link, .account-button) {
     display: grid;
     place-items: center;
     min-width: 44px;
@@ -5502,9 +5502,16 @@ main summary {
     height: 44px;
     transform: translateY(-50%);
   }
-  /* Rows of chips are 6px apart: each takes its half, never its neighbour's. */
+  /* Where rows are close together each takes its half of the gap, never its neighbour's. */
   .chip-filter::after {
     height: 38px;
+  }
+  :is(.mobile-columns, .coverage-disclosure > summary)::after {
+    height: 36px;
+  }
+  #topic-strip .chip-filter {
+    overflow-x: clip;
+    overflow-y: visible;
   }
 }
 @media (max-width: 359px) {
@@ -5562,7 +5569,7 @@ main summary {
   }
   .report-page .report-meta {
     align-items: center;
-    gap: 4px 8px;
+    gap: 8px;
     margin-bottom: 8px;
     line-height: 22px;
   }

@@ -1,5 +1,8 @@
+import { existsSync } from 'node:fs';
 import { load } from 'cheerio';
+import { chromium } from 'playwright-core';
 import { describe, expect, it } from 'vitest';
+import { STYLE } from '../src/style.ts';
 import { manualTechPage } from '../src/tech-manual.ts';
 import { techDomainPage, techOverview, techPage } from '../src/tech-pages.ts';
 import type { TechRecord } from '../src/tech-scan.ts';
@@ -141,3 +144,36 @@ it('separates a confirmed deletion from saving and hides it before a manual reco
   expect($('.tech-manual [value=delete]')).toHaveLength(0);
   expect($('.tech-manual + form [name=action][value=delete]').closest('form').attr('onsubmit')).toContain('confirm');
 });
+
+it.skipIf(!existsSync(chromium.executablePath()))(
+  'gives a site’s technologies a line of their own on a tablet, with or without the mail column',
+  async () => {
+    const all = overview();
+    const mailed = { ...all, sites: all.sites.map((site) => ({ ...site, dnsMail: { providers: ['google'] } })) } as unknown as typeof all;
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage({ viewport: { width: 768, height: 1024 } });
+      for (const [html, columns] of [
+        [techPage(mailed, 'sites'), 5],
+        [techPage(overview({ technology: 'gtm' })), 4],
+      ] as const) {
+        await page.setContent(html.replace(/<link rel="stylesheet"[^>]*>/, `<style>${STYLE}</style>`));
+        expect(await page.locator('#tech-sites th').count()).toBe(columns);
+        const layout = await page.locator('#tech-sites').evaluate((table) => {
+          const box = (selector: string) => table.querySelector(selector)!.getBoundingClientRect();
+          return {
+            fits: table.scrollWidth <= table.parentElement!.clientWidth,
+            below: box('td.tech-tools').top >= box('td:first-child').bottom - 1,
+            across: box('td.tech-tools').width / box('tbody tr').width,
+            headed: box('thead').right - box('th:last-child').right,
+          };
+        });
+        expect(layout).toMatchObject({ fits: true, below: true });
+        expect(layout.across).toBeGreaterThan(0.95);
+        expect(layout.headed).toBeLessThan(2);
+      }
+    } finally {
+      await browser.close();
+    }
+  },
+);
