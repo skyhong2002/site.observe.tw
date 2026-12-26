@@ -348,6 +348,45 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3 * 3600000) });
     expect(panelReader).toHaveBeenCalledTimes(2);
   });
+  it('shares a verified zero-estimate wait and preserves only useful shares without publishing zero visits', async () => {
+    const panelReader = vi.fn(async (_: string, domain: string) => ({
+      status: 200,
+      retryAt: null,
+      summary: panelText('Weekly usage: 15/15 ' + domain + ' Visits Over Time No data available Geography No data available', domain),
+      shares: { domain, month: '202610', countries: [], channels: { Direct: 1, GenAi: 0 }, noEstimate: true as const },
+    }));
+    const options = { config: paired(), panelReader, only: ['a.tw'] };
+    await runOnce(pool, { ...options, now: () => at });
+    expect(
+      await rows(
+        pool,
+        `SELECT outcome,JSON_VALUE(response_meta,'$.panelRemaining') remaining,
+      JSON_VALUE(response_meta,'$.panelChannels.Direct') direct FROM sends`,
+      ),
+    ).toEqual([{ outcome: 'no-data', remaining: '0', direct: '1' }]);
+    expect(await rows(pool, 'SELECT id FROM contributor_observations')).toEqual([]);
+    await pool.query("UPDATE sends SET node_id='node-a'");
+    await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3600000) });
+    expect(panelReader).toHaveBeenCalledTimes(1);
+  });
+  it('keeps ambiguous captions as errors but shares the wait only for verified zero estimates', async () => {
+    const panelReader = vi.fn(async (_: string, domain: string) => ({
+      status: 200,
+      retryAt: null,
+      summary: 'Weekly usage: 7/15 Unrecognized panel',
+      shares: { domain, month: '202610', countries: [], channels: {}, noEstimate: true as const },
+    }));
+    const options = { config: paired(), panelReader, only: ['a.tw'] };
+    await runOnce(pool, { ...options, now: () => at });
+    expect(await rows(pool, 'SELECT outcome FROM sends')).toEqual([{ outcome: 'error' }]);
+    await pool.query("UPDATE sends SET node_id='node-a'");
+    const later = () => new Date(at.getTime() + 3600000);
+    await runOnce(pool, { ...options, now: later });
+    expect(panelReader).toHaveBeenCalledTimes(1);
+    await pool.query("UPDATE sends SET response_meta=JSON_REMOVE(response_meta,'$.panelNoEstimate')");
+    await runOnce(pool, { ...options, now: later });
+    expect(panelReader).toHaveBeenCalledTimes(2);
+  });
   it('matches shared empty waits to the actual older month selected for a direct collector', async () => {
     const direct = { ...config('node-a'), collectionEnabled: true, xvfbDir: '/private/panel' };
     await pool.query("INSERT INTO collection_months (month,created_at) VALUES ('202609',?)", [at]);
