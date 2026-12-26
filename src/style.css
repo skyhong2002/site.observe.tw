@@ -5561,10 +5561,10 @@ main summary {
     padding-left: 5px;
   }
   .report-toolbar .select-field:has(#to) {
-    flex-basis: 146px;
+    flex-basis: 140px;
   }
   .report-toolbar .select-field:has(#from) {
-    flex-basis: 204px;
+    flex-basis: 210px;
   }
   .report-page .report-meta {
     align-items: center;
