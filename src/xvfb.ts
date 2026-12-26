@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { createContributorPayload, saveContributorPayload, validateContributorPayload } from './contributor.ts';
 import { type JobResult, waitForContributor } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
-import { parseExtensionPanel } from './extension-panel.js';
+import { parsePanelFields } from './extension-panel.js';
 import {
   decodePanel,
   PANEL_MARKER_ERROR,
@@ -16,7 +16,7 @@ import {
 } from './panel-wire.ts';
 import { finishRecovery } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
-import { publicDomain, TrafficFetchError } from './similarweb.ts';
+import { publicDomain, TrafficFetchError, trafficChannels } from './similarweb.ts';
 
 export const PANEL_NODE = 'xvfb-panel';
 export { PANEL_VERSION };
@@ -107,6 +107,93 @@ export async function remotePanel(pool: Pool, node: string, domain: string, send
   return { ...decodePanel(reply, result.sourceVersion), fetchedAt: reply.fetchedAt };
 }
 
+// A rounded display estimate can differ from the response by half a display unit.
+function matchesVisits(raw: string, visits: number, exact: number) {
+  const scale = { K: 1e3, M: 1e6, B: 1e9 }[raw.slice(-1).toUpperCase()];
+  if (!scale) return visits === exact;
+  const decimals = raw.slice(0, -1).split('.')[1]?.length ?? 0;
+  return Math.abs(visits - exact) <= scale / (2 * 10 ** decimals);
+}
+
+function confirmedZero({ status, retryAt, shares }: PanelReply, domain: string, month: string) {
+  return (
+    status === 200 && !retryAt && shares?.domain === domain && shares.month === month && shares.noEstimate === true && !shares.fallback
+  );
+}
+
+export function panelSummary(reply: PanelReply, domain: string, month: string) {
+  const { status, retryAt, summary, shares } = reply;
+  if (retryAt || (status !== null && status !== 200)) throw Error('No successful Similarweb panel response');
+  // The extension may display a domain-specific empty state without a data request.
+  const text = summary.normalize('NFKC').trim().replace(/\s+/g, ' ');
+  const empty =
+    /^(?:Weekly usage: \d+\/\d+ )?(?:Sign up to get an extra \d+ per week )?([\p{L}\p{N}.-]+) (?:Similarweb platform )?Visits Over Time No data available(?: Get the full picture of your competitive landscape\. Get started with Similarweb Web Intelligence\. Try it now)?( \[sections\])?$/iu.exec(
+      text,
+    );
+  if (empty && publicDomain(empty[1]) === domain) {
+    if (!empty[2] || confirmedZero(reply, domain, month)) return null;
+    throw Error('Unconfirmed empty panel');
+  }
+  if (status !== 200) throw Error('No successful Similarweb panel response');
+  const fallback = shares?.domain === domain && shares.month === month ? validPanelMetrics(shares.fallback) : undefined;
+  if (!text && fallback) return { payload: fallback, source: 'response' };
+  const panel = parsePanelFields(summary, domain);
+  if (panel.month !== month) throw Error('面板月份為 ' + panel.month + '，請確認目標月份。');
+  const shown = panel.payload;
+  if (fallback && (!shown.visits || matchesVisits(panel.fields.visits!, shown.visits, fallback.visits))) {
+    // Never replace a displayed reading. Real zero values still count as present.
+    const payload = { ...fallback, ...shown };
+    if (Object.keys(payload).length > Object.keys(shown).length)
+      return { payload, source: Object.keys(shown).length ? 'mixed' : 'response' };
+  }
+  if (!shown.visits) return null;
+  return { payload: shown, source: 'display' };
+}
+
+export function panelObservation(reply: PanelReply & { fetchedAt?: string }, domain: string, month: string, observed: Date) {
+  const metrics = panelSummary(reply, domain, month);
+  if (!metrics) return null;
+  const { shares, fetchedAt } = reply;
+  const matched = shares?.domain === domain && shares.month === month;
+  const { payload } = metrics;
+
+  const observation = {
+    sourceNode: PANEL_NODE,
+    sourceVersion: 'xvfb-' + PANEL_VERSION,
+    domain,
+    targetMonth: month,
+    fetchedAt: fetchedAt ?? observed.toISOString(),
+    responseStatus: 200,
+  };
+  const validate = (data: typeof payload) =>
+    validateContributorPayload(createContributorPayload({ ...observation, payload: data }), PANEL_NODE, observed);
+  let checked = validate(payload);
+  if (matched && !shares.noEstimate) {
+    // Validate the two independent groups separately. One bad share must not
+    // discard the summary or the other group. Never spread the wire envelope.
+    for (const key of ['countries', 'channels'] as const) {
+      if (!checked.ok || !shares[key] || (key === 'countries' && shares.countries.length > 5)) continue;
+      const richer = validate({ ...payload, ...checked.payload.payload, [key]: shares[key] });
+      if (richer.ok && richer.payload.fields.length > checked.payload.fields.length) checked = richer;
+    }
+  }
+  if (!checked.ok) throw Error('Invalid Similarweb panel observation');
+  return { observation: checked.payload, source: metrics.source };
+}
+
+// A zero estimate cannot be published as traffic. Keep measured channel shares on the charged send only.
+export function noEstimateChannels(reply: PanelReply, domain: string, month: string) {
+  if (!confirmedZero(reply, domain, month)) return;
+  const channels = Object.fromEntries(
+    trafficChannels.flatMap((key) => {
+      const v = reply.shares?.channels?.[key];
+      return typeof v === 'number' && v >= 0 && v <= 1 ? [[key, v]] : [];
+    }),
+  );
+  const sum = Object.values(channels).reduce((a, b) => a + b, 0);
+  return sum > 0 && sum <= 1.001 ? channels : undefined;
+}
+
 export async function collectPanel(
   pool: Pool,
   sendId: number,
@@ -117,48 +204,33 @@ export async function collectPanel(
   config: RunConfig,
 ) {
   if (publicDomain(domain) !== domain) throw Error('Invalid panel domain');
-  const { status, retryAt, summary, fetchedAt, shares } = await read();
+  const reply = await read();
+  const { status, retryAt, summary } = reply;
   const retry = retryAt ? new Date(retryAt) : null;
   const usage = /Weekly usage:\s*(\d+)\s*\/\s*(\d+)/i.exec(summary);
   const limited = /limit reached|quota exceeded|weekly (?:usage )?limit/i.test(summary) && !/Monthly Visits/i.test(summary);
   const remaining = limited ? 0 : usage ? Math.max(0, Number(usage[2]) - Number(usage[1])) : null;
+  // An ambiguous caption stays an error, but a confirmed empty response warrants the shared wait.
+  const noEstimate = !limited && confirmedZero(reply, domain, month);
   await pool.query('UPDATE sends SET http_status=?,response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?', [
     status,
-    JSON.stringify({ panelRemaining: remaining, panelLimit: limited ? 1 : undefined }),
+    JSON.stringify({
+      panelRemaining: remaining,
+      panelLimit: limited ? 1 : undefined,
+      panelNoEstimate: noEstimate ? 1 : undefined,
+      panelChannels: noEstimate ? noEstimateChannels(reply, domain, month) : undefined,
+    }),
     sendId,
   ]);
   if (status === 401 || status === 403 || status === 429 || retry) {
     throw new TrafficFetchError(status === 401 || status === 403 ? status : 429, 'Similarweb panel refused', retry, status ?? 429);
   }
   // A local view limit isn't an upstream 429 and must not freeze other collectors.
-  if (remaining === 0 && !/Monthly Visits/i.test(summary)) throw Error('Panel weekly limit');
-  if (status !== 200) throw Error('No successful Similarweb panel response');
-  const matched = shares?.domain === domain && shares.month === month;
-  const fallback = !summary.trim() && matched ? validPanelMetrics(shares.fallback) : undefined;
-  const payload = fallback ?? parseExtensionPanel(summary, domain, month).payload;
+  if (limited || (remaining === 0 && !/Monthly Visits|Visits Over Time\s+No data available/i.test(summary)))
+    throw Error('Panel weekly limit');
   const observed = now();
-  const observation = {
-    sourceNode: PANEL_NODE,
-    sourceVersion: 'xvfb-' + PANEL_VERSION,
-    domain,
-    targetMonth: month,
-    fetchedAt: fetchedAt ?? observed.toISOString(),
-    responseStatus: status,
-  };
-  const validate = (data: typeof payload) =>
-    validateContributorPayload(createContributorPayload({ ...observation, payload: data }), PANEL_NODE, observed);
-  let checked = validate(payload);
-  if (matched) {
-    // Validate the two independent groups separately. One bad share must not
-    // discard the summary or the other group. Never spread the wire envelope.
-    for (const key of ['countries', 'channels'] as const) {
-      if (!checked.ok || !shares[key] || (key === 'countries' && shares.countries.length > 5)) continue;
-      const richer = validate({ ...payload, ...checked.payload.payload, [key]: shares[key] });
-      if (richer.ok && richer.payload.fields.length > checked.payload.fields.length) checked = richer;
-    }
-  }
-  if (!checked.ok) throw Error('Invalid Similarweb panel observation');
-  await saveContributorPayload(pool, checked.payload, observed);
+  const result = panelObservation(reply, domain, month, observed);
+  if (result) await saveContributorPayload(pool, result.observation, observed);
   // Commit the send and its recovery credit together. An outbox replay must
   // neither double-count a probe nor override a later send or refusal.
   const conn = await pool.getConnection();
@@ -177,20 +249,26 @@ export async function collectPanel(
         'SELECT node_id FROM collector_backoff WHERE node_id=? AND updated_at<=? AND (last_refused_at IS NULL OR last_refused_at<=?) FOR UPDATE',
         [config.collectorNode, send.at, send.at],
       );
-      if (!newer.length && state.length) await finishRecovery(conn as unknown as Pool, config, send.at, true);
+      if (!newer.length && state.length) await finishRecovery(conn as unknown as Pool, config, send.at, !!result);
     }
-    await conn.query("UPDATE sends SET outcome='ok', response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?", [
-      JSON.stringify({
-        targetMonthSaved: true,
-        panelSummarySource: fallback ? 'response' : 'display',
-        panelFields: checked.payload.fields.length,
-        latestMonth: month,
-        latestProfileMonth: month,
-      }),
+    await conn.query('UPDATE sends SET outcome=?, response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?', [
+      result ? 'ok' : 'no-data',
+      JSON.stringify(
+        result
+          ? {
+              targetMonthSaved: true,
+              panelSummarySource: result.source,
+              panelFields: result.observation.fields.length,
+              latestMonth: month,
+              latestProfileMonth: month,
+            }
+          : { reason: 'no-data', targetMonthSaved: false },
+      ),
       sendId,
     ]);
     await conn.query('DELETE FROM collector_claims WHERE send_id=?', [sendId]);
     await conn.commit();
+    return result ? 'saved' : noEstimate ? 'no-estimate' : 'no-data';
   } catch (e) {
     await conn.rollback();
     throw e;

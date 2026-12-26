@@ -16,6 +16,7 @@ import { fetchPolicy, policyNote, usesPanel } from './fetch-policy.ts';
 import { shiftMonth } from './metrics.ts';
 import { PANEL_JOB, PROFILE_IDS } from './panel-wire.ts';
 import { finishRecovery, refuseProvider, reserveRecovery } from './provider-backoff.ts';
+import { statusOutcome } from './request-diagnostics.ts';
 import { fetchSummary, isRefusal, parseDomainTraffic, requestSimilarweb, responseMetadata, TrafficFetchError } from './similarweb.ts';
 import { saveTraffic } from './store.ts';
 import { collectPanel, PANEL_NODE, PANEL_VERSION, readPanel, remotePanel } from './xvfb.ts';
@@ -307,12 +308,26 @@ export async function fetchProblems(pool: Pool, config: RunConfig, now = new Dat
   const [last] = await rows<{ at: Date | null }>(pool, 'SELECT MAX(started_at) AS at FROM runs');
   if (!last?.at || now.getTime() - last.at.getTime() > WORKER_SILENT)
     problems.push(`worker has not run since ${last?.at?.toISOString() ?? 'ever'}`);
-  const recent = await rows<{ ok: number; note: string | null }>(
+  const recent = await rows<{ id: number; started_at: Date; ok: number; panel: number; note: string | null }>(
     pool,
-    `SELECT ok, note FROM runs WHERE sent > 0 ORDER BY id DESC LIMIT ${STALLED_RUNS}`,
+    `SELECT id,started_at,ok,(sent=1 AND finished_at IS NOT NULL AND refused=0) AS panel,note
+       FROM runs WHERE sent>0 ORDER BY id DESC LIMIT ${STALLED_RUNS}`,
   );
-  if (recent.length === STALLED_RUNS && recent.every((r) => !r.ok))
-    problems.push(`last ${STALLED_RUNS} Similarweb runs got no answer (${recent[0].note ?? 'failed'})`);
+  if (recent.length === STALLED_RUNS && recent.every((r) => !r.ok)) {
+    // Match the exact run even after a late reply. Bound the indexed time range
+    // before inspecting JSON and never credit a historical cache repair.
+    const candidates = recent.filter((r) => r.panel);
+    const [answer] = candidates.length
+      ? await rows(
+          pool,
+          `SELECT id FROM sends WHERE at>=? AND JSON_VALUE(response_meta,'$.panelRunId') IN (?)
+             AND http_status=200 AND JSON_VALUE(response_meta,'$.panelCacheHttpStatus') IS NULL
+             AND ${statusOutcome}='no-estimate' LIMIT 1`,
+          [new Date(Math.min(...candidates.map((r) => r.started_at.getTime()))), candidates.map((r) => r.id)],
+        )
+      : [];
+    if (!answer) problems.push(`last ${STALLED_RUNS} Similarweb runs got no answer (${recent[0].note ?? 'failed'})`);
+  }
   return problems;
 }
 
@@ -374,29 +389,39 @@ export async function runOnce(
     const activeMonth = collectionMonth(config, started);
     // Re-read under the allocator lock so different nodes cannot repeat a saved panel.
     const eligible = async (db: Pool, list: Candidate[]) => {
-      if (!panelDir) return list;
+      if (!config.collectorNode) return list;
       const recentPanels = new Set(
         (
-          await rows<{ domain: string }>(
+          await rows<{ domain: string; target_month: string }>(
             db,
             // An old four-field success may need one upgrade. Cache backfills
             // add richer observations, and new successes record panelFields
-            // even when the provider has no shares. Neither should loop.
-            `SELECT s.domain FROM sends s WHERE s.target_month=? AND JSON_VALUE(s.response_meta,'$.httpClient')='xvfb'
-             AND ((s.outcome='ok' AND (JSON_VALUE(s.response_meta,'$.panelFields') IS NOT NULL OR NOT EXISTS (
+            // even when the provider has no shares. Historical repairs annotate
+            // the charged error without rewriting the original outcome.
+            // Share confirmed no-data waits across nodes, not browser failures.
+            `SELECT s.domain,s.target_month FROM sends s WHERE JSON_VALUE(s.response_meta,'$.httpClient')='xvfb'
+             AND ((s.at>? AND (s.outcome='no-data' OR (s.outcome='error' AND JSON_VALUE(s.response_meta,'$.panelNoEstimate')=1)))
+               OR (s.target_month=? AND (
+               JSON_VALUE(s.response_meta,'$.panelBackfilled')=1 OR (s.outcome='ok' AND (JSON_VALUE(s.response_meta,'$.panelFields') IS NOT NULL OR NOT EXISTS (
                SELECT 1 FROM contributor_observations o
                WHERE o.domain=s.domain AND o.target_month=s.target_month AND o.source_node='xvfb-panel'
                GROUP BY o.domain, o.target_month HAVING MAX(JSON_LENGTH(o.fields))=4
-             ))) OR (s.node_id=? AND s.outcome IN ('error','pending') AND s.at>?))`,
-            [activeMonth, config.collectorNode, new Date(started.getTime() - DAY)],
+             ))) OR (s.node_id=? AND s.outcome IN ('error','pending') AND s.at>?))))`,
+            [
+              new Date(started.getTime() - config.collectionRetryHours * 3600000),
+              panelDir ? activeMonth : null,
+              config.collectorNode,
+              new Date(started.getTime() - DAY),
+            ],
           )
-        ).map((r) => r.domain),
+        ).map((r) => r.target_month + ':' + r.domain),
       );
+      list = list.filter((c) => !recentPanels.has((c.collection?.month ?? activeMonth) + ':' + c.domain));
+      if (!panelDir) return list;
       return list.filter(
         (c) =>
           c.watched &&
           (config.collectorNode === 'local' || c.domain.length + PANEL_JOB.length <= 253) &&
-          !recentPanels.has(c.domain) &&
           c.collection?.month === activeMonth &&
           c.collection.sources.length > 0 &&
           c.collection.missing.length > 0,
@@ -503,7 +528,7 @@ export async function runOnce(
           JSON.stringify({
             egressRoute: config.collectorNode && config.collectorNode !== 'local' ? `contributor:${config.collectorNode}` : 'direct',
             httpClient: panelDir ? 'xvfb' : 'node-fetch',
-            ...(panelDir ? { sourceNode: PANEL_NODE, sourceVersion: 'xvfb-' + PANEL_VERSION } : {}),
+            ...(panelDir ? { panelRunId: run.insertId, sourceNode: PANEL_NODE, sourceVersion: 'xvfb-' + PANEL_VERSION } : {}),
             panelProfile: current.panelProfile,
             ...(current.rateExperiment?.tagRequests
               ? {
@@ -544,7 +569,7 @@ export async function runOnce(
       let data: Record<string, unknown>;
       try {
         if (panelDir) {
-          await collectPanel(
+          const outcome = await collectPanel(
             pool,
             send.insertId,
             domain,
@@ -561,7 +586,12 @@ export async function runOnce(
             now,
             config,
           );
-          tally.ok++;
+          if (outcome === 'saved') tally.ok++;
+          else if (outcome === 'no-estimate') tally.note = 'Similarweb panel confirmed no estimate';
+          else {
+            tally.failed++;
+            tally.note = 'Similarweb panel has no visit data';
+          }
           break;
         }
         // Record the actual HTTP response before parsing, including success and malformed JSON.

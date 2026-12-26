@@ -1927,7 +1927,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
   const refused24 = outcomes.refused ?? 0;
   const pending24 = outcomes.pending ?? 0;
   const errors24 = Object.entries(outcomes).reduce(
-    (sum, [key, count]) => sum + (['ok', 'refused', 'pending'].includes(key) ? 0 : count),
+    (sum, [key, count]) => sum + (['ok', 'no-estimate', 'refused', 'pending'].includes(key) ? 0 : count),
     0,
   );
   const nextAt = policy.resumeAt ?? status.queue[0]?.expectedAt ?? null;
@@ -2008,7 +2008,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       ${remaining ? `<div class="status-links"><a class="manage-action" href="${collectionHref}&state=missing">查看還不完整的 ${remaining} 站 ${icon('arrow')}</a></div>` : ''}
     </section>`
     : `<section><h2>${collection ? monthLabel(collection.month) + ' 尚無收集對象' : '未啟用按月收集'}</h2><p class="status-caption">目前沒有可估算的完成時間。</p><a href="${collectionHref}">查看月份收集 ${icon('arrow')}</a></section>`;
-  const counts = `<dl class="status-counts"><div><dt>近 24 小時已存</dt><dd>${saved24}</dd></div><div><dt>拒絕</dt><dd${refused24 ? ' class="down"' : ''}>${refused24}</dd></div><div><dt title="錯誤或未取得有效資料，不含拒絕">其他失敗</dt><dd>${errors24}</dd></div><div><dt title="已預留，但尚未確認有效回應">待確認</dt><dd>${pending24}</dd></div></dl>`;
+  const counts = `<dl class="status-counts"><div><dt>近 24 小時已存</dt><dd>${saved24}</dd></div><div><dt title="已確認上游未提供造訪量估算，不計入已存或失敗">無估算</dt><dd>${outcomes['no-estimate'] ?? 0}</dd></div><div><dt>拒絕</dt><dd${refused24 ? ' class="down"' : ''}>${refused24}</dd></div><div><dt title="錯誤或無法確認的回應，不含拒絕與已確認無估算">其他失敗</dt><dd>${errors24}</dd></div><div><dt title="已預留，但尚未確認有效回應">待確認</dt><dd>${pending24}</dd></div></dl>`;
   const priorities =
     collection?.priorities
       .filter((p) => p.total > 0)
@@ -2069,9 +2069,11 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
             ? '拒絕'
             : last?.outcome === 'pending'
               ? '待確認'
-              : last?.outcome === 'no-data'
-                ? '無有效資料'
-                : '錯誤';
+              : last?.outcome === 'no-estimate'
+                ? '無估算'
+                : last?.outcome === 'no-data'
+                  ? '無有效資料'
+                  : '錯誤';
       return `<tbody data-node-group="${html(node.id)}"><tr class="status-node ns-row" data-node="${html(node.id)}"><th scope="row" class="ns-node"><span class="ns-name"><i class="ns-dot${node.online && node.schedulingEnabled ? ' online' : ''}" aria-hidden="true"></i>${node.id === 'local' ? '本機 local' : html(node.id)}</span><small class="ns-small">${node.online ? '在線' : '離線'}${node.schedulingEnabled ? '' : ' · 未啟用'}</small></th>
     <td><span class="ns-number">${hourly} 次 / 小時</span><small class="ns-small">至少間隔 ${Math.floor(interval / 60)} 分 ${interval % 60} 秒</small></td>
     <td><span class="${s?.reviewRequired ? 'ns-warning' : 'ns-number'}">${start}</span><small class="ns-small">${pending ? '任務執行中' : !node.schedulingEnabled ? '暫不安排收集' : !node.online ? '最近回報 ' + time(node.lastSeenAt) : s?.automaticRestart ? (p?.reason === 'provider-cooldown' ? '拒絕後冷卻 · 到時自動恢復驗證' : p?.reason === 'request-spacing' ? '正常間隔 · 自動排程' : '最早允許，自動依此節點排程') : s?.notBeforeAt ? '最早等待至 ' + nodeTime(s.notBeforeAt) : '重新開始時間待確認'}</small></td>
@@ -2079,7 +2081,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     <td class="num ns-total">${node.last24h.successfulRequests}</td><td class="ns-more"><button class="ns-expand" type="button" aria-label="${html(node.id)} 詳細資訊" aria-controls="${detailId}" aria-expanded="false">＋</button></td></tr>
     <tr id="${detailId}" class="ns-detail" hidden><td colspan="6"><div class="ns-detail-grid"><div>最近實際任務<b>${last ? '<a href="/site/' + html(last.domain) + '/">' + html(last.domain) + '</a>' : '尚無任務'}</b>${last ? time(last.requestedAt) + ' · ' + outcome + (last.httpStatus === null ? '' : ' · HTTP ' + last.httpStatus) : ''}<br>最近回報 ${time(node.lastSeenAt)}</div>
     <div>${rate?.mode === 'production' ? '此節點自動調速' : rate ? '此節點試行' : '收集頻率'}<b>${rate ? 'stage ' + rate.stage + ' · ' + html(rate.phase) : '基準速率'}</b>${rate?.mode === 'production' ? '持續運作 · 最高 4 次 / 小時' : rate ? '試行剩餘 ' + rate.remaining + ' / 120 筆' : ''}${rate?.progress ? '<br>有效觀察 ' + rate.progress.elapsedHours?.toFixed(1) + 'h · 暫停 ' + rate.progress.pausedHours?.toFixed(1) + 'h' : ''}${p?.recovery ? '<br>恢復驗證 ' + p.recovery.successes + ' / ' + p.recovery.requiredSuccesses + ' · 24h 探查 ' + p.recovery.used + ' / ' + p.recovery.limit : ''}</div>
-    <div class="status-node-source">24h 成功 / 拒絕<b>${node.last24h.successfulRequests} / ${node.last24h.refused}</b>已提供 ${node.contribution.domains} 站${latest ? '<br><a href="' + (node.id === 'local' ? '/site/' + html(latest.domain) + '/' : '/api/v1/contributors/' + html(latest.domain) + '?month=' + latest.month) + '">' + monthLabel(latest.month) + ' · ' + html(latest.domain) + '</a>' : ''}</div></div></td></tr></tbody>`;
+    <div class="status-node-source">24h 已存 / 無估算 / 拒絕<b>${node.last24h.successfulRequests} / ${node.last24h.noEstimate} / ${node.last24h.refused}</b>已提供 ${node.contribution.domains} 站${latest ? '<br><a href="' + (node.id === 'local' ? '/site/' + html(latest.domain) + '/' : '/api/v1/contributors/' + html(latest.domain) + '?month=' + latest.month) + '">' + monthLabel(latest.month) + ' · ' + html(latest.domain) + '</a>' : ''}</div></div></td></tr></tbody>`;
     })
     .join('');
   const contributors = `<section class="status-contributors" aria-labelledby="contributors-heading"><header class="status-heading"><h2 id="contributors-heading">${icon('layers')}資料收集節點</h2><span class="status-caption">${online.length} / ${enabled.length} 個節點在線</span><div class="ns-tools"><input type="search" aria-label="搜尋節點" placeholder="搜尋節點" data-node-search></div></header>
@@ -2117,9 +2119,11 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
           ? '已存資料'
           : r.outcome === 'pending'
             ? '預留・待確認'
-            : r.outcome === 'no-data'
-              ? '無有效資料'
-              : '錯誤';
+            : r.outcome === 'no-estimate'
+              ? '無估算'
+              : r.outcome === 'no-data'
+                ? '無有效資料'
+                : '錯誤';
       const route = r.sourceNode
         ? `社群節點 ${r.sourceNode}`
         : r.egressRoute === 'direct'
@@ -2141,7 +2145,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
         .map(([label, value]) => `<div><dt>${label}</dt><dd>${html(value)}</dd></div>`)
         .join('');
       const executor = r.sourceNode ? html(r.sourceNode) : r.egressRoute ? '主站' : '未記錄';
-      return `<tr>${siteCell(r.domain, r.domain)}<td class="l bare compact-metric">${time(r.at)}</td><td class="l status-executor bare compact-extra">${executor}</td><td class="l bare compact-state"><span class="status-result${refused || (!saved && r.outcome !== 'pending') ? ' down' : saved ? ' up' : ''}">${icon(saved ? 'check' : refused ? 'pause' : 'clock')}${outcome}</span>${r.httpStatus !== null ? `<span class="status-http">HTTP ${r.httpStatus}</span>` : ''}${r.quotaExceeded ? '<span class="status-http down">quota exceeded</span>' : ''}</td><td class="l wide more status-months">${r.latestMonth ? monthLabel(r.latestMonth) : '—'}<span class="muted"> / </span>${r.latestProfileMonth ? monthLabel(r.latestProfileMonth) : '—'}</td><td class="l wide bare more"><details class="status-request-detail"><summary aria-label="${html(r.domain)} ${html(tw(r.at))} 回應證據">詳情</summary><dl>${evidence}</dl>${!r.diagnosticsRecorded ? '<p>此筆未保存診斷標頭，無法事後補判。</p>' : ''}</details></td></tr>`;
+      return `<tr>${siteCell(r.domain, r.domain)}<td class="l bare compact-metric">${time(r.at)}</td><td class="l status-executor bare compact-extra">${executor}</td><td class="l bare compact-state"><span class="status-result${refused || (!saved && r.outcome !== 'pending' && r.outcome !== 'no-estimate') ? ' down' : saved ? ' up' : ''}">${icon(saved ? 'check' : refused ? 'pause' : 'clock')}${outcome}</span>${r.httpStatus !== null ? `<span class="status-http">HTTP ${r.httpStatus}</span>` : ''}${r.quotaExceeded ? '<span class="status-http down">quota exceeded</span>' : ''}</td><td class="l wide more status-months">${r.latestMonth ? monthLabel(r.latestMonth) : '—'}<span class="muted"> / </span>${r.latestProfileMonth ? monthLabel(r.latestProfileMonth) : '—'}</td><td class="l wide bare more"><details class="status-request-detail"><summary aria-label="${html(r.domain)} ${html(tw(r.at))} 回應證據">詳情</summary><dl>${evidence}</dl>${!r.diagnosticsRecorded ? '<p>此筆未保存診斷標頭，無法事後補判。</p>' : ''}</details></td></tr>`;
     })
     .join('');
   const requests = `<section class="status-recent" aria-labelledby="requests-heading"><header class="status-heading"><h2 id="requests-heading">最近 Similarweb 請求 <small>最新在前 · 最多 12 筆</small></h2></header>${counts}

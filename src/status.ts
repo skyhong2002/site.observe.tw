@@ -8,7 +8,7 @@ import { egressExperimentStatus } from './egress-experiment.ts';
 import { type FetchPolicy, fetchPolicy } from './fetch-policy.ts';
 import { radarConfig } from './radar.ts';
 import { releaseRevision } from './release.ts';
-import { recentRequestDiagnostics } from './request-diagnostics.ts';
+import { recentRequestDiagnostics, statusOutcome } from './request-diagnostics.ts';
 import {
   type Candidate,
   catchUpQuota,
@@ -128,7 +128,7 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
       pool,
       'SELECT requester, kind, COUNT(*) AS n FROM watches GROUP BY requester, kind ORDER BY requester, kind',
     ),
-    rows<{ outcome: string; n: number }>(pool, 'SELECT outcome, COUNT(*) AS n FROM sends WHERE at >= ? GROUP BY outcome', [
+    rows<{ bucket: string; n: number }>(pool, `SELECT ${statusOutcome} AS bucket, COUNT(*) AS n FROM sends WHERE at >= ? GROUP BY bucket`, [
       new Date(now.getTime() - 86_400_000),
     ]),
     loadCandidates(pool, config, now),
@@ -259,7 +259,7 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     due: queue.length,
     queue,
     watchers: watchers.map((w) => ({ requester: w.requester, kind: w.kind, domains: Number(w.n) })),
-    last24h: Object.fromEntries(sends.map((s) => [s.outcome, Number(s.n)])),
+    last24h: Object.fromEntries(sends.map((s) => [s.bucket, Number(s.n)])),
     runs: runs.map((r) => ({
       activity: r.sent ? 'provider-request' : 'schedule-check',
       destination: r.sent ? 'data.similarweb.com' : 'local-database',

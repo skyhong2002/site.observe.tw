@@ -449,7 +449,7 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'contributors',
         type: 'object',
-        desc: '資料收集節點的唯讀摘要：generatedAt、onlineWindowSeconds（社群節點60秒）、local（本機worker摘要）、nodes（社群節點，保留已停用節點歷史）。每個節點包含 id、state（online／offline／unseen／disabled／standby）、online、schedulingEnabled、lastSeenAt、lastRequest、last24h（requests、successfulRequests、refused、failed、pending）與 contribution（domains、latest；社群節點另有observations）。local只計sends.node_id=local的明確來源，心跳採worker最近3小時；成功請求排除quota與no-data，domains按成功網域去重。狀態頁隱藏disabled社群節點，但API保留歷史。在線代表近期回報，不代表供應端成功或可跳過限制。',
+        desc: '資料收集節點的唯讀摘要：generatedAt、onlineWindowSeconds（社群節點60秒）、local（本機worker摘要）、nodes（社群節點，保留已停用節點歷史）。每個節點包含 id、state（online／offline／unseen／disabled／standby）、online、schedulingEnabled、lastSeenAt、lastRequest、last24h（requests、successfulRequests、noEstimate、refused、failed、pending）與 contribution（domains、latest；社群節點另有observations）。local只計sends.node_id=local的明確來源，心跳採worker最近3小時；成功請求排除quota與no-data，domains按成功網域去重。狀態頁隱藏disabled社群節點，但API保留歷史。在線代表近期回報，不代表供應端成功或可跳過限制。',
       },
       {
         name: 'cruxUntracked',
@@ -501,7 +501,7 @@ export const ENDPOINTS: Endpoint[] = [
         desc: '排程：domain、position、requester、reason（collection、new、refresh、catch-up、lookup）、targetMonth、importance、missing、lastSuccessAt、expectedAt；暫停、限額、等待探查、或超出目前可用額度時 expectedAt 為 null',
       },
       { name: 'watchers', type: 'object[]', desc: '各來源與類型的網域數：requester、kind、domains' },
-      { name: 'last24h', type: 'object', desc: '近 24 小時的請求結果計數' },
+      { name: 'last24h', type: 'object', desc: '近 24 小時的請求結果計數，no-estimate 表示已確認無造訪量估算，不計入已存或失敗' },
       {
         name: 'requests',
         type: 'object[]',
