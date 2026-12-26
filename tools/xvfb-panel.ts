@@ -103,6 +103,12 @@ export function panelText(text: string, domain: string) {
   return head.slice(0, 4096);
 }
 
+export function panelReady({ status, summary }: PanelReply) {
+  // A sectioned empty caption needs the in-flight response, which may also be a refusal.
+  if (status === null && summary.endsWith(' [sections]')) return false;
+  return /Avg\. Visit Duration\s+(?:\d\d:\d\d:\d\d|N\/A)|Oops!|I agree|limit reached|quota exceeded|no data/i.test(summary);
+}
+
 export async function openPanel(context: BrowserContext, domain: string, permit: () => Promise<string>): Promise<PanelReply> {
   const cdp = await context.browser()!.newBrowserCDPSession();
   const workerUrl = origin + '/background/background.js';
@@ -181,7 +187,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
   while (Date.now() < until && !result.retryAt && ![401, 403, 429].includes(result.status ?? 0)) {
     await page.waitForTimeout(300);
     if (!(await samplePanel())) continue;
-    if (/Avg\. Visit Duration\s+(?:\d\d:\d\d:\d\d|N\/A)|Oops!|I agree|limit reached|quota exceeded|no data/i.test(result.summary)) break;
+    if (panelReady(result)) break;
   }
   if (result.status === 200 && !result.retryAt && shares) {
     const details = await Promise.race([shares, page.waitForTimeout(2000).then(() => undefined)]);

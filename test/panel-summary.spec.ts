@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { parseDisplayedPanel } from '../src/extension-panel.js';
 import { noEstimateChannels, panelObservation, panelSummary } from '../src/xvfb.ts';
-import { panelShares, panelText } from '../tools/xvfb-panel.ts';
+import { panelReady, panelShares, panelText } from '../tools/xvfb-panel.ts';
 
 const domain = 'example.org';
 const month = '202611';
@@ -96,6 +96,10 @@ it('requires a matching double zero to confirm an empty panel with trailing sect
       month,
     );
   const section = empty + ' Top Keywords No data available';
+  const pending = { status: null, retryAt: null, summary: panelText(section, site) };
+  expect(panelReady(pending)).toBe(false);
+  expect(panelReady({ ...pending, status: 200 })).toBe(true);
+  expect(panelReady({ ...pending, summary: 'quota exceeded' })).toBe(true);
   expect(captured(section)).toBeNull();
   for (const patch of [
     { SiteName: 'other.tw' },
