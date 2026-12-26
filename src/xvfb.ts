@@ -268,7 +268,7 @@ export async function collectPanel(
     ]);
     await conn.query('DELETE FROM collector_claims WHERE send_id=?', [sendId]);
     await conn.commit();
-    return !!result;
+    return result ? 'saved' : noEstimate ? 'no-estimate' : 'no-data';
   } catch (e) {
     await conn.rollback();
     throw e;

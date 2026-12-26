@@ -14,7 +14,7 @@ import { fetchPolicy } from '../src/fetch-policy.ts';
 import { statusPage } from '../src/pages.ts';
 import { encodePanel, PANEL_AGENT } from '../src/panel-wire.ts';
 import { backoffState, finishRecovery, refuseProvider } from '../src/provider-backoff.ts';
-import { loadCandidates, runConfig, runOnce } from '../src/scheduler.ts';
+import { fetchProblems, loadCandidates, runConfig, runOnce } from '../src/scheduler.ts';
 import { TrafficFetchError, trafficChannels } from '../src/similarweb.ts';
 import { serviceStatus } from '../src/status.ts';
 import { panelText } from '../tools/xvfb-panel.ts';
@@ -330,7 +330,7 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
       summary: domain + ' Visits Over Time No data available',
     }));
     const options = { config, panelReader, only: ['a.tw'] };
-    expect(await runOnce(pool, { ...options, now: () => at })).toMatchObject({ sent: 1, ok: 0 });
+    expect(await runOnce(pool, { ...options, now: () => at })).toMatchObject({ sent: 1, ok: 0, failed: 1 });
     expect(await rows(pool, 'SELECT outcome,http_status FROM sends')).toEqual([{ outcome: 'no-data', http_status: null }]);
     expect(await rows(pool, 'SELECT id FROM contributor_observations')).toEqual([]);
     const request = vi.fn();
@@ -368,6 +368,103 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     await pool.query("UPDATE sends SET node_id='node-a'");
     await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3600000) });
     expect(panelReader).toHaveBeenCalledTimes(1);
+  });
+  it('accepts only confirmed Xvfb answers for readiness without counting them as saves', async () => {
+    const config = paired();
+    await pool.query('INSERT INTO runs(started_at,budget,sent,failed) VALUES (?,1,1,1),(?,1,1,1)', [at, at]);
+    const panelReader = async (_: string, domain: string) => ({
+      status: 200,
+      retryAt: null,
+      summary: domain + ' Visits Over Time No data available',
+      shares: { domain, month: '202610', countries: [], channels: {}, noEstimate: true as const },
+    });
+    const result = await runOnce(pool, { config, panelReader, only: ['a.tw'], now: () => at });
+    expect(await fetchProblems(pool, config, at)).toEqual([]);
+    expect(result).toMatchObject({ sent: 1, ok: 0, failed: 0 });
+    expect(await fetchProblems(pool, config, new Date(at.getTime() + 4 * 3600000))).toEqual([expect.stringContaining('worker')]);
+    for (const invalid of ['refused=1', 'finished_at=NULL']) {
+      await pool.query('UPDATE runs SET refused=0, finished_at=?, ' + invalid + ' ORDER BY id DESC LIMIT 1', [at]);
+      expect(await fetchProblems(pool, config, at)).toEqual([expect.stringContaining('got no answer')]);
+    }
+    await pool.query('UPDATE runs SET finished_at=?', [at]);
+    await pool.query("UPDATE sends SET http_status=NULL,response_meta=JSON_SET(response_meta,'$.panelCacheHttpStatus',200)");
+    expect(await fetchProblems(pool, config, at)).toEqual([expect.stringContaining('got no answer')]);
+  });
+  it('credits a late verified contributor answer only to its original run', async () => {
+    const old = new Date(at.getTime() - 180000);
+    for (let i = 0; i < 3; i++)
+      await pool.query("INSERT INTO runs(started_at,finished_at,budget,sent,failed,note) VALUES (?,?,1,1,1,'timeout')", [old, old]);
+    await pool.query(
+      `INSERT INTO sends(id,node_id,domain,target_month,at,outcome,permit_at,response_meta)
+      VALUES (101,'node-a','a.tw','202610',?,'error',?,'{"httpClient":"xvfb","panelRunId":1}')`,
+      [old, old],
+    );
+    const reply = {
+      domain: 'xvfb:a.tw',
+      requestId: '101',
+      fetchedAt: old.toISOString(),
+      ...encodePanel({
+        status: 200,
+        retryAt: null,
+        summary: 'a.tw Visits Over Time No data available',
+        shares: { domain: 'a.tw', month: '202610', countries: [], channels: {}, noEstimate: true },
+      }),
+    };
+    await pool.query(
+      `INSERT INTO contributor_jobs(send_id,source_node,domain,created_at,expires_at,claimed_at,completed_at,result)
+      VALUES (101,'node-a','xvfb:a.tw',?,?,?,?,?)`,
+      [old, old, old, at, JSON.stringify({ sourceVersion: PANEL_AGENT + 'test', reply })],
+    );
+    expect(await fetchProblems(pool, base(), at)).toEqual([expect.stringContaining('got no answer')]);
+    await recoverContributorRefusals(pool, base(), at);
+    expect(await rows(pool, 'SELECT outcome FROM sends')).toEqual([{ outcome: 'no-data' }]);
+    expect(await fetchProblems(pool, base(), at)).toEqual([]);
+    await pool.query('INSERT INTO runs(started_at,finished_at,budget,sent,failed) VALUES (?,?,1,1,1)', [old, old]);
+    expect(await fetchProblems(pool, base(), at)).toEqual([expect.stringContaining('got no answer')]);
+  });
+  it('separates verified live and cached no-estimates across the dashboard and node totals', async () => {
+    for (const [node, outcome, status, extra] of [
+      ['local', 'no-data', 200, {}],
+      ['local', 'no-data', null, {}],
+      ['local', 'no-data', 200, { panelNoEstimate: null }],
+      ['local', 'error', 200, {}],
+      ['local', 'pending', null, {}],
+      ['node-a', 'no-data', 429, { panelCacheHttpStatus: 200 }],
+      ['node-a', 'no-data', 200, { reason: 'quota-exceeded' }],
+      ['node-a', 'no-data', null, { panelCacheHttpStatus: 200 }],
+    ] as const) {
+      await pool.query("INSERT INTO sends(node_id,domain,at,outcome,http_status,response_meta) VALUES (?,'a.tw',?,?,?,?)", [
+        node,
+        at,
+        outcome,
+        status,
+        JSON.stringify({ httpClient: 'xvfb', panelNoEstimate: 1, ...extra }),
+      ]);
+    }
+    await pool.query(`INSERT INTO contributor_jobs(send_id,source_node,domain,created_at,expires_at)
+      SELECT id,node_id,domain,at,at FROM sends WHERE node_id='node-a'`);
+    const status = await serviceStatus(pool, paired(), at);
+    expect(status.last24h).toEqual({ 'no-estimate': 2, 'no-data': 2, error: 1, pending: 1, refused: 2 });
+    expect(status.contributors.local?.last24h).toEqual({
+      requests: 5,
+      successfulRequests: 0,
+      noEstimate: 1,
+      refused: 0,
+      failed: 3,
+      pending: 1,
+    });
+    expect(status.contributors.nodes.find((n) => n.id === 'node-a')).toMatchObject({
+      lastRequest: { outcome: 'no-estimate', httpStatus: null },
+      last24h: { requests: 3, successfulRequests: 0, noEstimate: 1, refused: 2, failed: 0, pending: 0 },
+    });
+    const $ = load(statusPage(status));
+    expect(
+      $('.status-counts div')
+        .map((_, el) => $(el).text())
+        .get(),
+    ).toEqual(['24h 已存0', '無估算2', '拒絕2', '其他失敗3', '待確認1']);
+    expect($('#status-requests .status-result').first().text()).toContain('無估算');
+    expect($('#status-requests .status-result').first().hasClass('down')).toBe(false);
   });
   it('keeps ambiguous captions as errors but shares the wait only for verified zero estimates', async () => {
     const panelReader = vi.fn(async (_: string, domain: string) => ({
