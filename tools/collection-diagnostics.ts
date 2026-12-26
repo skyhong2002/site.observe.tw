@@ -6,7 +6,7 @@ import { collectionMonth, loadCollection } from '../src/collection.ts';
 import { createPool } from '../src/db.ts';
 import { managedSites } from '../src/metadata.ts';
 import { runConfig } from '../src/scheduler.ts';
-import { loadThroughput } from '../src/throughput.ts';
+import { expectedProgress, loadThroughput } from '../src/throughput.ts';
 
 const [output, previousFile] = process.argv.slice(2);
 if (!output) throw Error('usage: collection-diagnostics.ts snapshot.json [previous-snapshot.json]');
@@ -55,16 +55,16 @@ try {
           .sort()
           .join(',');
     const observedNetCompletions = collection.summary.complete - previous.entries.filter((e) => e.complete).length;
-    const predictedCompletions = (previous.throughput.complete7d / 7) * elapsedDays;
+    const predictedCompletions = sameCohort ? expectedProgress(previous.throughput, elapsedDays) : null;
     comparison = {
       previousAt: previous.at,
       elapsedHours: elapsedDays * 24,
       atLeast24Hours: elapsedDays >= 1,
       sameCohort,
-      predictedCompletions: sameCohort ? predictedCompletions : null,
+      predictedCompletions,
       observedNetCompletions: sameCohort ? observedNetCompletions : null,
-      etaProgressErrorDomains: sameCohort ? observedNetCompletions - predictedCompletions : null,
-      note: 'ETA calibration compares prior rolling rate against net progress; null when cohort or target changes. Not a claim of production observation.',
+      etaProgressErrorDomains: predictedCompletions === null ? null : observedNetCompletions - predictedCompletions,
+      note: 'ETA calibration compares the previous ETA against net progress; null for an unknown ETA or a changed cohort or target. Not a claim of production observation.',
     };
   }
   await writeFile(

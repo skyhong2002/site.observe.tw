@@ -74,6 +74,18 @@ export function throughputReport(events: ThroughputEvent[], month: string, remai
     }),
   };
 }
+// Snapshots before the 24-hour ETA used completed domains over seven days.
+export function expectedProgress(
+  previous: Pick<ReturnType<typeof throughputReport>, 'remainingDomains' | 'success24h' | 'complete7d' | 'conditionalCompletionAt'> & {
+    etaWindowHours?: number;
+  },
+  elapsedDays: number,
+) {
+  if (previous.conditionalCompletionAt == null || elapsedDays < 0 || !Number.isFinite(elapsedDays)) return null;
+  const perDay = previous.etaWindowHours === 24 ? previous.success24h : previous.complete7d / 7;
+  return Math.min(previous.remainingDomains, perDay * elapsedDays);
+}
+
 export async function loadThroughput(pool: Pool, month: string, remaining: number, missingVisits: number, now = new Date()) {
   const events = await rows<{
     domain: string;

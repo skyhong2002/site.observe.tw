@@ -69,7 +69,7 @@ diff -u examples/queue/synthetic-report.json /tmp/replay.json
 
 完整資料只在自動來源超過 `SITE_COLLECTION_REFRESH_HOURS`（預設 720、至少 24 小時）且沒有較新月份時考慮 refresh。每次 sends 預留保存 policy 分數組件、目標月與缺欄位；所有入口仍共用原有 named lock／quota。遇拒絕立即標記 canary 回 baseline，原 403/429、Retry-After、adaptive backoff 照常執行；到期不自動重開。設 flag=0 可回滾；不要為反覆被拒絕而更換 canary ID。
 
-狀態 API 的 throughput 計算目標月已確認保存的 distinct domain，包含最近 24h／7d、完整數、每小時／日分布、lane／retry 占用與拒絕。HTTP200、舊月份或舊診斷沒有 targetMonthSaved/Complete 的紀錄不當成功。ETA 假設未來速度維持最近七天 distinct 成功數 /7；零成功且仍有缺口時為 null，不用配額上限冒充實際速度。
+狀態 API 的 throughput 計算目標月已確認保存的 distinct domain，包含最近 24h／7d、完整數、每小時／日分布、lane／retry 占用與拒絕。HTTP200、舊月份或舊診斷沒有 targetMonthSaved/Complete 的紀錄不當成功。ETA 以最近 24 小時成功儲存目標月份的相異網域數為每日速度，假設每次成功能補齊一站；零成功且仍有缺口時為 null，不用配額上限冒充實際速度。
 
 部署後用本機 DB 唯讀快照（不向上游送請求）保留驗收資料：
 
@@ -79,7 +79,7 @@ node --env-file-if-exists=.env tools/collection-diagnostics.ts /secure/before.js
 node --env-file-if-exists=.env tools/collection-diagnostics.ts /secure/after.json /secure/before.json
 ```
 
-快照含小時／日成功、完整域、priority／tag 覆蓋、refusal、重試占比與可還原的決策。comparison 用前次七日完整速率推算進度，對照實際淨完整數，列 ETA 進度誤差（域）；月份或 cohort 改變時設 null，避免拿不同母體比較。`atLeast24Hours` 才表示時間足夠；仍需維護者核對同 cohort、無新增拒絕／starvation，再決定採用。正式 24 小時觀察尚未由本 PR 執行。
+快照含小時／日成功、完整域、priority／tag 覆蓋、refusal、重試占比與可還原的決策。comparison 沿用前次快照的預估速度（24 小時成功站數，舊版快照為七日完整站數除以 7），預估進度最多為當時剩餘站數。用實際淨完整站數扣除預估進度得到 ETA 進度誤差。若前次無法估算，或月份、cohort 改變，誤差為 null，避免拿不同母體比較。`atLeast24Hours` 才表示時間足夠；仍需維護者核對同 cohort、無新增拒絕／starvation，再決定採用。正式 24 小時觀察尚未由本 PR 執行。
 
 ## Issue #2 評估取捨
 

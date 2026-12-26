@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { backtestQueue, baselineQueue, optimizedQueue, type QueueSite, queueDecision, queueLane } from '../src/queue-plan.ts';
-import { type ThroughputEvent, throughputReport } from '../src/throughput.ts';
+import { expectedProgress, type ThroughputEvent, throughputReport } from '../src/throughput.ts';
 
 const now = new Date('2026-11-17T12:00:00Z');
 const site = (domain: string, extra: Partial<QueueSite> = {}): QueueSite => ({
@@ -141,6 +141,11 @@ it('estimates from saved target-month domains in the last 24 hours without divid
     conditionalVisitsAt: '2026-11-20T12:00:00.000Z',
     refused24h: 4,
   });
+  const snapshot = throughputReport(events, '202610', 10, 6, now);
+  expect(expectedProgress(snapshot, 1)).toBe(2);
+  expect(expectedProgress(snapshot, 7)).toBe(10);
+  expect(expectedProgress({ ...snapshot, etaWindowHours: undefined }, 1)).toBeCloseTo(2 / 7);
+  expect(expectedProgress(throughputReport([events[3]], '202610', 10, 6, now), 1)).toBeNull();
   expect(throughputReport([events[3]], '202610', 10, 6, now).conditionalCompletionAt).toBeNull();
   expect(throughputReport([], '202610', 0, 0, now).conditionalCompletionAt).toBe(now.toISOString());
 });
