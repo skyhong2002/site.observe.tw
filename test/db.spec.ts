@@ -118,15 +118,17 @@ describe.skipIf(!url)('with a database', () => {
     const server = app();
     const history = (await server.inject('/api/v1/history?month=202609&from=202608')).json();
     expect(history.total).toBe(2);
-    expect(history.listed['haifeng.com.tw']).toMatchObject({ rank: 1, taiwanVisits: 14, growth: 0.02 });
+    expect(history.listed['haifeng.com.tw']).toMatchObject({ rank: 1, taiwanVisits: 14 });
+    // A reader learns no more of a change than the published figures already tell.
+    expect(history.listed['haifeng.com.tw']).not.toHaveProperty('growth');
     const table = load((await server.inject('/table/?month=202609&from=202608')).body);
     expect(table('#ranking tbody tr').first().text()).toContain('▲2%');
     expect(table('.results-line').text()).toContain('2 個網站');
-    // The site's own page: visits +2.0%, search 44.49% → 45.51% is one share point, in the summary and in the source's row.
+    // The site's own page: visits +2.0%, search 44.49% → 45.51% reads 44% → 46%, and its change says that and no more.
     const own = load((await server.inject('/site/haifeng.com.tw/')).body);
     expect(own('.hero-change .delta').text()).toBe('▲2%');
-    expect(own('.site-stats .shift').first().text()).toBe('▲1 個百分點');
-    expect(own('.share-row .shift').first().text()).toBe('▲1 個百分點');
+    expect(own('.site-stats .shift').first().text()).toBe('▲2 個百分點');
+    expect(own('.share-row .shift').first().text()).toBe('▲2 個百分點');
     expect(own('.hero-facts dd').first().text()).toBe('約 14m');
     // Tag totals keep their meaning when a tag is excluded; what each choice would list is beside them.
     const excluding = (await server.inject('/api/v1/history?month=202609&from=202608&exclude=新聞')).json();

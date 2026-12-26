@@ -856,7 +856,7 @@ export function buildApp(
     const names = (await tagContext()).sites;
     return sitePage(
       {
-        ...publicTraffic({ ...site, figures: siteFigures(site) }),
+        ...publicTraffic({ ...site, figures: siteFigures(site, publicTraffic(site)) }),
         similarNames: Object.fromEntries(site.similarSites.map((d) => [d, names.get(d)?.name ?? d])),
       },
       !!editor,
@@ -1380,7 +1380,7 @@ export function buildApp(
       /** What choosing each tag would list, less the sites another excluded tag leaves out. */
       filterCounts: result?.chips ?? [],
       total: result?.total ?? 0,
-      // Ranked and compared on the stored figures and rounded last, so every page tells a reader the same change.
+      // The rank and figures /api/v1/rankings publishes, so the pages agree. The change is left to the page, from the rounded history.
       listed: Object.fromEntries(
         (result?.list ?? []).map((s) => [
           s.domain,
@@ -1390,7 +1390,6 @@ export function buildApp(
             taiwanSearchVisits: s.taiwanSearchVisits,
             taiwanAiVisits: s.taiwanAiVisits,
             aiShare: s.aiShare,
-            growth: s.taiwanVisits !== null && s.prevTaiwanVisits ? s.taiwanVisits / s.prevTaiwanVisits - 1 : null,
           },
         ]),
       ),

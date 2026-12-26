@@ -60,7 +60,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       const names = () => tab.locator('#units .site-name').evaluateAll((links) => links.map((link) => link.textContent));
       const english = ['47.21m', '860.4k', '1300m', '437'];
       expect(await figures()).toEqual(english);
-      await tab.getByRole('button', { name: '改用萬、億' }).click();
+      await tab.getByRole('button', { name: '切換單位' }).click();
       const chinese = ['4,721萬', '86.04萬', '13億', '437'];
       expect(await figures()).toEqual(chinese);
       expect(await tab.locator('.figure-text').innerText()).toBe('上月 4,500 萬，見 v1.5m-beta');
@@ -79,7 +79,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       );
       await tab.waitForFunction("document.querySelector('#units tbody tr:last-child').textContent === '250萬'");
       expect(await tab.evaluate('[...new Set(window.searched)]')).toEqual(['TR']);
-      await tab.getByRole('button', { name: '改用 k、m、b' }).click();
+      await tab.getByRole('button', { name: '切換單位' }).click();
       expect((await figures()).slice(0, 4)).toEqual(english);
       expect(await tab.locator('.figure-text').innerText()).toBe('上月 45.00m，見 v1.5m-beta');
 

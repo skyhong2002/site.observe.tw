@@ -62,15 +62,6 @@ export const vol = (millions: number | null) => {
   const [v, unit] = visitParts(millions);
   return unit ? `${v}<span class="unit">${unit}</span>` : v;
 };
-/** The same visits the way they are said in Taiwan, 約 5,300 萬 or 約 1.3 億, beside a page's main figures. */
-export const wan = (millions: number) => {
-  const n = Number((millions * 1e6).toPrecision(2));
-  return n >= 1e8
-    ? `約 ${(n / 1e8).toLocaleString('en-US')} 億次`
-    : n >= 1e4
-      ? `約 ${(n / 1e4).toLocaleString('en-US')} 萬次`
-      : `約 ${n.toLocaleString('en-US')} 次`;
-};
 /** Visits as plain text, for titles, tooltips and form values. */
 export const volText = (millions: number | null) => (millions === null ? '' : visitParts(millions).join(''));
 /**
@@ -280,7 +271,7 @@ export function siteHeader(nav: Nav, search = '') {
 <form id="header-search" class="site-search search-field" action="/search/" method="get" role="search" aria-label="全站網站搜尋"><input type="search" name="q" value="${html(search)}" aria-label="搜尋網站名稱或網域" placeholder="搜尋網站" autocomplete="off" maxlength="500" required><button type="submit" aria-label="搜尋">${searchIcon}</button></form><div class="site-tools">${THEME_TOGGLE}<span class="who"><!--who--></span></div><button class="header-control" data-site-menu data-open="開啟導覽選單" data-close="關閉導覽選單" type="button" aria-label="開啟導覽選單" aria-expanded="false" aria-controls="site-navigation" hidden>${headerIcon('M4 6h16M4 12h16M4 18h16')}${close}</button></div></header>${HEADER_SCRIPT}`;
 }
 
-export const TRAFFIC_METHOD = `<p>流量是 Similarweb 對整個網域的每月造訪估算，數字後的 k、m、b 分別代表千、百萬、十億次（公開資料兩位有效數字，管理員可查看完整資料；其他使用者每次篩選最多顯示 30 個網站）；不是 page views 或不重複讀者。搜尋S＝造訪 × 自然搜尋占比（不含付費搜尋），AI＝造訪 × GenAI 導流占比，與 GeneHong「<a href="${SHEET_URL}">Similar Web</a>」試算表的算法相同。</p>
+export const TRAFFIC_METHOD = `<p>流量是 Similarweb 對整個網域的每月造訪估算（公開資料兩位有效數字，管理員可查看完整資料；其他使用者每次篩選最多顯示 30 個網站）；不是 page views 或不重複讀者。搜尋S＝造訪 × 自然搜尋占比（不含付費搜尋），AI＝造訪 × GenAI 導流占比，與 GeneHong「<a href="${SHEET_URL}">Similar Web</a>」試算表的算法相同。</p>
 <p>造訪量優先採用 Similarweb 免費資料，其次人工補登、可信社群、最後試算表；組成欄位的缺值由同月份人工補登補足，未知渠道保留空白。人工調整（如「/5」）的列不採用。Similarweb 回傳 0 代表那個月沒有估算（小網站，或它不單獨計算的子網域如 tw.news.yahoo.com），視同沒有資料，不當成 0 次造訪。搜尋與 AI 占比只提供抓取時最新一個月，缺少的月份不推算；試算表中的 Ahrefs 搜尋數字與 A/S 比值不在本站資料範圍內。</p>
 <p>Cloudflare Radar 是依 1.1.1.1 DNS 查詢的全球熱門排名：前 100 名才有名次，其餘只有「前 N 名」級距，不能換算成造訪量。</p>
 <p>Chrome 台灣是 Google <a href="https://developer.chrome.com/docs/crux">Chrome UX Report</a> 的台灣熱門度級距（前 1 千、5 千、1 萬、5 萬名…），依台灣 Chrome 使用者（開啟使用統計者）的造訪次數排名，每月第二個星期二前後發布上個月的資料。它只有級距、按網址分開計算，同一網域取各子網域中最好的名次；不能換算成造訪量，也不含其他瀏覽器。Similarweb 沒有資料的網站，可先以它比較熱門程度。</p>
@@ -804,7 +795,7 @@ ${list.length ? unitLine(list.some((s) => s.taiwanBasis && s.taiwanBasis !== 'me
 ${list.length ? `<p class="note table-note">名次依「台灣造訪」排列，沒有台灣占比的網站在最後。「—」是未知，不是零。<a href="#method">各欄怎麼算</a></p>` : ''}</section>`,
     {
       nav: 'table',
-      method: `${TRAFFIC_METHOD}${methodPart('各欄怎麼算', `<p>名次依「台灣造訪」（全站造訪 × 台灣占比；沒有台灣占比的網站排在最後）。台灣造訪、全站造訪與次數都是每月造訪次數，k、m、b 分別是千、百萬、十億。全站變化與「${prevHead}」都與${from ? ` ${monthLong(from)} ` : '前一個月'}比較。全站造訪之後各欄是導流來源（台灣是台灣訪客）：「占比 %」是占全站造訪的比例（Similarweb 的導流組成不分國家）；「台灣次數」是台灣造訪 × 比例，屬於估算，假設台灣訪客的導流組成與全站相同，台灣占比低的網站誤差較大；「全站次數」是全站造訪 × 比例（搜尋即試算表的「搜尋S」）${show === 'change' ? `；目前顯示與 ${from ? monthLong(from) : ''} 的差距，${unit === 'share' ? '▲1.2 表示多 1.2 個百分點' : '▲ 為增加的造訪次數'}` : ''}。直接、社群等來源只有 Similarweb 有，搜尋、AI、台灣在 Similarweb 沒有的月份用試算表；Similarweb 每月只給最新一個月的組成。點表頭可排序。</p>`)}`,
+      method: `${TRAFFIC_METHOD}${methodPart('各欄怎麼算', `<p>名次依「台灣造訪」（全站造訪 × 台灣占比；沒有台灣占比的網站排在最後）。台灣造訪、全站造訪與次數都是每月造訪次數。全站變化與「${prevHead}」都與${from ? ` ${monthLong(from)} ` : '前一個月'}比較。全站造訪之後各欄是導流來源（台灣是台灣訪客）：「占比 %」是占全站造訪的比例（Similarweb 的導流組成不分國家）；「台灣次數」是台灣造訪 × 比例，屬於估算，假設台灣訪客的導流組成與全站相同，台灣占比低的網站誤差較大；「全站次數」是全站造訪 × 比例（搜尋即試算表的「搜尋S」）${show === 'change' ? `；目前顯示與 ${from ? monthLong(from) : ''} 的差距，${unit === 'share' ? '▲1.2 表示多 1.2 個百分點' : '▲ 為增加的造訪次數'}` : ''}。直接、社群等來源只有 Similarweb 有，搜尋、AI、台灣在 Similarweb 沒有的月份用試算表；Similarweb 每月只給最新一個月的組成。點表頭可排序。</p>`)}`,
     },
   );
 }
@@ -866,7 +857,7 @@ export function topicsPage(data: TopicOverview, topic?: string) {
         dek: `這個標籤的所有網站與累計流量（${period}）`,
         actions: `<a href="/#topic=${encodeURIComponent(selected.topic)}">本月排行</a>`,
       },
-      `<div class="stats">${statCard('網站數', String(selected.sites), `${selected.sitesWithData} 個有流量資料`)}${statCard('累計造訪', vol(selected.visits), selected.visits === null ? '加總所有已知月份' : `${wan(selected.visits)}，加總所有已知月份`)}${statCard('流量最大的網站', leader ? `<a href="/site/${html(leader.domain)}/" title="${displayHtml(leader.name)}">${displayHtml(leader.name)}</a>` : '', leader && topShare(1) !== null ? `占 ${pct(topShare(1))}` : '')}${statCard('前 5 大網站占比', pct(topShare(5)), known.length > 5 ? `其餘 ${known.length - 5} 個網站占 ${pct(1 - (topShare(5) as number))}` : '')}${statCard('搜尋占比', pct(selected.searchShare, 1))}${statCard('AI 占比', pct(selected.aiShare, 2))}</div>
+      `<div class="stats">${statCard('網站數', String(selected.sites), `${selected.sitesWithData} 個有流量資料`)}${statCard('累計造訪', vol(selected.visits), selected.visits === null ? '加總所有已知月份' : '加總所有已知月份')}${statCard('流量最大的網站', leader ? `<a href="/site/${html(leader.domain)}/" title="${displayHtml(leader.name)}">${displayHtml(leader.name)}</a>` : '', leader && topShare(1) !== null ? `占 ${pct(topShare(1))}` : '')}${statCard('前 5 大網站占比', pct(topShare(5)), known.length > 5 ? `其餘 ${known.length - 5} 個網站占 ${pct(1 - (topShare(5) as number))}` : '')}${statCard('搜尋占比', pct(selected.searchShare, 1))}${statCard('AI 占比', pct(selected.aiShare, 2))}</div>
 ${
   pairs.length
     ? section(
@@ -1531,20 +1522,25 @@ export interface SiteFigures {
   channelChanges: Partial<Record<TrafficChannel, number>>;
 }
 const visitsAt = (m: SitePage['months'][number]) => m.similarweb ?? m.manual ?? m.community ?? m.sheet;
-/** Call it on the stored figures: compared after the public's rounding, 14.44m → 14.73m would read +7.1% instead of +2%. */
-export function siteFigures(site: Pick<SitePage, 'months' | 'profiles'>): SiteFigures {
-  const ordered = [...site.months].sort((a, b) => a.month.localeCompare(b.month));
-  const before = (month: string) => ordered.find((m) => m.month === shiftMonth(month, -1));
+/**
+ * Visits are compared as stored: rounded first, 14.44m → 14.73m would read +7.1% instead of the +2% the full table publishes.
+ * Changes in a share are published nowhere else, so they come from the shares `shown` to this reader and tell no more than those.
+ */
+export function siteFigures(site: Pick<SitePage, 'months' | 'profiles'>, shown = site): SiteFigures {
+  const byMonth = (months: SitePage['months']) => [...months].sort((a, b) => a.month.localeCompare(b.month));
+  const ordered = byMonth(site.months);
+  const shownMonths = byMonth(shown.months);
+  const before = (month: string, months = ordered) => months.find((m) => m.month === shiftMonth(month, -1));
   const latest = ordered.findLast((m) => visitsAt(m) !== null);
   const now = latest ? (visitsAt(latest) as number) : null;
   const earlier = latest && before(latest.month);
   const base = earlier ? visitsAt(earlier) : null;
   const shareChange = (key: 'searchShare' | 'aiShare') => {
-    const m = ordered.findLast((x) => x[key] !== null);
-    const prior = m && before(m.month)?.[key];
+    const m = shownMonths.findLast((x) => x[key] !== null);
+    const prior = m && before(m.month, shownMonths)?.[key];
     return m && prior != null ? (m[key] as number) - prior : null;
   };
-  const [prev, last] = site.profiles.slice(-2).map((p) => p.channels);
+  const [prev, last] = shown.profiles.slice(-2).map((p) => p.channels);
   return {
     month: latest?.month ?? null,
     growth: now !== null && base ? now / base - 1 : null,
@@ -1639,7 +1635,7 @@ export function sitePage(
       : ''
   }<section class="site-hero" id="visits" aria-label="每月造訪"><div class="hero-figure">${
     latest
-      ? `<p class="hero-label">${monthLong(latest.month)}全站造訪</p><p class="hero-value">${vol(now)}<small>${wan(now as number)}</small></p>${
+      ? `<p class="hero-label">${monthLong(latest.month)}全站造訪</p><p class="hero-value">${vol(now)}</p>${
           growth === null
             ? '<p class="hero-change muted">沒有前一個月可以比較</p>'
             : `<p class="hero-change">${signed(growth)}<span class="muted">比 ${monthLabel(shiftMonth(latest.month, -1))}（${volText(before as number)}）</span></p>`

@@ -161,10 +161,9 @@ function row(domain, s) {
   const before = state.from === state.to ? null : s.m[state.from];
   const taiwanNow = twVisits(now);
   const taiwanBefore = twVisits(before);
-  // Public responses carry figures already compared at full precision; comparing the rounded ones again would drift.
   const listed = state.data.listed?.[domain];
   const change = state.from === state.to || taiwanNow == null ? null
-    : listed?.growth != null ? listed.growth : taiwanBefore > 0 ? taiwanNow / taiwanBefore - 1 : before ? null : 'new';
+    : taiwanBefore > 0 ? taiwanNow / taiwanBefore - 1 : before ? null : 'new';
   const radar = (state.data.radar[domain] || []).at(-1) || null;
   const crux = cruxAt(domain, state.to);
   return {

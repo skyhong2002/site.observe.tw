@@ -1669,9 +1669,6 @@ button.estimate:hover {
 :root[data-units="zh"] .unit {
   margin-left: 2px;
 }
-:root[data-units="zh"] .hero-value small {
-  display: none;
-}
 .quiet-note {
   margin: 0 0 12px;
 }
@@ -2087,14 +2084,6 @@ section.block h2 small {
   line-height: 1.15;
   letter-spacing: -0.03em;
   font-variant-numeric: tabular-nums;
-}
-.hero-value small {
-  display: block;
-  color: var(--ink-2);
-  font-size: 15px;
-  font-weight: 400;
-  letter-spacing: 0;
-  line-height: 1.5;
 }
 .hero-value .unit {
   margin-left: 3px;

@@ -81,8 +81,8 @@ export const UNITS_SCRIPT = `<script>
 })();
 </script>`;
 
-/** What the units mean, above the figures that use them, with the switch between the two. `marks` adds the signs for estimates. */
+/** The units in use, above their figures, with the switch between k, m, b and 萬, 億. `marks` adds the signs for estimates. */
 export const unitLine = (marks = false) =>
-  `<p class="unit-line"><span class="units-en">單位：次，k 千、m 百萬、b 十億</span><span class="units-zh">單位：次</span> <button type="button" data-units-toggle hidden><span class="units-en">改用萬、億</span><span class="units-zh">改用 k、m、b</span></button>${
+  `<p class="unit-line"><span>單位：<span class="units-en">k、m、b</span><span class="units-zh">萬、億</span></span> <button type="button" data-units-toggle title="k、m、b 與萬、億" hidden>切換單位</button>${
     marks ? '<span class="unit-marks">≈ 推估、&lt; 上限，點數字看原因</span>' : ''
   }</p>`;
