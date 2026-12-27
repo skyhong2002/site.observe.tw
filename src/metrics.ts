@@ -6,6 +6,7 @@ import { loadMetadata } from './metadata.ts';
 import { divisorOf, siteName } from './sheet.ts';
 import { visibleSheetRows } from './sheet-data.ts';
 import { aiShare, estimated, searchShare, type TrafficChannel, type TrafficProfile, taiwanShare, trafficChannels } from './similarweb.ts';
+import { displaySiteName } from './site-names.ts';
 import { latestTopics } from './tags.ts';
 import { estimateTaiwanShare, type TaiwanBasis, taiwanVisits } from './taiwan-estimate.ts';
 import { loadTaiwanOverrides } from './taiwan-overrides.ts';
@@ -253,7 +254,7 @@ export async function monthView(pool: Pool, month: string, purpose: 'report' | '
     const l = label.get(domain);
     out.push({
       domain,
-      name: metadata.get(domain)?.name ?? l?.name ?? domain,
+      name: displaySiteName(domain, metadata.get(domain)?.name, l?.name),
       group: l?.group_label ?? null,
       topics: shownTags(
         metadata.get(domain)?.topics ?? latestTopics((labels.get(domain) ?? []).map((r) => ({ ...r, group: r.group_label }))),

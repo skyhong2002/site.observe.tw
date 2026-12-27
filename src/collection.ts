@@ -7,6 +7,7 @@ import { monthView, shiftMonth } from './metrics.ts';
 import { baselineQueue, DISTRIBUTED_CYCLE, distributedQueue, optimizedQueue, queueDecision } from './queue-plan.ts';
 import type { RunConfig } from './scheduler.ts';
 import { type TrafficProfile, trafficChannels } from './similarweb.ts';
+import { displaySiteName } from './site-names.ts';
 
 export const PRIORITY_LABELS = ['自動', '必抓', '核心', '台灣', '其他'];
 export const FIELD_LABELS: Record<string, string> = {
@@ -235,7 +236,7 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
       return {
         domain,
         month,
-        name: history.get(domain)?.name ?? domain,
+        name: displaySiteName(domain, history.get(domain)?.name),
         sources: sources?.split(',') ?? [],
         priority,
         priorityLabel: PRIORITY_LABELS[priority],

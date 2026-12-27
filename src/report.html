@@ -58,7 +58,7 @@
         <input id="total-custom" type="number" min="1" step="1" required hidden aria-label="自訂前幾站" disabled>
         <span id="total-period"></span>
       </div>
-      <div id="total-figures" aria-live="polite"></div>
+      <div id="total-figures" class="traffic-summary" aria-live="polite"></div>
     </section>
     <div id="sections" aria-busy="true"><div class="loading-state"><p>正在整理網站排行…</p><div class="skeleton" aria-hidden="true"></div></div></div>
     <noscript><p class="empty">請開啟 JavaScript 使用搜尋，或直接查看<a href="/table/">完整數據</a>。</p></noscript>
@@ -509,12 +509,12 @@ async function render() {
 const COLS = [
   { key: 'rank', label: '#', cls: 'rank', sort: (r) => r.rank, dir: 1, title: '排名（依台灣造訪量）' },
   { key: 'name', label: '網站', cls: 'l name-cell', sort: (r) => r.name, dir: 1 },
-  { key: 'twVisits', label: '台灣造訪', cls: 'num traffic-cell', sort: (r) => r.twVisits, dir: -1, title: '台灣造訪量 ＝ 造訪量 × 台灣占比；排名依此排序' },
+  { key: 'twVisits', label: '台灣造訪', cls: 'num traffic-cell', sort: (r) => r.twVisits, dir: -1 },
   { key: 'change', label: '<span><span class="wide-word">台灣</span>變化</span>', cls: 'num change-cell', sort: (r) => (typeof r.change === 'number' ? r.change : null), dir: -1, title: '台灣造訪量與所選比較月份相比' },
   { key: 'topics', label: '標籤', cls: 'l tags-cell', sort: (r) => (r.topics.length ? r.topics.join('、') : null), dir: 1 },
   { key: 'visits', label: '全站造訪', cls: 'num traffic-cell', sort: (r) => r.visits, dir: -1, title: '整個網站的每月造訪估算，不分國家' },
-  { key: 'twSearch', label: '台灣搜尋', cls: 'num', sort: (r) => r.twSearch, dir: -1, title: '台灣自然搜尋造訪（估算）＝ 造訪量 × 自然搜尋占比 × 台灣占比；假設台灣訪客的導流組成與全站相同' },
-  { key: 'twAi', label: '台灣 AI', cls: 'num', sort: (r) => r.twAi, dir: -1, title: '台灣 GenAI 導流造訪（估算）＝ 造訪量 × AI 導流占比 × 台灣占比；假設台灣訪客的導流組成與全站相同' },
+  { key: 'twSearch', label: '台灣搜尋', cls: 'num', sort: (r) => r.twSearch, dir: -1 },
+  { key: 'twAi', label: '台灣 AI', cls: 'num', sort: (r) => r.twAi, dir: -1 },
   { key: 'taiwan', label: '台灣占比', cls: 'num', sort: (r) => r.taiwan, dir: -1 },
   { key: 'crux', label: 'Chrome 台灣', cls: 'l radar', sort: (r) => r.crux, dir: 1, title: 'Chrome UX Report 台灣熱門度級距（依 Chrome 使用者造訪次數，只有級距）；顯示所選月份或之前最近一期' },
   { key: 'radar', label: 'Radar 全球', cls: 'l radar', sort: (r) => r.radarSort, dir: 1, title: 'Cloudflare Radar 最新一期' },
@@ -673,11 +673,13 @@ function renderTotals() {
     const diff = Number(((t.share - t.priorShare) * 100).toFixed(3));
     return `<span class="${diff < 0 ? 'down' : diff > 0 ? 'up' : ''}">${diff > 0 ? '+' : ''}${diff} 個百分點</span>`;
   };
-  document.getElementById('total-figures').innerHTML = totals.map(t =>
-    `<div><div class="total-label">${t.label}<small>${t.count} / ${cohort.length} 站</small></div>
-     <div class="total-value"><strong>${millions(t.now, 4)}</strong>${comparing ? deltaHtml(t.change) : ''}</div>
-     ${comparing ? `<div>比較期 ${millions(t.before, 4)}${t.channel ? ' · 占比 ' + shareText(t.priorShare) : ''}</div>` : ''}
-     ${t.channel ? `<div>本期占比 ${shareText(t.share)}　${points(t)}</div>` : ''}</div>`).join('');
+  document.getElementById('total-figures').innerHTML = `<table aria-label="整體流量"><thead><tr>
+    <th>指標</th><th>${shortDate(state.to)}</th>${comparing ? `<th>${shortDate(state.from)}</th><th>變化</th>` : ''}
+    <th>本期占比</th>${comparing ? '<th>比較期占比</th><th>占比變化</th>' : ''}<th>納入站數</th></tr></thead>
+    <tbody>${totals.map(t => `<tr><th scope="row">${t.label}</th><td><strong>${millions(t.now, 4)}</strong></td>
+      ${comparing ? `<td>${millions(t.before, 4)}</td><td>${deltaHtml(t.change)}</td>` : ''}
+      <td>${shareText(t.share)}</td>${comparing ? `<td>${shareText(t.priorShare)}</td><td>${points(t) || '—'}</td>` : ''}
+      <td>${t.count} / ${cohort.length}</td></tr>`).join('')}</tbody></table>`;
   const gaps = totals.filter(t => t.missing.length);
   document.getElementById('total-notes').innerHTML = `<h3>整體流量計算方式</h3><p>依本期台灣造訪排名選站。${comparing ? '各項僅加總兩期都有數值的同一批網站，再計算變化率。比較期為零時不計變化率。' : '各項只加總有數值的網站。'}搜尋與 AI 占比以各自納入的台灣造訪總量為分母。${limitedTraffic ? '公開版依公開估算值計算，最多 30 站。' : ''}</p>` +
     gaps.map(t => `<p>${t.label}缺資料（${t.missing.length} 站）　${t.missing.map(r => `<a href="${siteHref(r.domain)}">${esc(r.name)}</a>`).join('、')}</p>`).join('');

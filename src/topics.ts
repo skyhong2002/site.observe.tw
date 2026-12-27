@@ -56,3 +56,69 @@ export function aggregateTopics(history: Pick<History, 'sites'>, inventory: Pick
 }
 
 export type TopicOverview = ReturnType<typeof aggregateTopics>;
+
+type Monthly = History['sites'][string]['m'][string];
+
+// Tag totals include every current member, even when the website list is truncated.
+export function topicTraffic(history: Pick<History, 'sites'>, overview: TopicOverview, topic: string, to?: string, from?: string) {
+  const members = overview.sites.filter((s) => s.topics.includes(topic)).map((s) => history.sites[s.domain]?.m ?? {});
+  const months = overview.months.filter((month) => members.some((m) => m[month]?.[0] != null));
+  if (!months.length) return;
+  const index = to && months.includes(to) ? months.indexOf(to) : months.length - 1;
+  const month = months[index];
+  const prior = from && months.includes(from) ? from : months[Math.max(0, index - 1)];
+  const comparing = month !== prior;
+
+  const measures = [
+    ['台灣搜尋', 1, true],
+    ['台灣 AI', 2, true],
+    ['台灣造訪', 0, true],
+    ['全站造訪', 0, false],
+  ] as const;
+  const rows = measures.map(([label, column, taiwan]) => {
+    const amount = (m?: Monthly) => {
+      if (m?.[0] == null || m[column] == null) return null;
+      const share = taiwan ? (m[5] ?? m[3]) : 1;
+      return share == null ? null : { value: m[column] * share, base: m[0] * share };
+    };
+    // Each channel uses its own matched cohort for both volumes and denominators.
+    let count = 0,
+      now = 0,
+      before = 0,
+      base = 0,
+      priorBase = 0;
+    for (const m of members) {
+      const a = amount(m[month]),
+        b = amount(m[prior]);
+      if (!a || !b) continue;
+      count++;
+      now += a.value;
+      before += b.value;
+      base += a.base;
+      priorBase += b.base;
+    }
+    const points = months.map((month) => {
+      let value: number | null = null;
+      let sites = 0;
+      for (const m of members) {
+        const observation = amount(m[month]);
+        if (!observation) continue;
+        sites++;
+        value = (value ?? 0) + observation.value;
+      }
+      return { month, value, sites };
+    });
+    return {
+      label,
+      points,
+      count,
+      visits: count ? now : null,
+      prevVisits: comparing && count ? before : null,
+      growth: comparing && before > 0 ? now / before - 1 : null,
+      share: column && base > 0 ? now / base : null,
+      priorShare: comparing && column && priorBase > 0 ? before / priorBase : null,
+    };
+  });
+  return { topic, months, month, prior, comparing, rows, total: members.length };
+}
+export type TopicTraffic = NonNullable<ReturnType<typeof topicTraffic>>;

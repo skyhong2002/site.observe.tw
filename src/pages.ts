@@ -14,7 +14,7 @@ import type { QueueEntry, serviceStatus } from './status.ts';
 import { STYLE_HREF, TABLES_HREF } from './style.ts';
 import { taiwanVisits } from './taiwan-estimate.ts';
 import { THEME_SCRIPT, THEME_TOGGLE } from './theme.ts';
-import type { TopicOverview } from './topics.ts';
+import type { TopicOverview, TopicTraffic } from './topics.ts';
 import { limitedTraffic, limitRows, trafficNumber, twoDigits, visibleChannel } from './traffic-access.ts';
 import { verificationText, type WatchRequests } from './watch-requests.ts';
 
@@ -816,11 +816,41 @@ const CLOUD_SCRIPT = `<script>
 })();
 </script>`;
 
-export function topicsPage(data: TopicOverview, topic?: string) {
+function topicSummary(t: TopicTraffic) {
+  const select = (name: string, label: string, chosen: string) =>
+    `<label>${label} <select name="${name}">${[...t.months]
+      .reverse()
+      .map((m) => `<option value="${m}"${m === chosen ? ' selected' : ''}>${monthLabel(m)}</option>`)
+      .join('')}</select></label>`;
+  const rows = t.rows
+    .map((r) => {
+      const diff = r.share !== null && r.priorShare !== null ? Number(trafficNumber((r.share - r.priorShare) * 100, 3)) : null;
+      return `<tr><th scope="row">${r.label}</th><td><strong>${vol(r.visits) || '—'}</strong></td>
+      ${t.comparing ? `<td>${vol(r.prevVisits) || '—'}</td><td>${signed(r.growth) || '—'}</td>` : ''}
+      <td>${pct(r.share, 3) || '—'}</td>${t.comparing ? `<td>${pct(r.priorShare, 3) || '—'}</td><td>${diff === null ? '—' : (diff > 0 ? '+' : '') + diff + ' 個百分點'}</td>` : ''}
+      <td>${r.count} / ${t.total}</td></tr>`;
+    })
+    .join('');
+  const charts = t.rows
+    .map(({ label, points }) => {
+      const visible = limitedTraffic() ? points.map((p) => ({ ...p, value: p.value === null ? null : twoDigits(p.value) })) : points;
+      return `<div><h3>${label}</h3>${lineChart(visible, { label, fmt: volText, wide: 600, height: 190 })}</div>`;
+    })
+    .join('');
+  return `<section><form class="total-heading" method="get"><h2>整體流量</h2><input type="hidden" name="topic" value="${html(t.topic)}">
+    ${select('month', '月份', t.month)}${select('from', '比較', t.prior)}<button type="submit" class="quiet">套用</button><span>共 ${t.total} 站</span></form>
+    <div class="traffic-summary"><table aria-label="整體流量"><thead><tr><th>指標</th><th>${monthLabel(t.month)}</th>
+    ${t.comparing ? `<th>${monthLabel(t.prior)}</th><th>變化</th>` : ''}<th>本期占比</th>${t.comparing ? '<th>比較期占比</th><th>占比變化</th>' : ''}<th>納入站數</th></tr></thead>
+    <tbody>${rows}</tbody></table></div></section>
+    <section class="block"><h2>每月流量</h2><div class="charts topic-trends">${charts}</div></section>`;
+}
+
+export function topicsPage(data: TopicOverview, topic?: string, trend?: TopicTraffic) {
   const selected = data.topics.find((t) => t.topic === topic);
   const members = selected ? data.sites.filter((s) => s.topics.includes(selected.topic)) : [];
-  const period = data.months.length
-    ? `${monthLong(data.months[0])} 至 ${monthLong(data.months.at(-1) as string)}，共 ${data.months.length} 個有流量資料的月份`
+  const months = trend?.months ?? data.months;
+  const period = months.length
+    ? `${monthLong(months[0])} 至 ${monthLong(months.at(-1) as string)}，共 ${months.length} 個有流量資料的月份`
     : '尚無流量資料';
   const topicHref = (t: string) => `/tag/?topic=${encodeURIComponent(t)}`;
   const tagMethod = `${TRAFFIC_METHOD}${methodPart(
@@ -850,10 +880,11 @@ export function topicsPage(data: TopicOverview, topic?: string) {
       {
         title: selected.topic,
         breadcrumbs: [['標籤概況', '/tag/'], [selected.topic]],
-        dek: `這個標籤的所有網站與累計流量（${period}）`,
+        dek: `${selected.sites} 站 · ${period}`,
         actions: `<a href="/#topic=${encodeURIComponent(selected.topic)}">本月排行</a>`,
       },
-      `<div class="stats">${statCard('網站數', String(selected.sites), `${selected.sitesWithData} 個有流量資料`)}${statCard('累計造訪', vol(selected.visits), selected.visits === null ? '加總所有已知月份' : '加總所有已知月份')}${statCard('流量最大的網站', leader ? `<a href="/site/${html(leader.domain)}/" title="${displayHtml(leader.name)}">${displayHtml(leader.name)}</a>` : '', leader && topShare(1) !== null ? `占 ${pct(topShare(1))}` : '')}${statCard('前 5 大網站占比', pct(topShare(5)), known.length > 5 ? `其餘 ${known.length - 5} 個網站占 ${pct(1 - (topShare(5) as number))}` : '')}${statCard('搜尋占比', pct(selected.searchShare, 1))}${statCard('AI 占比', pct(selected.aiShare, 2))}</div>
+      `${trend ? topicSummary(trend) : ''}
+<section class="block"><h2>歷史累計</h2><p class="results-line">${selected.sitesWithData} / ${selected.sites} 站　造訪 ${vol(selected.visits) || '—'}　搜尋占比 ${pct(selected.searchShare) || '—'}　AI 占比 ${pct(selected.aiShare, 2) || '—'}　前 5 大網站占比 ${pct(topShare(5)) || '—'}${leader ? `　第一名 <a href="/site/${html(leader.domain)}/">${displayHtml(leader.name)}</a> ${pct(topShare(1))}` : ''}</p></section>
 ${
   pairs.length
     ? section(
@@ -871,7 +902,8 @@ ${
       )}</section>`,
       {
         nav: 'topics',
-        method: `${tagMethod}${pairs.length ? methodPart('常一起出現的標籤', '<p>這個標籤的網站同時掛著哪些標籤；數字是網站數。</p>') : ''}`,
+        tips: true,
+        method: `${methodPart('整體流量與每月流量', '<p>統計標籤下所有網站。整體流量依指標分別加總兩期都有資料的網站，同月只計本期；比較期為零時不計變化率。搜尋與 AI 占比分別以納入網站的台灣造訪總量為分母。折線圖加總各月有資料的網站，站數可能不同，缺資料的月份不補零。</p>')}${tagMethod}${pairs.length ? methodPart('常一起出現的標籤', '<p>這個標籤的網站同時掛著哪些標籤；數字是網站數。</p>') : ''}`,
       },
     );
   }
@@ -1016,12 +1048,13 @@ const niceStep = (v: number) => {
  * shows one), so tick labels stay at their real size instead of scaling.
  */
 export function lineChart(
-  points: Array<{ month: string; value: number | null; sheet?: boolean }>,
+  points: Array<{ month: string; value: number | null; sheet?: boolean; sites?: number }>,
   { label, fmt, height = 220, wide = 960 }: { label: string; fmt: (v: number) => string; height?: number; wide?: number },
 ) {
   const known = points.filter((p) => p.value !== null);
   if (!known.length) return '<p class="empty">沒有資料。</p>';
-  const months = calendar(known[0].month, known.at(-1)?.month as string);
+  const range = points[0].sites === undefined ? known : points;
+  const months = calendar(range[0].month, range.at(-1)?.month as string);
   const byMonth = new Map(points.map((p) => [p.month, p]));
   const top = Math.max(...known.map((p) => p.value as number)) * 1.02;
   const step = niceStep(top);
@@ -1064,7 +1097,7 @@ export function lineChart(
     const marks = months
       .map((m, i) => {
         const p = byMonth.get(m);
-        const tip = `${monthLong(m)}：${p?.value == null ? '沒有資料' : `${fmt(p.value)}${p.sheet ? '（試算表）' : ''}`}`;
+        const tip = `${monthLong(m)}：${p?.value == null ? '沒有資料' : `${fmt(p.value)}${p.sites === undefined ? '' : ' · ' + p.sites + ' 站'}${p.sheet ? '（試算表）' : ''}`}`;
         // Where months sit closer than 18px (phones), only months without a neighbour keep a dot, so the line stays readable.
         const alone = byMonth.get(months[i - 1])?.value == null && byMonth.get(months[i + 1])?.value == null;
         const dot =

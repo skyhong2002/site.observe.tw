@@ -102,6 +102,7 @@ import { deleteSheetMonth, visibleSheetRows } from './sheet-data.ts';
 import { candidates, similarListing } from './similarsites.ts';
 import { estimated, publicDomain, type TrafficChannel, type TrafficProfile } from './similarweb.ts';
 import type { Icon } from './site-icon.ts';
+import { displaySiteName } from './site-names.ts';
 import { loadQueue, serviceStatus } from './status.ts';
 import { loadTraffic } from './store.ts';
 import { STYLE, STYLE_HREF, TABLES_HREF, TABLES_SCRIPT } from './style.ts';
@@ -112,7 +113,7 @@ import { browserFetcher } from './tech-browser.ts';
 import { loadManualTech, manualTechPage, saveManualTech } from './tech-manual.ts';
 import { techDomainPage, techOverview, techPage, techSection } from './tech-pages.ts';
 import { checkNow, knownTechDomains, lastTechRun, loadTech, type TechRecord } from './tech-scan.ts';
-import { aggregateTopics } from './topics.ts';
+import { aggregateTopics, topicTraffic } from './topics.ts';
 import { limitedTraffic, limitRows, publicTraffic, trafficAccess, twoDigits, visibleChannel } from './traffic-access.ts';
 import { moderateWish, startRequest, verifyWatch, watchMessages, watchRequests } from './watch-requests.ts';
 import { watchTagSuggestions } from './watch-tags.ts';
@@ -806,9 +807,12 @@ export function buildApp(
         })
       : rankingPage('', [], [], null, []);
   });
-  app.get<{ Querystring: { topic?: string } }>('/tag/', async (request, reply) => {
+  app.get<{ Querystring: { topic?: string; month?: string; from?: string } }>('/tag/', async (request, reply) => {
     reply.type('text/html; charset=utf-8');
-    return topicsPage(publicTraffic(await allTopics()), request.query.topic);
+    const { topic, month, from } = request.query;
+    const data = await allTopics();
+    const trend = topic ? topicTraffic(await history(), data, topic, month, from) : undefined;
+    return topicsPage(publicTraffic(data), topic, trend);
   });
   // Finding one site by name or domain, from the header of every page.
   const findSites = async (raw: unknown) => {
@@ -2140,7 +2144,7 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
   const similarSites = similarEdges.length ? similarEdges.map((e) => e.similar) : (summary?.similarSites ?? []);
   return {
     domain,
-    name: metadata.get(domain)?.name ?? labels.at(-1)?.name ?? domain,
+    name: displaySiteName(domain, metadata.get(domain)?.name, labels.at(-1)?.name),
     topics: tags.filter((x) => x.visible).map((x) => x.tag),
     tags,
     labels: labels.map((l) => ({

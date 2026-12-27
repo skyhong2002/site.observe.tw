@@ -329,6 +329,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.locator('#total-range').selectOption('custom');
       await page.locator('#total-custom').fill('1');
       await page.locator('#total-custom').press('Enter');
+      expect(await page.locator('#total-figures tbody tr').count()).toBe(4);
       expect(await page.locator('#total-figures strong').nth(2).textContent()).toBe('9.800m');
       expect(await page.locator('#total-figures .delta').nth(2).textContent()).toBe('▼11%');
       expect(page.url()).toContain('range=1');
