@@ -234,10 +234,13 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         await page
           .locator('#sections')
           .evaluate((list) =>
-            Boolean(list.compareDocumentPosition(list.ownerDocument.querySelector('#highlights')!) & list.DOCUMENT_POSITION_FOLLOWING),
+            Boolean(list.compareDocumentPosition(list.ownerDocument.querySelector('#traffic-totals')!) & list.DOCUMENT_POSITION_FOLLOWING),
           ),
       ).toBe(true);
-      // These rows carry a source mark, 3px more than a plain row's 44.
+      expect(await page.locator('#highlights, .ranking-table .site-lines .tag, main #total-notes, .page-head .method-link').count()).toBe(
+        0,
+      );
+      expect(await page.locator('#method #total-notes').textContent()).toContain('台灣造訪排名');
       expect((await row.boundingBox())!.height).toBeLessThanOrEqual(47);
       expect(await order.evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el).fontSize)).toBe('16px');
       // An open search has the header to itself, at a size an iPhone does not zoom to; every header control is 44px.
@@ -313,6 +316,10 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.goto(address + '/#to=202610&from=202609');
       expect(await page.locator('main').innerText()).not.toMatch(/切換單位|點數字看原因|單位：/);
       const published = page.locator('.ranking-table tbody tr').first();
+      await published.waitFor();
+      expect(await page.locator('#highlights, main #total-notes, .name-cell .tag').count()).toBe(0);
+      await page.locator('#method > summary').click();
+      expect(await page.locator('#total-notes').isVisible()).toBe(true);
       await published.locator('.spark').hover({ position: { x: 61, y: 12 } });
       expect(await published.locator('.traffic-cell').first().textContent()).toBe('9.8m');
       expect(await page.locator('#tip').innerText()).toContain('台灣造訪 9.8m');
@@ -322,6 +329,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.locator('#total-range').selectOption('custom');
       await page.locator('#total-custom').fill('1');
       await page.locator('#total-custom').press('Enter');
+      expect(await page.locator('#total-figures tbody tr').count()).toBe(4);
       expect(await page.locator('#total-figures strong').nth(2).textContent()).toBe('9.800m');
       expect(await page.locator('#total-figures .delta').nth(2).textContent()).toBe('▼11%');
       expect(page.url()).toContain('range=1');
@@ -329,6 +337,15 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.reload();
       await page.waitForSelector('#total-custom');
       expect(await page.locator('#total-custom').inputValue()).toBe('1');
+      // An unrestricted list keeps growing, so its controls must stay above it.
+      const admin = (await app.inject('/')).body.replace('const limitedTraffic = true;', 'const limitedTraffic = false;');
+      await page.route(address + '/', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: admin }));
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('about:blank');
+      await page.goto(address);
+      await page.locator('#traffic-totals').waitFor();
+      expect(await page.locator('#total-range option[value="all"]').count()).toBe(1);
+      expect(await page.locator('#traffic-totals + #sections').count()).toBe(1);
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

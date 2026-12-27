@@ -1134,7 +1134,9 @@ describe.skipIf(!url)('with a database', () => {
       taiwanShare: null,
     });
     expect((await server.inject('/api/v1/history')).json().sites['news.example.tw'].m[month][4]).toBe(2);
-    expect((await server.inject('/site/news.example.tw/')).body).toContain('人工補登');
+    const publicSite = load((await server.inject('/site/news.example.tw/')).body);
+    expect(publicSite('.month-table thead').text()).not.toMatch(/人工補登|社群/);
+    expect(publicSite('.month-table tbody').text()).toContain('60m');
     // Missing channels remain unknown, and saved fields survive the reload/month switch.
     const view = (await monthView(pool, month)).find((s) => s.domain === 'news.example.tw');
     expect(view?.channels?.Mail).toBeUndefined();
@@ -1156,7 +1158,7 @@ describe.skipIf(!url)('with a database', () => {
       channels: { Direct: 0.4 },
     });
     const detailPage = (await server.inject({ url: '/site/news.example.tw/', headers: { cookie } })).body;
-    expect(detailPage).toContain('平台補登');
+    expect(load(detailPage)('#composition h2').text()).not.toMatch(/平台補登|社群貢獻/);
     expect(detailPage).toContain('#1,234');
     expect(detail.manualProfiles[0].breakdowns).toMatchObject({
       socialTotal: { value: 0.038, bound: null },
@@ -1360,7 +1362,8 @@ describe.skipIf(!url)('with a database', () => {
     const shares = (await server.inject('/table/?month=202609')).body;
     expect(shares).not.toContain('>郵件 %</th>');
     expect(shares).toContain('aria-label="數值"');
-    expect(shares.indexOf('</table>')).toBeLessThan(shares.indexOf('table-note'));
+    expect(load(shares)('#method').text()).toContain('各欄怎麼算');
+    expect(load(shares)('main .table-note, main .method-link')).toHaveLength(0);
     expect(shares).toContain('30%');
     const changes = (await server.inject('/table/?month=202609&from=202608&show=change')).body;
     expect(changes).not.toContain('郵件 % ±');

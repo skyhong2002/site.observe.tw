@@ -37,7 +37,7 @@ it('shows administrator overrides rather than submitting ordinary votes', () => 
   expect($('[data-choice=agree]')).toHaveLength(0);
 });
 
-it('preserves platform bounds, denominators, unknown names and manual provenance', () => {
+it('preserves platform bounds, denominators, unknown names without source labels', () => {
   const profile: TrafficProfile = {
     source: 'manual',
     month: '202609',
@@ -62,6 +62,6 @@ it('preserves platform bounds, denominators, unknown names and manual provenance
   expect($.text()).toContain('>5000%');
   expect($.text()).toContain('New');
   expect($.text()).toContain('未提供名稱');
-  expect($.text()).toContain('平台手動補登');
+  expect($.text()).not.toContain('平台手動補登');
   expect(trafficAccess.run(false, () => platformBreakdownsSection([profile]))).toBe('');
 });

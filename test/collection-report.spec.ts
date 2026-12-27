@@ -163,7 +163,8 @@ it('reconciles full collection and report gaps using actual overlaps before excl
     })),
   };
   const $ = load(collectionReportPage(collection, ['202610'], '202609', scoped, { source: 'all', needs: 'report' }));
-  expect($('.report-scope').text()).toContain('已排除「非台灣」1 站，其中 1 站待補');
+  expect($('main .report-scope, .chip-note, .pagination')).toHaveLength(0);
+  expect($('#method .report-scope').text()).toContain('已排除「非台灣」1 站，其中 1 站待補');
   expect($('.report-scope details').text()).toContain('全部欄位還缺 4 站＝報表還缺 2 站＋被排除的 1 站＋報表已齊 1 站');
   expect($('.report-scope details').text()).toContain('需人工補登 2 站＝完全沒有資料 1 站＋被排除的 1 站');
   const all = new URL($('.report-scope a').attr('href')!, 'https://example.tw');
@@ -187,8 +188,13 @@ it.skipIf(!existsSync(chromium.executablePath()))(
     const server = Fastify();
     server.get('/style.css', async (_, reply) => reply.type('text/css').send(STYLE));
     server.get('/tables.js', async (_, reply) => reply.type('text/javascript').send(TABLES_SCRIPT));
+    const many = { entries: Array.from({ length: 201 }, (_, i) => ({ ...data.entries[0], domain: 'many' + i + '.tw' })) };
     server.get<{ Querystring: CollectionReportQuery }>('/status/collection/', async (request, reply) =>
-      reply.type('text/html').send(collectionReportPage(collection, ['202610', '202609'], '202609', data, request.query, true)),
+      reply
+        .type('text/html')
+        .send(
+          collectionReportPage(collection, ['202610', '202609'], '202609', request.query.q === 'many' ? many : data, request.query, true),
+        ),
     );
     const origin = await server.listen({ host: '127.0.0.1', port: 0 });
     const browser = await chromium.launch({ headless: true });
@@ -242,6 +248,19 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await page.getByRole('link', { name: '補登', exact: true }).getAttribute('href')).toBe(
         '/site/partial.tw/manual/?month=202610',
       );
+      const url = origin + '/status/collection/?view=report&source=all&needs=empty&q=many&sort=name-asc';
+      await page.goto(url);
+      const rows = page.locator('#report-collection tbody tr');
+      expect(await rows.count()).toBe(100);
+      await page.route('**/status/collection/**', (route) => route.fulfill({ status: 503 }), { times: 1 });
+      await rows.last().scrollIntoViewIfNeeded();
+      await page.getByText('載入失敗，重試').click();
+      await rows.nth(199).waitFor();
+      await rows.last().scrollIntoViewIfNeeded();
+      await rows.nth(200).waitFor();
+      expect(await rows.evaluateAll((items) => new Set(items.map((row) => row.getAttribute('data-domain'))).size)).toBe(201);
+      expect(page.url()).toBe(url);
+      expect(await page.locator('.collection-more, .pagination').count()).toBe(0);
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

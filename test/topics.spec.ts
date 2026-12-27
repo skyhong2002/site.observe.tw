@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { History } from '../src/history.ts';
 import { topicsPage } from '../src/pages.ts';
-import { aggregateTopics } from '../src/topics.ts';
+import { aggregateTopics, topicTraffic } from '../src/topics.ts';
 
 const traffic = (m: History['sites'][string]['m']): History['sites'][string] => ({
   name: '舊名稱',
@@ -69,6 +69,7 @@ describe('all-month topics', () => {
     expect(data.topics.find((t) => t.topic === '零流量')).toMatchObject({ sitesWithData: 1, visits: 0, searchShare: null, aiShare: null });
     const pending = aggregateTopics({ sites: {} }, [{ domain: 'pending.tw', name: 'Pending', topics: ['新標籤'] }]);
     expect(pending.months).toEqual([]);
+    expect(topicsPage({ ...pending, months: ['202611'] }, '新標籤')).toContain('1 站 · 尚無流量資料');
     expect(topicsPage(pending)).toContain('尚無流量資料');
     expect(topicsPage(pending, '新標籤')).toContain('/site/pending.tw/');
     // Both lists sort by their headers and can be searched in the browser (tables.js).
@@ -77,4 +78,33 @@ describe('all-month topics', () => {
       expect(page).toMatch(/data-table-filter="(topics|members)"/);
     }
   });
+});
+
+it('charts the entire tag, but compares only matched observations per channel, using Taiwan overrides', () => {
+  const sites = Array.from({ length: 32 }, (_, i) => ({ domain: i + '.tw', name: 'Site ' + i, topics: ['工作'] }));
+  const history = {
+    sites: Object.fromEntries(
+      sites.map(({ domain }, i) => [
+        domain,
+        traffic({
+          '202609': [1, null, null, null, 0],
+          '202610': [2, 1, i ? null : 0, 0.5, 0],
+          '202611': [4, i ? 2 : null, 1, 0.1, 0, 0.5, 4],
+        }),
+      ]),
+    ),
+  };
+  const overview = aggregateTopics(history, [...sites, sites[0]]);
+  const trend = topicTraffic(history, overview, '工作');
+  expect(trend?.rows[0]).toMatchObject({ count: 31, visits: 31, prevVisits: 15.5, share: 0.5, priorShare: 0.5 });
+  expect(trend?.rows[1]).toMatchObject({ count: 1, visits: 0.5, prevVisits: 0, growth: null });
+  expect(trend?.rows[1].points.map((p) => p.value)).toEqual([null, 0, 16]);
+  expect(trend?.rows[2]).toMatchObject({ count: 32, visits: 64, prevVisits: 32, growth: 1 });
+  expect(topicTraffic(history, overview, '工作', '202610', '202609')?.rows[3].prevVisits).toBe(32);
+  expect(topicTraffic(history, overview, '工作', '202610', '202610')?.rows[1].visits).toBe(0);
+  const page = topicsPage(overview, '工作', trend);
+  expect(page).toContain('每月流量');
+  expect(page).toContain('aria-label="台灣 AI"');
+  expect(page).toContain('32 / 32');
+  expect(page).not.toContain('class="stats"');
 });

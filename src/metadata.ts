@@ -1,6 +1,7 @@
 import { loadCrowd, shownTags } from './crowd.ts';
 import { inTransaction, type Pool, rows } from './db.ts';
 import { visibleSheetRows } from './sheet-data.ts';
+import { displaySiteName } from './site-names.ts';
 import { latestTopics, splitTopics } from './tags.ts';
 
 export interface Metadata {
@@ -73,7 +74,7 @@ export async function managedSites(pool: Pick<Pool, 'query'>, only?: string[]): 
       const base = manual?.topics ?? latestTopics(sheet);
       return {
         domain,
-        name: manual?.name ?? sheet.at(-1)?.name ?? domain,
+        name: displaySiteName(domain, manual?.name, sheet.at(-1)?.name),
         topics: shownTags(base, crowd.get(domain)),
         baseTopics: base,
         revision: manual?.revision ?? 0,
