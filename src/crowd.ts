@@ -176,6 +176,18 @@ export async function overridesOf(pool: Pick<Pool, 'query'>, domains: string[]) 
   return out;
 }
 
+type Override = 'set' | 'hide' | 'release';
+export async function writeOverride(conn: Pick<Pool, 'query'>, domain: string, tag: string, value: Override, actor: string) {
+  if (value === 'release') await conn.query("DELETE FROM tag_assignments WHERE domain = ? AND tag = ? AND source = 'admin'", [domain, tag]);
+  else
+    await conn.query(
+      `INSERT INTO tag_assignments (domain, tag, source, status, actor, created_at, updated_at)
+          VALUES (?, ?, 'admin', ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())
+          ON DUPLICATE KEY UPDATE status = VALUES(status), actor = VALUES(actor), updated_at = UTC_TIMESTAMP()`,
+      [domain, tag, value === 'set' ? 'active' : 'hidden', actor],
+    );
+}
+
 export interface ActionInput {
   domain: string;
   /** The site's editor or sheet tags, which can be voted on without being proposed. */
@@ -225,15 +237,7 @@ export async function tagAction(pool: Pool, input: ActionInput) {
       );
     if (kind === 'admin') {
       await conn.query('DELETE FROM tag_votes WHERE domain = ? AND tag = ? AND voter = ?', [domain, tag, voter]);
-      if (value === 'release')
-        await conn.query("DELETE FROM tag_assignments WHERE domain = ? AND tag = ? AND source = 'admin'", [domain, tag]);
-      else
-        await conn.query(
-          `INSERT INTO tag_assignments (domain, tag, source, status, actor, created_at, updated_at)
-          VALUES (?, ?, 'admin', ?, ?, UTC_TIMESTAMP(), UTC_TIMESTAMP())
-          ON DUPLICATE KEY UPDATE status = VALUES(status), actor = VALUES(actor), updated_at = UTC_TIMESTAMP()`,
-          [domain, tag, value === 'set' ? 'active' : 'hidden', voter],
-        );
+      await writeOverride(conn, domain, tag, value as Override, voter);
     } else {
       const vote = kind === 'propose' ? 1 : (value as number);
       if (vote === 0) await conn.query('DELETE FROM tag_votes WHERE domain = ? AND tag = ? AND voter = ?', [domain, tag, voter]);

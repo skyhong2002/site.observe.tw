@@ -1,4 +1,4 @@
-import { loadCrowd, shownTags } from './crowd.ts';
+import { loadCrowd, resolveTags, type TagItem, writeOverride } from './crowd.ts';
 import { inTransaction, type Pool, rows } from './db.ts';
 import { visibleSheetRows } from './sheet-data.ts';
 import { displaySiteName } from './site-names.ts';
@@ -17,8 +17,9 @@ export interface ManagedSite {
   topics: string[];
   /** The editors' list, or the sheet's when there is none; what the edit forms change. */
   baseTopics: string[];
+  tagItems?: TagItem[];
   revision: number;
-  custom: boolean;
+  customTopics: boolean;
 }
 export class EditError extends Error {
   status: number;
@@ -72,19 +73,21 @@ export async function managedSites(pool: Pick<Pool, 'query'>, only?: string[]): 
       const sheet = byDomain.get(domain) ?? [];
       const manual = overrides.get(domain);
       const base = manual?.topics ?? latestTopics(sheet);
+      const tagItems = resolveTags(base, crowd.get(domain), manual?.topics == null ? 'sheet' : 'editor');
       return {
         domain,
         name: displaySiteName(domain, manual?.name, sheet.at(-1)?.name),
-        topics: shownTags(base, crowd.get(domain)),
+        topics: tagItems.filter((t) => t.visible).map((t) => t.tag),
+        tagItems,
         baseTopics: base,
         revision: manual?.revision ?? 0,
-        custom: manual?.name != null || manual?.topics != null,
+        customTopics: manual?.topics != null,
       };
     })
     .sort((a, b) => a.domain.localeCompare(b.domain));
 }
 
-type Edit = { domain: string; name: string; topics: string; revision: number };
+type Edit = { domain: string; name: string; topics: string; original?: string; revision: number };
 type SiteEdits =
   | { single: Edit }
   | { domains: string[]; add: string; remove: string }
@@ -114,35 +117,51 @@ export async function editSitesInTransaction(conn: Pick<Pool, 'query'>, email: s
   const remove = 'remove' in input ? parseTopics(input.remove) : [];
   if (add.some((t) => remove.includes(t))) throw new EditError('同一標籤不能同時新增與移除。');
   if ('add' in input && !add.length && !remove.length) throw new EditError('請填寫要新增或移除的標籤。');
-  const crowd = 'defaults' in input ? await loadCrowd(conn, domains) : null;
+
   let updated = 0;
   for (const domain of domains) {
     const site = sites.get(domain) as ManagedSite;
     const old = before.get(domain) as Metadata;
     let name = old.name;
-    let topics: string[];
+    let topics = old.topics;
+    let added = add,
+      removed = remove.filter((tag) => site.topics.includes(tag));
     if ('single' in input) {
       if (input.single.revision !== old.revision) throw new EditError('資料已被其他編輯更新，請重新開啟編輯頁後再修改。', 409);
       name = input.single.name.trim() || null;
       if (name && (name.length > 128 || [...name].some((c) => c < ' ' || c.charCodeAt(0) === 127)))
         throw new EditError('網站名稱最多 128 字，不能包含控制字元。');
-      topics = parseTopics(input.single.topics);
+      // A vote or override can change visibility without bumping the metadata revision.
+      if ((input.single.original ?? site.baseTopics.join(', ')) !== site.topics.join(', '))
+        throw new EditError('公開標籤已變更，請重新開啟編輯頁後再修改。', 409);
+      const selected = parseTopics(input.single.topics);
+      added = selected.filter((tag) => !site.topics.includes(tag));
+      removed = site.topics.filter((tag) => !selected.includes(tag));
     } else if ('defaults' in input) {
       if (old.topics !== null || site.baseTopics.length || site.topics.length) continue;
-      const hidden = new Set(
-        crowd
-          ?.get(domain)
-          ?.filter((tag) => tag.admin === 'hide')
-          .map((tag) => tag.tag),
-      );
+      const hidden = new Set(site.tagItems?.filter((t) => t.adminOverride === 'hide').map((t) => t.tag));
       topics = parseTopics((input.defaults.get(domain) ?? []).filter((tag) => !hidden.has(tag)).join(','));
       if (!topics.length && !input.allowEmpty) continue;
-    } else {
-      topics = parseTopics([...site.baseTopics.filter((t) => !remove.includes(t)), ...add].join(','));
+    }
+    if (added.length || removed.length) {
+      // Do not turn untouched AI, vote or admin selections into permanent editorial tags.
+      topics = parseTopics([...site.baseTopics.filter((t) => !removed.includes(t)), ...added].join(','));
+      // Removing must also survive future suggestions. Re-adding releases the hide and pins the tag.
+      const restore = added.filter((tag) => site.tagItems?.some((t) => t.tag === tag && t.adminOverride === 'hide'));
+      for (const tag of [...removed, ...restore]) {
+        const action = removed.includes(tag) ? 'hide' : 'release';
+        await writeOverride(conn, domain, tag, action, email);
+        await conn.query("INSERT INTO tag_log (at, actor, via, action, domain, tag) VALUES (UTC_TIMESTAMP(), ?, 'editor', ?, ?, ?)", [
+          email,
+          action,
+          domain,
+          tag,
+        ]);
+      }
     }
     await conn.query(
       'UPDATE site_metadata SET name = ?, topics = ?, revision = revision + 1, updated_at = NOW(), updated_by = ? WHERE domain = ?',
-      [name, JSON.stringify(topics), email, domain],
+      [name, topics === null ? null : JSON.stringify(topics), email, domain],
     );
     await conn.query('INSERT INTO site_metadata_log (domain, at, email, before_value, after_value) VALUES (?, NOW(), ?, ?, ?)', [
       domain,

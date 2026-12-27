@@ -31,6 +31,7 @@ export interface History {
       name: string;
       group: string | null;
       topics: string[];
+      topicsByMonth?: Record<string, string[]>;
       src: string[];
       m: Record<
         string,
@@ -94,6 +95,15 @@ export async function buildHistory(pool: Pool, now = new Date()): Promise<Histor
         s.taiwanCapped ? 1 : 0,
       ];
       sites[s.domain] = entry;
+    }
+  });
+  // Keep the common case compact. An earlier sheet classification can differ from the latest one.
+  months.forEach((month, i) => {
+    for (const s of views[i]) {
+      const entry = sites[s.domain];
+      if (!entry?.m[month]) continue;
+      if (s.topics.length !== entry.topics.length || s.topics.some((t, j) => t !== entry.topics[j]))
+        (entry.topicsByMonth ??= {})[month] = s.topics;
     }
   });
   for (const [domain, entry] of Object.entries(sites)) entry.src = (src.get(domain) ?? []).sort((a, b) => rank(a) - rank(b));

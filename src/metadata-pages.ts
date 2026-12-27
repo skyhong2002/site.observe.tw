@@ -67,8 +67,10 @@ const TAG_SCRIPT = `<script>
     const textarea = host.querySelector('textarea');
     const label = host.querySelector('label');
     const initial = split(textarea.value);
+    const saved = split(host.closest('form').dataset.topics ?? textarea.value);
     let tags = [...initial], expanded = false;
-    const choices = [...new Set([...initial, ...known])];
+    const sources = new Map(JSON.parse(host.closest('form').dataset.sources || '[]'));
+    const choices = [...new Set([...initial, ...sources.keys(), ...known])];
     const toolbar = make('div', 'tag-toolbar');
     const input = make('input'); input.type = 'search'; input.maxLength = 64; input.autocomplete = 'off';
     input.id = 'tag-search-' + n; input.placeholder = '搜尋或新增標籤'; input.setAttribute('aria-label', '搜尋或新增' + label.textContent);
@@ -81,16 +83,19 @@ const TAG_SCRIPT = `<script>
     const reset = make('button', 'tag-text-button', '還原'); reset.type = 'button';
     footer.append(status, more, reset);
     const render = (focusTag) => {
-      textarea.value = tags.join(', ');
+      const dirty = tags.length !== initial.length || tags.some((t) => !initial.includes(t));
+      textarea.value = (dirty ? tags : initial).join(', ');
       const query = input.value.trim().toLocaleLowerCase();
       const filtered = choices.filter((t) => !query || t.toLocaleLowerCase().includes(query));
-      const visible = query || expanded ? filtered : filtered.filter((t, i) => i < 14 || tags.includes(t));
+      const visible = query || expanded ? filtered : filtered.filter((t, i) => i < 14 || tags.includes(t) || sources.has(t));
       list.replaceChildren(...visible.map((tag) => {
         const selected = tags.includes(tag);
         const button = make('button', 'chip-filter tag-option' + (selected && textarea.name === 'remove' ? ' excluded' : '')); button.type = 'button'; button.dataset.tag = tag;
         button.setAttribute('aria-pressed', String(selected));
         const mark = make('span', 'tag-check', selected ? (textarea.name === 'remove' ? '−' : '✓') : ''); mark.setAttribute('aria-hidden', 'true');
         button.append(mark, make('span', 'tag-label', tag));
+        if (textarea.name === 'topics' && selected !== saved.includes(tag)) button.append(make('small', '', selected ? '將顯示' : '將隱藏'));
+        else if (sources.has(tag)) button.append(make('small', '', sources.get(tag)));
         button.addEventListener('click', () => {
           tags = tags.includes(tag) ? tags.filter((t) => t !== tag) : [...tags, tag];
           render(tag);
@@ -104,7 +109,6 @@ const TAG_SCRIPT = `<script>
       more.hidden = !!query || choices.length <= 14;
       more.textContent = expanded ? '收合' : '全部標籤（' + choices.length + '）';
       more.setAttribute('aria-expanded', String(expanded));
-      const dirty = tags.length !== initial.length || tags.some((t) => !initial.includes(t));
       status.textContent = tags.length + ' 個已選' + (dirty ? '・尚未儲存' : '');
       reset.hidden = !dirty;
       textarea.dispatchEvent(new Event('change', {bubbles:true}));
@@ -149,20 +153,30 @@ export function editSitePage(
   site: ManagedSite,
   suggestions: string[],
   error = '',
-  draft?: { name?: string; topics?: string; revision?: string },
+  draft?: { name?: string; topics?: string; original?: string; revision?: string },
   message = '',
 ) {
-  const additional = site.topics.filter((tag) => !site.baseTopics.includes(tag));
+  const sources =
+    site.tagItems?.map((t) => [
+      t.tag,
+      !t.visible
+        ? t.adminOverride
+          ? '已隱藏'
+          : '未顯示'
+        : { editor: '固定', sheet: '試算表', admin: '管理員', ai: 'AI', community: '社群' }[t.source],
+    ]) ?? [];
+  const original = site.topics.join(', ');
   return layout(
     `名稱與標籤・${site.name}`,
     siteHead(site, 'edit', '<a href="/sites/">批次管理標籤</a>'),
     `${flash(error, message)}
-<form class="form edit-form" data-name="${displayHtml(site.name)}" data-topics="${html(site.baseTopics.join(', '))}" method="post" action="/site/${html(site.domain)}/edit/">
+<form class="form edit-form" data-name="${displayHtml(site.name)}" data-topics="${html(original)}" data-sources="${html(JSON.stringify(sources))}" method="post" action="/site/${html(site.domain)}/edit/">
+<input type="hidden" name="original" value="${html(draft?.original ?? original)}">
 <input type="hidden" name="revision" value="${html(draft?.revision ?? site.revision)}">
 <div class="field edit-name"><label for="site-name">網站名稱</label><input id="site-name" name="name" maxlength="128" value="${displayHtml(draft?.name ?? site.name)}"></div>
-${tagInput('topics', '標籤', draft?.topics ?? site.baseTopics.join(', '), '點選加入或移除，儲存後生效。')}
-<p class="note edit-votes">${additional.length ? `另有 ${additional.length} 個標籤由投票或 AI 判定而顯示：${additional.map(html).join('、')}。` : ''}<a href="/site/${html(site.domain)}/#tags">查看標籤投票</a></p>
-<div class="form-actions"><button type="submit" class="primary">儲存變更</button><span data-edit-state role="status"></span></div><details class="tag-help"><summary>編輯說明</summary><p>名稱留空會沿用試算表。這裡調整的是網站的固定標籤，匯入試算表不會覆蓋設定；讀者提議與管理員顯示設定可到網站的標籤區操作。</p></details>
+${tagInput('topics', '標籤', draft?.topics ?? original, '取消勾選並儲存後，該標籤會持續隱藏。')}
+<p class="note edit-votes"><a href="/site/${html(site.domain)}/#tags">查看標籤投票</a></p>
+<div class="form-actions"><button type="submit" class="primary">儲存變更</button><span data-edit-state role="status"></span></div><details class="tag-help"><summary>編輯說明</summary><p>名稱留空會沿用試算表。已勾選的是目前公開的標籤。手動加入會固定顯示，移除後可重新勾選，或到標籤投票解除隱藏。</p></details>
 </form>${options(suggestions)}${TAG_SCRIPT}`,
     { nav: 'table' },
   );
@@ -364,7 +378,7 @@ export function manageSitesPage(sites: ManagedSite[], message = '', draft?: { do
 <p class="results-line" id="manage-count" data-table-count="managed-sites" role="status">${sites.length} 個網站</p>${sites.length ? `<p class="note">可跨頁勾選。${sites.length > 200 ? '「選取搜尋結果」會改選前 200 站。' : ''}</p>` : ''}
 ${
   sites.length
-    ? `<div class="scroll"><table class="stack" id="managed-sites" data-sortable data-order="網域 A–Z"><thead><tr><th data-nosort><span class="sr-only">選取</span></th><th class="l">網站</th><th class="l" aria-sort="ascending">網域</th><th class="l">標籤</th><th class="l" data-nosort>編輯</th></tr></thead><tbody>${sites.map((s) => `<tr data-domain="${html(s.domain)}" data-name="${displayHtml(s.name)}" data-topics="${html(JSON.stringify(s.topics))}"><td class="bare"><label class="manage-check"><input type="checkbox" class="site-select" aria-label="選取 ${displayHtml(s.domain)}"></label></td><td class="l" data-v="${displayHtml(s.name)}"><span class="site-identity">${favicon(s.domain, s.name)}<a class="site-name" href="/site/${html(s.domain)}/">${displayHtml(s.name)}</a></span></td><td class="l wide bare" data-v="${html(s.domain)}"><span class="site-domain">${displayHtml(s.domain)}</span></td><td class="l wide bare" data-v="${html(s.topics.join('、'))}"><span class="tags" title="${html(s.topics.join('、'))}">${s.topics.map((t, i) => `<span class="tag${i >= 3 ? ' over' : ''}">${html(t)}</span>`).join('')}${s.topics.length > 3 ? `<span class="tag-rest">+${s.topics.length - 3}</span>` : ''}</span></td><td class="bare l"><a class="manage-action" href="/site/${html(s.domain)}/edit/" aria-label="編輯 ${displayHtml(s.name)}">編輯</a></td></tr>`).join('')}</tbody></table></div>
+    ? `<div class="scroll"><table class="stack" id="managed-sites" data-sortable data-order="網域 A–Z"><thead><tr><th data-nosort><span class="sr-only">選取</span></th><th class="l">網站</th><th class="l" aria-sort="ascending">網域</th><th class="l">標籤</th><th class="l" data-nosort>編輯</th></tr></thead><tbody>${sites.map((s) => `<tr data-domain="${html(s.domain)}" data-name="${displayHtml(s.name)}" data-topics="${html(JSON.stringify(s.topics))}"><td class="bare"><label class="manage-check"><input type="checkbox" class="site-select" aria-label="選取 ${displayHtml(s.domain)}"></label></td><td class="l" data-v="${displayHtml(s.name)}"><span class="site-identity">${favicon(s.domain, s.name)}<a class="site-name" href="/site/${html(s.domain)}/">${displayHtml(s.name)}</a></span></td><td class="l wide bare" data-v="${html(s.domain)}"><span class="site-domain">${displayHtml(s.domain)}</span></td><td class="l wide bare" data-v="${html(s.topics.join('、'))}"><span class="tags" title="${html(s.topics.join('、'))}">${s.topics.map((t) => `<span class="tag">${html(t)}</span>`).join('')}</span></td><td class="bare l"><a class="manage-action" href="/site/${html(s.domain)}/edit/" aria-label="編輯 ${displayHtml(s.name)}">編輯</a></td></tr>`).join('')}</tbody></table></div>
 `
     : ''
 }

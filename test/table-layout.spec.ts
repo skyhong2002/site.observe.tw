@@ -64,22 +64,22 @@ const collection: Collection = {
   },
 };
 
-it('explains additional visible tags without adding them to the saved fixed tags', () => {
+it('selects all visible tags and keeps every tag readable in the list', () => {
   const site = {
     domain: 'test.tw',
     name: '測試',
     topics: ['新聞', '科技', '體育', '直播', '影片'],
     baseTopics: ['新聞', '科技', '體育'],
     revision: 1,
-    custom: true,
+    customTopics: true,
   };
   const $ = load(editSitePage(site, site.topics));
-  expect($('.edit-votes').text()).toContain('另有 2 個標籤由投票或 AI 判定而顯示：直播、影片');
+  expect($('[name=original]').val()).toEqual(site.topics.join(', '));
   expect($('.edit-votes a').attr('href')).toBe('/site/test.tw/#tags');
-  expect($('[name=topics]').text()).not.toContain('直播');
+  expect($('[name=topics]').text()).toContain('直播');
   const list = load(manageSitesPage([site]));
-  expect(list('#managed-sites .tag:not(.over)')).toHaveLength(3);
-  expect(list('#managed-sites .tag-rest').text()).toBe('+2');
+  expect(list('#managed-sites .tag:not(.over)')).toHaveLength(5);
+  expect(list('#managed-sites .tag-rest')).toHaveLength(0);
 });
 it('lists only sites without automatic or manual data in the selected month', () => {
   const fixture = {
@@ -386,7 +386,14 @@ it.skipIf(!existsSync(chromium.executablePath()))(
 it.skipIf(!existsSync(chromium.executablePath()))(
   'keeps bulk selection across filters and tracks unsaved name and tag changes',
   async () => {
-    const sites = entries.map(({ domain, name }) => ({ domain, name, topics: ['新聞'], baseTopics: ['新聞'], revision: 2, custom: true }));
+    const sites = entries.map(({ domain, name }) => ({
+      domain,
+      name,
+      topics: ['新聞'],
+      baseTopics: ['新聞'],
+      revision: 2,
+      customTopics: true,
+    }));
     const browser = await chromium.launch();
     try {
       const page = await browser.newPage({ viewport: { width: 320, height: 844 } });

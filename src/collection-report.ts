@@ -16,6 +16,7 @@ import {
   SOURCE_LABEL,
   sourceOf,
   table,
+  tagLinks,
   vol,
 } from './pages.ts';
 import { limitRows } from './traffic-access.ts';
@@ -302,19 +303,18 @@ export function collectionReportPage(
   const rows = visible
     .slice((page - 1) * 100, page * 100)
     .map((entry) => {
-      const tags = entry.topics
-        .map(
-          (tag, i) =>
-            `<a class="tag${i >= 3 ? ' over' : ''}" href="${html(href({ topic: tag, exclude: excluded.filter((t) => t !== tag).join(',') }))}">${html(tag)}</a>`,
-        )
-        .join('');
+      const tags = tagLinks(
+        entry.topics,
+        (tag) => html(href({ topic: tag, exclude: excluded.filter((t) => t !== tag).join(',') })),
+        wanted,
+      );
       const complete = entry.missing.length === 0;
       const count = `缺 ${entry.missing.length}／${reportKeys.length}`;
       const action = editor
         ? `<td class="l bare compact-extra"><a class="manage-action${complete ? ' is-complete' : ''}" href="/site/${html(entry.domain)}/manual/?month=${complete && entry.previousMissing.length ? from : month}">${complete && entry.previousMissing.length ? '補比較月' : complete || entry.hasManual ? '修改' : '補登'}</a></td>`
         : '';
       return `<tr data-domain="${html(entry.domain)}"><td class="l"><div class="report-site">${favicon(entry.domain, entry.name)}<a href="/site/${html(entry.domain)}/" title="${html(`${entry.name} · ${entry.domain}`)}">${html(entry.name)}</a></div></td>
-      <td class="l wide bare more"><span class="tags" title="${html(entry.topicText)}">${tags}${entry.topics.length > 3 ? `<span class="tag-rest">+${entry.topics.length - 3}</span>` : ''}</span></td>
+      <td class="l wide bare more">${tags}</td>
       <td class="num compact-metric">${numeric(entry.prevVisits)}</td><td class="num more">${numeric(entry.prevSearchVisits)}</td><td class="num more">${numeric(entry.prevAiVisits)}</td>
       <td class="l bare report-gap compact-state">${!complete ? `<details class="report-missing"><summary>${count}</summary><ul>${entry.missing.map((field) => `<li>${html(field)}</li>`).join('')}</ul></details><div class="phone-gap">${count}<p>${html(entry.missing.join('、'))}</p></div>` : '<span class="muted">已齊</span>'}
       ${entry.previousMissing.length ? `<small class="prior-gap">${label(from)} 缺${html(entry.previousMissing.join('、'))}</small>` : ''}</td>${action}</tr>`;

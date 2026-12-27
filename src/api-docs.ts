@@ -209,7 +209,8 @@ export const ENDPOINTS: Endpoint[] = [
       { name: 'sites', type: 'object', desc: '以網域為鍵' },
       { name: 'sites.<domain>.name', type: 'string' },
       { name: 'sites.<domain>.group', type: 'string | null' },
-      { name: 'sites.<domain>.topics', type: 'string[]' },
+      { name: 'sites.<domain>.topics', type: 'string[]', desc: '最近有流量月份的標籤' },
+      { name: 'sites.<domain>.topicsByMonth', type: 'object', desc: '標籤不同的月份，以 YYYYMM 為鍵。未列出的月份沿用 topics' },
       { name: 'sites.<domain>.src', type: 'string[]', desc: '定期追蹤這個網域的來源（tag、blog、sheet、manual）' },
       {
         name: 'sites.<domain>.m.<YYYYMM>',

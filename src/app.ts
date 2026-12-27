@@ -423,7 +423,7 @@ export function buildApp(
         .filter((d) => sites.has(d))
         .map((d) => {
           const site = sites.get(d) as ManagedSite;
-          return [d, resolveTags(site.baseTopics, crowd.get(d), site.custom ? 'editor' : 'sheet')];
+          return [d, resolveTags(site.baseTopics, crowd.get(d), site.customTopics ? 'editor' : 'sheet')];
         }),
     );
   };
@@ -659,7 +659,7 @@ export function buildApp(
       return reply.code(error.status).type('text/html').send(page);
     }
   });
-  app.post<{ Params: { domain: string }; Body: { name?: string; topics?: string; revision?: string } }>(
+  app.post<{ Params: { domain: string }; Body: { name?: string; topics?: string; original?: string; revision?: string } }>(
     '/site/:domain/edit/',
     async (request, reply) => {
       const editor = await requireEditor(request, reply, request.url);
@@ -671,7 +671,7 @@ export function buildApp(
         if (typeof body?.name !== 'string' || typeof body.topics !== 'string' || !/^\d+$/.test(String(body.revision)))
           throw new EditError('請填寫網站名稱與標籤。');
         await editSites(pool, editor.email, {
-          single: { domain: site.domain, name: body.name, topics: body.topics, revision: Number(body.revision) },
+          single: { domain: site.domain, name: body.name, topics: body.topics, original: body.original, revision: Number(body.revision) },
         });
         views.clear();
         coverageCache.clear();
