@@ -354,3 +354,113 @@ it.skipIf(!existsSync(chromium.executablePath()))(
   },
   25000,
 );
+
+it.skipIf(!existsSync(chromium.executablePath()))(
+  'keeps ranking headings directly below the navigation during rapid scroll and horizontal overflow',
+  async () => {
+    const app = buildApp({} as Pool, { login: null, logger: false });
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 1440, height: 650 } });
+      const address = await app.listen({ host: '127.0.0.1', port: 0 });
+      const sites = Object.fromEntries(
+        Array.from({ length: 30 }, (_, i) => [
+          `site${i}.tw`,
+          {
+            name: '測試網站 ' + i,
+            group: null,
+            topics: ['新聞'],
+            src: ['sheet'],
+            m: { 202609: [10, 1, 0, 1, 0], 202610: [30 - i, 1, i / 100, 1, 0] },
+          },
+        ]),
+      );
+      await page.route('**/api/v1/history**', (route) =>
+        route.fulfill({
+          json: {
+            generatedAt: '2026-11-17T00:00:00Z',
+            months: ['202609', '202610'],
+            fields: [],
+            topics: ['新聞'],
+            sources: [],
+            coverage: {},
+            radar: {},
+            crux: {},
+            sites,
+          },
+        }),
+      );
+      await page.route('**/icon/**', (route) => route.abort());
+      await page.goto(address + '/#to=202610&from=202609');
+      const table = page.locator('.ranking-table');
+      await table.locator('tbody tr').last().waitFor({ state: 'attached', timeout: 4000 });
+      for (const width of [1440, 820, 390, 1280]) {
+        await page.setViewportSize({ width, height: 650 });
+        await page.evaluate('document.fonts.ready');
+        await page.evaluate('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+        // Sample synchronously, before a scroll event or rAF can reposition a header.
+        const gaps = await table.evaluate((table) => {
+          const doc = table.ownerDocument,
+            win = doc.defaultView!;
+          const nav = doc.querySelector('header.site')!;
+          return [240, 740, 410, 620].map((offset) => {
+            win.scrollBy(0, table.getBoundingClientRect().top + offset);
+            const top = nav.getBoundingClientRect().bottom;
+            const th = doc.elementFromPoint(win.innerWidth / 2, top + 6)?.closest('th');
+            return th ? Math.abs(th.getBoundingClientRect().top - top) : -1;
+          });
+        });
+        expect(gaps).toEqual([0, 0, 0, 0]);
+        if (width === 820) {
+          // A scroll event from the last mirrored position must not undo the next gesture.
+          const positions = await table.evaluate(async (t) => {
+            const body = t.parentElement!,
+              header = body.parentElement!.querySelector('.ranking-rail')!;
+            const frame = () => new Promise<void>((resolve) => t.ownerDocument.defaultView!.requestAnimationFrame(() => resolve()));
+            for (const source of [body, header]) {
+              for (const left of [20, 40, 60, 80, 0]) {
+                source.scrollLeft = left;
+                await frame();
+                if (body.scrollLeft !== left || header.scrollLeft !== left) return false;
+              }
+            }
+            return true;
+          });
+          expect(positions).toBe(true);
+          await table.evaluate((t) => {
+            t.parentElement!.scrollLeft = t.parentElement!.scrollWidth;
+          });
+          await page.waitForFunction(`document.querySelector('.ranking-section .scroll').dataset.scrollX==='end'`);
+          const alignment = await table.evaluate((t) => {
+            const doc = t.ownerDocument,
+              top = doc.querySelector('header.site')!.getBoundingClientRect().bottom;
+            const row = t.querySelector('tbody tr')!;
+            return [0, 1, 10].map((i) => {
+              const rect = row.children[i].getBoundingClientRect();
+              const th = doc.elementFromPoint(rect.left + rect.width / 2, top + 8)?.closest('th');
+              return th ? Math.abs(rect.right - th.getBoundingClientRect().right) : 1000;
+            });
+          });
+          expect(Math.max(...alignment)).toBeLessThan(1);
+          await page.locator('.ranking-rail th:last-child button').click();
+          expect(await table.locator('th:last-child').getAttribute('aria-sort')).toBe('ascending');
+          await page.waitForFunction("document.querySelector('.ranking-section .scroll').dataset.scrollX==='end'", null, { timeout: 1500 });
+        }
+      }
+      await page.getByRole('button', { name: '台灣 AI', exact: true }).click();
+      expect(await table.locator('tbody tr').first().getAttribute('data-site')).toBe('site29.tw');
+      expect(await table.locator('th[aria-sort="descending"]').textContent()).toContain('台灣 AI');
+      await page.setViewportSize({ width: 1440, height: 360 });
+      const left = await table.evaluate((t) => {
+        const doc = t.ownerDocument;
+        doc.defaultView!.scrollBy(0, t.getBoundingClientRect().bottom - 40);
+        return doc.elementFromPoint(600, 70)?.closest('th') === null;
+      });
+      expect(left).toBe(true);
+    } finally {
+      await browser.close();
+      await app.close();
+    }
+  },
+  20000,
+);

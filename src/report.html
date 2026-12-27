@@ -754,10 +754,15 @@ function section(label, topic, rows) {
   }).join('');
   el.querySelectorAll('[data-sort]').forEach((button) => { button.addEventListener('click', () => {
     const c = COLS.find((x) => x.key === button.dataset.sort);
+    const scroller = el.querySelector('.scroll');
+    const left = scroller.scrollLeft;
+    const atEnd = left > 0 && left >= scroller.scrollWidth - scroller.clientWidth - 1;
     state.sort[id] = { key: c.key, dir: sort.key === c.key ? -sort.dir : c.dir };
     resetList();
     renderResults();
-    document.querySelector(`[data-sort="${c.key}"]`).focus({ preventScroll: true });
+    const next = document.querySelector(`[data-sort="${c.key}"]`);
+    if (left) next.closest('.scroll').scrollLeft = atEnd ? next.closest('.scroll').scrollWidth : left;
+    next.focus({ preventScroll: true });
   }); });
   el.querySelector('table').classList.toggle('sorted-elsewhere', hiddenOnPhones(sort.key));
   const tbody = el.querySelector('tbody');

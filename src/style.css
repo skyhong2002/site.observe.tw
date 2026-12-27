@@ -846,6 +846,41 @@ th {
   font-weight: 500;
   background: var(--table-head);
 }
+/* Clip rounded edges without introducing another vertical scrolling ancestor. */
+.ranking-frame {
+  overflow: clip;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ranking-frame > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.ranking-frame > .ranking-fits {
+  overflow: visible;
+}
+.ranking-frame > .ranking-fits thead,
+.ranking-rail {
+  position: sticky;
+  top: var(--nav-height, 61px);
+  z-index: 5;
+  background: var(--table-head);
+}
+.ranking-rail {
+  align-self: start;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.ranking-rail table {
+  table-layout: fixed;
+}
+.ranking-rail th:not(.rank) {
+  padding-inline: 8px;
+}
+.ranking-rail .key-focus button {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .table-head-follow {
   position: relative;
   z-index: 5;

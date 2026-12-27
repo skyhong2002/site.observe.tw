@@ -11,10 +11,83 @@
     if (!frame) frame = requestAnimationFrame(update);
   };
   const resize = new ResizeObserver(schedule);
+  // Vertical scrolling belongs to the browser. Only the height of the sticky navigation can change its inset.
+  const nav = document.querySelector('.report-page header.site');
+  if (nav) {
+    new ResizeObserver(() => {
+      document.documentElement.style.setProperty('--nav-height', nav.getBoundingClientRect().height + 'px');
+    }).observe(nav);
+  }
+
+  // A horizontal scrollport traps a sticky thead. Only when the ranking overflows, paint its
+  // headings in a sticky sibling. The original controls still own sorting and keyboard focus.
+  function pinRanking(table, scroller, shell) {
+    shell.classList.add('ranking-frame');
+    const head = table.tHead;
+    const cells = [...head.rows[0].cells];
+    let rail;
+    // Ignore the delayed scroll event from our own write, even after the user has moved again.
+    let left = 0;
+    const sync = (source, target) => {
+      if (!target || source.scrollLeft === left) return;
+      left = source.scrollLeft;
+      target.scrollLeft = left;
+    };
+    scroller.addEventListener('scroll', () => sync(scroller, rail), { passive: true });
+    const showFocus = () => {
+      if (!rail) return;
+      rail.querySelector('.key-focus')?.classList.remove('key-focus');
+      const focused = head.querySelector('button:focus-visible');
+      if (focused) rail.firstChild.tHead.rows[0].cells[focused.closest('th').cellIndex].classList.add('key-focus');
+    };
+    head.addEventListener('focusin', showFocus);
+    head.addEventListener('focusout', showFocus);
+    const size = new ResizeObserver(() => {
+      const fits = table.offsetWidth <= scroller.clientWidth || !head.offsetHeight;
+      scroller.classList.toggle('ranking-fits', fits);
+      if (fits) {
+        rail?.remove();
+        rail = null;
+        return;
+      }
+      if (!rail) {
+        rail = document.createElement('div');
+        rail.className = 'ranking-rail';
+        rail.setAttribute('aria-hidden', 'true');
+        const copy = document.createElement('table');
+        copy.className = 'with-rank';
+        const labels = head.cloneNode(true);
+        for (const button of labels.querySelectorAll('button')) {
+          button.tabIndex = -1;
+          button.removeAttribute('data-sort');
+        }
+        copy.append(labels);
+        rail.append(copy);
+        rail.addEventListener('mousedown', (event) => event.preventDefault());
+        rail.addEventListener('scroll', (event) => sync(event.currentTarget, scroller), { passive: true });
+        rail.addEventListener('click', (event) => {
+          const th = event.target.closest('button')?.closest('th');
+          if (th) cells[th.cellIndex].querySelector('button')?.click();
+        });
+        shell.prepend(rail);
+        showFocus();
+      }
+      const widths = cells.map((cell) => cell.getBoundingClientRect().width);
+      rail.firstChild.style.width = table.getBoundingClientRect().width + 'px';
+      for (const cell of rail.firstChild.tHead.rows[0].cells) cell.style.width = widths[cell.cellIndex] + 'px';
+      left = scroller.scrollLeft;
+      rail.scrollLeft = left;
+    });
+    size.observe(scroller);
+    for (const cell of cells) size.observe(cell);
+    return size;
+  }
+
   function update() {
     frame = 0;
     for (const [table, entry] of tables) {
       if (!table.isConnected) {
+        if (entry.ranking) entry.ranking.disconnect();
         resize.unobserve(table);
         tables.delete(table);
         continue;
@@ -31,6 +104,7 @@
       scroller.dataset.compactLead = String(expandedOverflow > 80);
       const position = max <= 1 ? 'none' : scroller.scrollLeft <= 1 ? 'start' : scroller.scrollLeft >= max - 1 ? 'end' : 'middle';
       scroller.dataset.scrollX = shell.dataset.scrollX = position;
+      if (entry.ranking) continue;
       const offset = !table.getClientRects().length
         ? 0
         : Math.max(0, Math.min(-table.getBoundingClientRect().top, table.offsetHeight - head.offsetHeight));
@@ -157,7 +231,8 @@
       );
       table.classList.add('data-table');
       const head = table.tHead;
-      head.classList.add('table-head-follow');
+      const ranking = table.matches('.ranking-table');
+      if (!ranking) head.classList.add('table-head-follow');
       const headers = [...head.rows[0].cells];
       const lead = table.dataset.pin === 'none' ? -1 : headers.findIndex((cell) => cell.classList.contains('l'));
       const hasRank = lead === 1 && !!table.tBodies[0]?.rows[0]?.cells[0]?.classList.contains('rank');
@@ -180,7 +255,7 @@
       } else if (labels && phone.matches) paged(table, shell);
       scroller.addEventListener('scroll', schedule, { passive: true });
       resize.observe(table);
-      tables.set(table, { scroller, shell, head, pin, hint });
+      tables.set(table, { scroller, shell, head, pin, hint, ranking: ranking && pinRanking(table, scroller, shell) });
     }
     schedule();
   }
@@ -384,7 +459,7 @@
       input.addEventListener('input', filter);
     }
   }
-  addEventListener('scroll', schedule, { passive: true });
+  if (!document.body.classList.contains('report-page')) addEventListener('scroll', schedule, { passive: true });
   addEventListener('resize', schedule, { passive: true });
   addEventListener('traffic:tables', refresh);
   document.addEventListener('toggle', schedule, true);
