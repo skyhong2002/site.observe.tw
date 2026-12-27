@@ -555,7 +555,7 @@ const phone = matchMedia('(max-width: 640px)');
 const placeTotals = () => {
   const list = document.getElementById('sections');
   const totals = document.getElementById('traffic-totals');
-  if (phone.matches) list.after(totals);
+  if (phone.matches && limitedTraffic) list.after(totals);
   else list.before(totals);
 };
 placeTotals();

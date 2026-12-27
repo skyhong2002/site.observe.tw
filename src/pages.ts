@@ -848,7 +848,7 @@ function topicSummary(t: TopicTraffic) {
 export function topicsPage(data: TopicOverview, topic?: string, trend?: TopicTraffic) {
   const selected = data.topics.find((t) => t.topic === topic);
   const members = selected ? data.sites.filter((s) => s.topics.includes(selected.topic)) : [];
-  const months = trend?.months ?? data.months;
+  const months = selected ? (trend?.months ?? []) : data.months;
   const period = months.length
     ? `${monthLong(months[0])} 至 ${monthLong(months.at(-1) as string)}，共 ${months.length} 個有流量資料的月份`
     : '尚無流量資料';
@@ -1665,7 +1665,11 @@ export function sitePage(
         }<dl class="hero-facts"><div><dt>台灣造訪</dt><dd>${taiwanVisits === null ? '—' : `約 ${vol(taiwanVisits)}`}</dd></div><div><dt>台灣占比</dt><dd>${latest.taiwanOverride != null ? pct(share, 3) : pct(share) || '—'}</dd></div></dl>`
       : `<p class="hero-label">全站造訪</p><p class="hero-value">—</p><p class="note">${noEstimate ? 'Similarweb 沒有這個網站的估算。' : '還沒有取得任何月份。'}沒有資料不代表沒有流量。</p>`
   }</div><div class="hero-chart"><h2>每月造訪</h2>${lineChart(
-    ordered.map((m) => ({ month: m.month, value: visitsAt(m), sheet: m.similarweb === null && visitsAt(m) !== null })),
+    ordered.map((m) => ({
+      month: m.month,
+      value: visitsAt(m),
+      sheet: m.sheet != null && m.similarweb == null && m.manual == null && m.community == null,
+    })),
     { label: '每月造訪', fmt: volText, height: 240, wide: 760 },
   )}</div></section>`;
   const s = site.state;

@@ -144,6 +144,7 @@ describe.skipIf(!url)('contributor and manual technology end to end', () => {
       expect(ranking.sites[0].visitsSource).toBe('community');
       const site = (await app.inject(`/site/example.com/?month=${month}`)).body;
       expect(site).not.toContain('fixture');
+      expect(site).not.toContain('（試算表）');
       expect(site).not.toMatch(/社群貢獻|社群來源紀錄/);
       expect(site).toContain('/status/collection/?q=example.com');
       const sources = (await app.inject('/api/v1/contributors/example.com?month=202610')).json();

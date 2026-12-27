@@ -337,6 +337,15 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.reload();
       await page.waitForSelector('#total-custom');
       expect(await page.locator('#total-custom').inputValue()).toBe('1');
+      // An unrestricted list keeps growing, so its controls must stay above it.
+      const admin = (await app.inject('/')).body.replace('const limitedTraffic = true;', 'const limitedTraffic = false;');
+      await page.route(address + '/', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: admin }));
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('about:blank');
+      await page.goto(address);
+      await page.locator('#traffic-totals').waitFor();
+      expect(await page.locator('#total-range option[value="all"]').count()).toBe(1);
+      expect(await page.locator('#traffic-totals + #sections').count()).toBe(1);
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

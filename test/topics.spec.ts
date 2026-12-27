@@ -69,6 +69,7 @@ describe('all-month topics', () => {
     expect(data.topics.find((t) => t.topic === '零流量')).toMatchObject({ sitesWithData: 1, visits: 0, searchShare: null, aiShare: null });
     const pending = aggregateTopics({ sites: {} }, [{ domain: 'pending.tw', name: 'Pending', topics: ['新標籤'] }]);
     expect(pending.months).toEqual([]);
+    expect(topicsPage({ ...pending, months: ['202611'] }, '新標籤')).toContain('1 站 · 尚無流量資料');
     expect(topicsPage(pending)).toContain('尚無流量資料');
     expect(topicsPage(pending, '新標籤')).toContain('/site/pending.tw/');
     // Both lists sort by their headers and can be searched in the browser (tables.js).
