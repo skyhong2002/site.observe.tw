@@ -412,6 +412,21 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         });
         expect(gaps).toEqual([0, 0, 0, 0]);
         if (width === 820) {
+          // A scroll event from the last mirrored position must not undo the next gesture.
+          const positions = await table.evaluate(async (t) => {
+            const body = t.parentElement!,
+              header = body.parentElement!.querySelector('.ranking-rail')!;
+            const frame = () => new Promise<void>((resolve) => t.ownerDocument.defaultView!.requestAnimationFrame(() => resolve()));
+            for (const source of [body, header]) {
+              for (const left of [20, 40, 60, 80, 0]) {
+                source.scrollLeft = left;
+                await frame();
+                if (body.scrollLeft !== left || header.scrollLeft !== left) return false;
+              }
+            }
+            return true;
+          });
+          expect(positions).toBe(true);
           await table.evaluate((t) => {
             t.parentElement!.scrollLeft = t.parentElement!.scrollWidth;
           });

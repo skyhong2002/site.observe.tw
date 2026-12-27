@@ -26,10 +26,14 @@
     const head = table.tHead;
     const cells = [...head.rows[0].cells];
     let rail;
-    const sync = () => {
-      if (rail) rail.scrollLeft = scroller.scrollLeft;
+    // Ignore the delayed scroll event from our own write, even after the user has moved again.
+    let left = 0;
+    const sync = (source, target) => {
+      if (!target || source.scrollLeft === left) return;
+      left = source.scrollLeft;
+      target.scrollLeft = left;
     };
-    scroller.addEventListener('scroll', sync, { passive: true });
+    scroller.addEventListener('scroll', () => sync(scroller, rail), { passive: true });
     const showFocus = () => {
       if (!rail) return;
       rail.querySelector('.key-focus')?.classList.remove('key-focus');
@@ -60,13 +64,7 @@
         copy.append(labels);
         rail.append(copy);
         rail.addEventListener('mousedown', (event) => event.preventDefault());
-        rail.addEventListener(
-          'scroll',
-          () => {
-            if (rail && rail.scrollLeft !== scroller.scrollLeft) scroller.scrollLeft = rail.scrollLeft;
-          },
-          { passive: true },
-        );
+        rail.addEventListener('scroll', (event) => sync(event.currentTarget, scroller), { passive: true });
         rail.addEventListener('click', (event) => {
           const th = event.target.closest('button')?.closest('th');
           if (th) cells[th.cellIndex].querySelector('button')?.click();
@@ -77,7 +75,8 @@
       const widths = cells.map((cell) => cell.getBoundingClientRect().width);
       rail.firstChild.style.width = table.getBoundingClientRect().width + 'px';
       for (const cell of rail.firstChild.tHead.rows[0].cells) cell.style.width = widths[cell.cellIndex] + 'px';
-      sync();
+      left = scroller.scrollLeft;
+      rail.scrollLeft = left;
     });
     size.observe(scroller);
     for (const cell of cells) size.observe(cell);
