@@ -1,7 +1,7 @@
 /* Compact tables: pinned identity, horizontal scroll hints, and a header that
    follows page scrolling, including browsers without scroll-driven CSS.
    Server-rendered tables (data-sortable) sort by their headers the way the
-   report's ranking does, show 50 rows until 「瀏覽更多」, and search boxes
+   report's ranking does, reveal rows on scroll, and search boxes
    (data-table-filter) leave out the rows that do not match. */
 (() => {
   const tables = new Map();
@@ -140,7 +140,7 @@
       const shell = document.createElement('div');
       shell.className = 'table-frame';
       let hint = null;
-      if (!table.hasAttribute('data-hide-scroll-hint')) {
+      if (!table.hasAttribute('data-hide-scroll-hint') && !table.matches('.compact-list')) {
         hint = document.createElement('p');
         hint.className = 'table-scroll-hint';
         hint.textContent = '左右捲動查看其餘欄位';
@@ -174,6 +174,9 @@
         // A handful of rows needs no sorting.
         if (labels && table.tBodies[0].rows.length > 5) stackSort(shell, headers);
         paged(table, shell);
+      } else if (table.matches('#collection-entries, #report-collection')) {
+        const next = shell.nextElementSibling;
+        if (next?.matches('a.collection-more')) loadOnScroll(table, next, pin);
       } else if (labels && phone.matches) paged(table, shell);
       scroller.addEventListener('scroll', schedule, { passive: true });
       resize.observe(table);
@@ -236,9 +239,53 @@
     });
     paint();
   }
-  // Tables start with their first rows: 50 on a desktop, 20 on a phone, or data-phone-rows there. 「瀏覽更多」 adds as many again and from then on
-  // rows keep coming while scrolling down. Rows a filter leaves out carry
-  // data-out; sorting or filtering starts again from the first rows.
+  // Keep the current rows, focus and scroll position while fetching the next server-sorted batch.
+  function loadOnScroll(table, link, pin) {
+    const seen = new Set([...table.tBodies[0].rows].map((row) => row.dataset.domain));
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) load();
+      },
+      { rootMargin: '0px 0px 600px 0px' },
+    );
+    async function load() {
+      if (table.hasAttribute('aria-busy') || !link.isConnected) return;
+      observer.disconnect();
+      table.setAttribute('aria-busy', 'true');
+      link.textContent = '載入中…';
+      try {
+        const response = await fetch(link.href);
+        if (!response.ok || response.redirected) throw Error();
+        const page = new DOMParser().parseFromString(await response.text(), 'text/html');
+        const batch = page.getElementById(table.id);
+        if (!batch || batch.tHead.rows[0].cells.length !== pin.width) throw Error();
+        const body = table.tBodies[0];
+        for (const row of [...batch.tBodies[0].rows]) {
+          if (seen.has(row.dataset.domain)) continue;
+          seen.add(row.dataset.domain);
+          body.append(row);
+        }
+        pinRows(table, pin);
+        labelRows(table, pin);
+        schedule();
+        const next = page.querySelector('a.collection-more');
+        if (!next) return link.remove();
+        link.href = next.getAttribute('href');
+        link.textContent = '繼續瀏覽';
+        observer.observe(link);
+      } catch {
+        link.textContent = '載入失敗，重試';
+      } finally {
+        table.removeAttribute('aria-busy');
+      }
+    }
+    link.addEventListener('click', (event) => {
+      event.preventDefault();
+      load();
+    });
+    observer.observe(link);
+  }
+  // Client-side filtering and sorting reset the number of rows in view.
   const firstRows = (table) => (phone.matches ? Number(table.dataset.phoneRows) || 20 : 50);
   const pages = new Map();
   const nearEnd = new IntersectionObserver(
@@ -253,14 +300,10 @@
   function paged(table, shell) {
     const bar = document.createElement('div');
     bar.className = 'table-more';
-    bar.innerHTML = '<span role="status"></span><button type="button">瀏覽更多</button>';
+    bar.setAttribute('role', 'status');
     shell.after(bar);
-    const p = { size: firstRows(table), limit: firstRows(table), endless: false, bar };
+    const p = { size: firstRows(table), limit: firstRows(table), bar };
     pages.set(table, p);
-    bar.querySelector('button').addEventListener('click', () => {
-      p.endless = true;
-      grow(table);
-    });
     // Pages with their own filters (/sites/) set data-out and send this event.
     table.addEventListener('traffic:rows', () => restart(table));
     showRows(table);
@@ -277,11 +320,10 @@
     }
     const shown = Math.min(p.limit, matched);
     p.bar.hidden = matched <= p.size;
-    p.bar.firstChild.textContent = `已顯示 ${shown.toLocaleString('zh-TW')}／${matched.toLocaleString('zh-TW')} 列`;
-    p.bar.lastChild.hidden = p.endless || shown >= matched;
+    p.bar.textContent = `已顯示 ${shown.toLocaleString('zh-TW')}／${matched.toLocaleString('zh-TW')} 列`;
     // Observing again reports at once whether the end is still in view.
     nearEnd.unobserve(p.bar);
-    if (p.endless && shown < matched) nearEnd.observe(p.bar);
+    if (shown < matched) nearEnd.observe(p.bar);
     schedule();
     return matched;
   }
@@ -293,7 +335,6 @@
     const p = pages.get(table);
     if (!p) return null;
     p.limit = p.size;
-    p.endless = false;
     return showRows(table);
   }
   // Shrinking a long list can clamp scrollY to the new document bottom and
@@ -347,8 +388,7 @@
   addEventListener('resize', schedule, { passive: true });
   addEventListener('traffic:tables', refresh);
   document.addEventListener('toggle', schedule, true);
-  // 「更多」 shows the rest of a chip row and 「收合」 folds it again; the link under
-  // each title opens the method note above the footer.
+  // 「更多」 shows the rest of a chip row and 「收合」 folds it again.
   const openMethod = () => {
     const note = document.getElementById('method');
     if (note) note.open = true;

@@ -139,7 +139,7 @@ it('sorts the whole collection by saved update time before pagination, keeps unk
 });
 
 it.skipIf(!existsSync(chromium.executablePath()))(
-  'keeps collection rows, editing and pagination usable at desktop and phone widths',
+  'keeps collection rows, editing and automatic loading usable at desktop and phone widths',
   async () => {
     const server = Fastify();
     server.get('/style.css', async (_, reply) => reply.type('text/css').send(STYLE));
@@ -200,7 +200,8 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.goto(origin + '/status/collection/?state=all&priority=2');
       await page.locator('#collection-entries.data-table').waitFor();
       expect(await page.locator('#collection-entries tbody tr:visible').count()).toBe(100);
-      expect(await page.locator('.table-more:visible').count()).toBe(0);
+      expect(await page.locator('.table-more:visible, .pagination').count()).toBe(0);
+      expect(await page.locator('main').innerText()).not.toMatch(/進度說明|第三下取消|下一頁|上一頁/);
       expect(await page.locator('#collection-entries th button').count()).toBe(0);
       expect(
         await page
@@ -242,9 +243,12 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(
         await form.locator('button').evaluate((b) => b.getBoundingClientRect().right <= b.closest('td')!.getBoundingClientRect().right),
       ).toBe(true);
-      await page.locator('.collection-overview > summary').click();
+      expect(await page.locator('main .collection-info, main .collection-tools, .pagination, .chip-note').count()).toBe(0);
+      await page.locator('#method > summary').click();
+      await page.locator('#method .collection-overview > summary').click();
       await page.locator('#collection-summary').getByRole('button', { name: '追蹤' }).click();
       expect(await page.locator('#collection-summary tbody tr').first().innerText()).toContain('100');
+      await page.locator('#method > summary').click();
       const missing = page.locator('.collection-missing').first();
       expect(await missing.innerText()).toContain('缺 11／11');
       expect(await missing.locator('li').first().isVisible()).toBe(false);
@@ -295,16 +299,17 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           }),
         ).toBe(true);
         if (phone) expect(await action.evaluate((link) => link.getBoundingClientRect().height)).toBeGreaterThanOrEqual(40);
-        expect(await scroller.locator('..').locator('..').locator('.table-scroll-hint:visible').count()).toBe(phone ? 0 : 1);
+        expect(await scroller.locator('..').locator('..').locator('.table-scroll-hint:visible').count()).toBe(0);
       }
-      await page.getByRole('navigation', { name: '逐站缺漏上方分頁' }).getByRole('link', { name: '下一頁' }).click();
-      expect(new URL(page.url()).searchParams.get('priority')).toBe('2');
-      expect(new URL(page.url()).searchParams.get('sort')).toBe('updated-desc');
-      // A phone starts with 20 rows; the rest of the page is one tap away.
-      expect(await page.locator('#collection-entries tbody tr:visible').count()).toBe(20);
-      await page.locator('.table-more:visible button').click();
-      expect(await page.locator('#collection-entries tbody tr:visible').count()).toBe(21);
-      expect(await page.locator('.priority-form [name=page]').first().inputValue()).toBe('2');
+      const original = page.url();
+      await page.locator('#collection-entries tbody tr').last().scrollIntoViewIfNeeded();
+      await page.waitForSelector('#collection-entries tbody tr:nth-child(121)');
+      expect(page.url()).toBe(original);
+      expect(await page.locator('#collection-entries tbody tr:visible').count()).toBe(121);
+      const last = page.locator('#collection-entries tbody tr').last();
+      await last.locator('.row-more').click();
+      expect(await last.locator('.priority-form [name=domain]').inputValue()).toContain('site-');
+      expect(await last.locator('.manage-action').isVisible()).toBe(true);
       await page.locator('.collection-line select[name=sort]').selectOption('request-desc');
       await page.waitForURL(/sort=request-desc/);
       expect(new URL(page.url()).searchParams.get('sort')).toBe('request-desc');

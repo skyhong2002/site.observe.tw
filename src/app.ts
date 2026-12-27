@@ -73,7 +73,6 @@ import {
   errorPage,
   JS_FLAG,
   loginPage,
-  METHOD_LINK,
   methodPart,
   notFoundPage,
   rankingPage,
@@ -128,14 +127,13 @@ const REPORT = readFileSync(new URL('./report.html', import.meta.url), 'utf8')
   .replace('<!--tables-->', TABLES_HREF)
   .replace('<!--js-->', JS_FLAG)
   .replace('<!--tabs-->', sectionTabs('report'))
-  .replace('<!--method-->', METHOD_LINK)
   .replace('<!--header-->', siteHeader('report'))
   .replace('</body>', `${SITE_CARD_SCRIPT}</body>`)
   .replace(
     '<!--footer-->',
     siteFooter(
       null,
-      `${TRAFFIC_METHOD}${methodPart(
+      `<div id="total-notes" hidden></div>${TRAFFIC_METHOD}${methodPart(
         '排名軌跡',
         '<p>同一標籤的網站依當月流量排名（所有符合條件的網站；選了來源時只算該來源追蹤的網域）。灰線是最新月份的前 10 或前 20 名，橘線是選取的網站（點線或下方表格列）。斷開處是沒有資料的月份，不補線。</p>',
       )}`,

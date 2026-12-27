@@ -86,7 +86,7 @@
 .status-contributors .ns-dot.online {
   background: var(--up);
 }
-.status-contributors :is(.ns-foot, .ns-small, .ns-detail-grid),
+.status-contributors :is(.ns-small, .ns-detail-grid),
 .status-contributors .ns-row td:nth-child(3)::before,
 .status-contributors .ns-row td:nth-child(4)::before {
   font-size: 12px;
@@ -603,13 +603,11 @@
   .manage-filter :is(summary, button, a, label),
   .collection-info summary,
   .collection-tools :is(summary, button),
-  .pagination a,
   :is(.collection-table, .report-collection-table) :is(a, summary) {
     min-height: 40px;
   }
   .manage-filter a,
   .manage-filter label,
-  .pagination a,
   .report-collection-table a.tag {
     display: inline-flex;
     align-items: center;
@@ -1417,14 +1415,17 @@
   }
 }
 
-/* Public status and the optional operational detail. */
-.status-technical > summary {
+.status-technical > header h2 {
+  display: inline;
+  font-size: 17px;
+  margin: 0;
+}
+.status-technical > header {
   padding: 14px 0;
   border-block: 1px solid var(--grid);
-  cursor: pointer;
   font-weight: 600;
 }
-.status-technical > summary span {
+.status-technical > header span {
   margin-left: 20px;
   font-size: 14px;
   font-weight: 400;
@@ -1484,13 +1485,13 @@
   }
 }
 @media (max-width: 760px) {
-  .status-technical > summary {
+  .status-technical > header {
     line-height: 24px;
   }
-  .status-technical > summary span {
+  .status-technical > header span {
     display: block;
     font-size: 13px;
-    margin: 4px 0 0 18px;
+    margin: 4px 0 0;
   }
 }
 /* A site, its state and one line of values. Leave a full touch target for the disclosure. */
@@ -1846,15 +1847,7 @@
       .manual-workspace,
       .edit-form
     )
-    :is(
-      .subnav a,
-      .table-more button,
-      .stack-sort select,
-      .manage-sites-tools select,
-      .tech-search input,
-      .tech-lookup input,
-      .tech-products input
-    ) {
+    :is(.subnav a, .stack-sort select, .manage-sites-tools select, .tech-search input, .tech-lookup input, .tech-products input) {
     min-height: 44px;
   }
   .js #tech-detections tbody tr {
@@ -2030,7 +2023,6 @@
   .report-gaps {
     margin-block: 6px 0;
   }
-  .js .collection-list .page-range,
   .js .compact-state :is(.collection-missing, .report-missing),
   .js tr:not(.expanded) .phone-gap > :is(div, p) {
     display: none;
@@ -2224,9 +2216,6 @@
   }
   #candidates .candidate-watch {
     gap: 8px;
-  }
-  .collection-line:has(+ .pagination) {
-    display: none;
   }
 }
 @media (max-width: 640px) {

@@ -269,8 +269,9 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
         .map((_, e) => $(e).text())
         .get(),
     ).toContain('sky-mini');
-    expect($('.status-technical:not([open]) #status-requests')).toHaveLength(1);
-    expect($('.status-technical > summary').text()).toContain('近 24 小時成功');
+    expect($('.status-technical #status-requests')).toHaveLength(1);
+    expect($('details.status-technical')).toHaveLength(0);
+    expect($('.status-technical > header').text()).toContain('近 24 小時成功');
     expect($('.status-overview').text()).not.toContain('HTTP');
     expect(page).toContain(`/api/v1/contributors/a.tw?month=${month}`);
     expect(page).not.toContain(token);

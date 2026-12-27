@@ -37,8 +37,6 @@ export function collectionTags(
           excluded: out,
         };
       }),
-    15,
-    '按一下選取標籤（可多選，需同時符合），再按一下排除，第三下取消',
   );
 }
 export const comparisonNeeds = [
