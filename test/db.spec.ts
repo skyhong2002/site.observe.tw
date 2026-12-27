@@ -736,10 +736,81 @@ describe.skipIf(!url)('with a database', () => {
     const server = app();
     const history = (await server.inject('/api/v1/history')).json();
     expect(history.sites['a.com.tw'].topics).toEqual(view[0].topics);
+    const older = (await server.inject('/api/v1/history?month=202608&topic=舊分類')).json();
+    expect(older.sites['a.com.tw'].topicsByMonth['202608']).toEqual(['舊群組', '舊分類']);
     const page = (await server.inject('/site/a.com.tw/')).body;
     for (const tag of view[0].topics) expect(page).toContain(`topic=${encodeURIComponent(tag)}`);
     expect((await server.inject('/api/v1/rankings.csv?month=202609')).body).toContain('品牌, 電商, 科技, 內容, 生活內容');
     await server.close();
+  });
+
+  it('keeps historical sheet membership on AI removal and ranks against all members before filtering the public list', async () => {
+    const domain = 'a.com.tw';
+    const base = {
+      domain,
+      name: 'A',
+      url: null,
+      group: null,
+      topics: '舊分類',
+      visits: 10,
+      adjusted: false,
+      searchShare: null,
+      aiShare: null,
+      taiwanShare: 1,
+      raw: {},
+      month: '202608',
+      rowNo: 2,
+    };
+    await saveSheet(pool, [
+      base,
+      { ...base, domain: 'higher.tw', rowNo: 3, visits: 15 },
+      { ...base, domain: 'other.tw', rowNo: 4, topics: '舊分類,非台灣', visits: 20 },
+      { ...base, month: '202609', topics: '新分類' },
+    ]);
+    await pool.query(
+      "INSERT INTO tag_assignments (domain,tag,source,status,actor,created_at,updated_at) VALUES (?, '新聞','ai','active','ai', NOW(), NOW())",
+      [domain],
+    );
+    await editSites(pool, 'editor@example.com', { domains: [domain], add: '', remove: '新聞' });
+    expect((await monthView(pool, base.month)).find((s) => s.domain === domain)?.topics).toEqual(['舊分類']);
+    const server = app();
+    try {
+      const r = (await server.inject('/api/v1/history?month=202608&topic=舊分類&exclude=非台灣&q=a.com.tw')).json();
+      expect(Object.keys(r.sites)).toEqual([domain]);
+      expect(r.topicRanks).toEqual({ '202608': { [domain]: 2 }, '202609': {} });
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('edits the displayed tags without adopting unrelated AI tags or losing administrator decisions', async () => {
+    const domain = 'news.com.tw',
+      email = 'editor@example.com';
+    await pool.query("INSERT INTO watches (requester, domain, kind, requested_at) VALUES ('tag', ?, 'watch', NOW())", [domain]);
+    await editSites(pool, email, { domains: [domain], add: '財經,新聞', remove: '' });
+    await pool.query(
+      `INSERT INTO tag_assignments (domain, tag, source, status, actor, created_at, updated_at) VALUES
+      (?, '新聞','admin','hidden','ed',NOW(),NOW()), (?, '電視台','admin','active','ed',NOW(),NOW()),
+      (?, '旅遊','ai','active','blog',NOW(),NOW()), (?, '財經','ai','active','blog',NOW(),NOW())`,
+      [domain, domain, domain, domain],
+    );
+    const read = async () => (await managedSites(pool))[0];
+    const original = (await read()).topics.join(', ');
+    expect(await read()).toMatchObject({ topics: ['財經', '旅遊', '電視台'] });
+    const single = { domain, name: '改名', topics: original, original, revision: 1 };
+    await editSites(pool, email, { single });
+    expect(await read()).toMatchObject({ baseTopics: ['財經', '新聞'], topics: ['財經', '旅遊', '電視台'] });
+    await editSites(pool, email, { single: { ...single, revision: 2, topics: '新聞,旅遊' } });
+    expect(await read()).toMatchObject({ baseTopics: ['新聞'], topics: ['新聞', '旅遊'] });
+    await editSites(pool, email, { domains: [domain], add: '財經', remove: '旅遊' });
+    expect((await read()).topics).toEqual(['新聞', '財經']);
+    await pool.query("UPDATE tag_assignments SET status='active' WHERE source='ai'");
+    expect((await read()).topics).toEqual(['新聞', '財經']);
+    await expect(editSites(pool, email, { single: { ...single, revision: 4 } })).rejects.toMatchObject({ status: 409 });
+    expect(await rows(pool, "SELECT tag FROM tag_assignments WHERE source='admin' AND status='hidden' ORDER BY tag")).toEqual([
+      { tag: '旅遊' },
+      { tag: '電視台' },
+    ]);
   });
 
   it('edits names and tags with authorization, conflict checks, atomic batches and reimport protection', async () => {

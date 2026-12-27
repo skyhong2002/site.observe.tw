@@ -44,6 +44,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
             name: `測試網站 ${i}`,
             group: null,
             topics: i === 4 ? ['非台灣', '科技'] : i === 0 ? ['新聞', '科技'] : ['新聞'],
+            topicsByMonth: i === 0 ? { 202609: ['新聞', '科技', '影音', '舊分類'] } : undefined,
             src: ['sheet'],
             m: { 202609: [10 - i, 1, 0, 1, 0, 1, 0, null, 0], 202610: [10 - i, 1, 0, 1, 3, 1, 0, null, 0] },
           },
@@ -337,6 +338,10 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.reload();
       await page.waitForSelector('#total-custom');
       expect(await page.locator('#total-custom').inputValue()).toBe('1');
+      await page.goto(address + '/#to=202609&topic=舊分類');
+      const visibleTags = page.locator('.ranking-table tr[data-site="site0.tw"] .tags .tag:visible');
+      await visibleTags.first().waitFor();
+      expect(await visibleTags.allTextContents()).toEqual(['舊分類', '新聞', '科技', '影音']);
       // An unrestricted list keeps growing, so its controls must stay above it.
       const admin = (await app.inject('/')).body.replace('const limitedTraffic = true;', 'const limitedTraffic = false;');
       await page.route(address + '/', (route) => route.fulfill({ contentType: 'text/html; charset=utf-8', body: admin }));

@@ -1676,7 +1676,7 @@
   white-space: normal;
 }
 @media (min-width: 641px) {
-  .report-collection-table .tags a.tag:not(.over) {
+  .report-collection-table .tags a.tag {
     display: inline-flex;
     align-items: center;
   }

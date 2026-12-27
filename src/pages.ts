@@ -522,12 +522,11 @@ export const domainSearch = (value = '', button = '搜尋') =>
   `<div class="domain-search"><label class="search-field">${searchIcon}<input type="search" name="q" value="${html(value)}" aria-label="搜尋網站名稱或網域" placeholder="搜尋網站名稱或網域" autocomplete="off" maxlength="500"></label><button type="submit">${html(button)}</button></div>`;
 export const unupdatedFilter = (checked = false, submitOnChange = false) =>
   `<label class="unupdated-filter" title="所選月份的「最新更新」欄為空白"><input type="checkbox" name="unupdated" value="1"${checked ? ' checked' : ''}${submitOnChange ? ' onchange="this.form.requestSubmit()"' : ''}> 尚未更新</label>`;
-/** Table cells pass `most`: a desktop row then shows that many and counts the rest; phones, with room to wrap, show all. */
-const tagLinks = (topics: string[], href: (t: string) => string, most = topics.length) =>
-  `<span class="tags" title="${html(topics.join('、'))}">${topics
-    .map((t, i) => `<a class="tag${i >= most ? ' over' : ''}" href="${href(t)}">${html(t)}</a>`)
-    .join('')}${topics.length > most ? `<span class="tag-rest">+${topics.length - most}</span>` : ''}</span>`;
-/** Name and domain on one line; the domain is left out when it is the name. */
+export const tagLinks = (topics: string[], href: (t: string) => string, active: string[] = []) =>
+  `<span class="tags">${topics
+    .toSorted((a, b) => Number(active.includes(b)) - Number(active.includes(a)))
+    .map((t) => `<a class="tag" href="${href(t)}">${html(t)}</a>`)
+    .join('')}</span>`;
 /** A hue from the domain, so sites without an icon get their own colour on the letter tile rather than all looking alike. */
 const tileHue = (domain: string) => [...domain].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
 /** What the site card (SITE_CARD_SCRIPT) shows for a site: its name, its domain, a note and where its page is. */
@@ -752,7 +751,7 @@ export function rankingPage(
         `<tr><td class="rank">${s.rank ?? '—'}</td>${siteCell(s.domain, s.name, '', true)}${sortCell(
           'l wide bare more',
           s.topics.join('、'),
-          tagLinks(s.topics, (t) => `/#topic=${encodeURIComponent(t)}`, 3),
+          tagLinks(s.topics, (t) => `/#to=${month}&amp;topic=${encodeURIComponent(t)}`, topic ? [topic] : []),
         )}
 ${taiwanVisitsCell(s)}${volCell(s.visits).replace('class="num"', 'class="num more"')}${sourced ? sortCell('l more', s.visitsSource === 'sheet' ? 1 : 0, s.visitsSource === 'sheet' ? '試算表' : 'Similarweb') : ''}${sortCell('num', s.growth, signed(s.growth))}<td class="num more">${s.prevRank ?? UNKNOWN}</td>
 ${shareCols.map((c, i) => (i < 2 ? shareCell(s, c) : shareCell(s, c).replace('<td class="num"', '<td class="num more"'))).join('')}</tr>`,
@@ -869,7 +868,7 @@ export function topicsPage(data: TopicOverview, topic?: string, trend?: TopicTra
     const memberRows = limitRows(members)
       .map(
         (s) =>
-          `<tr>${siteCell(s.domain, s.name)}${sortCell('l', s.topics.join('、'), tagLinks(s.topics, topicHref, 3)).replace(
+          `<tr>${siteCell(s.domain, s.name)}${sortCell('l', s.topics.join('、'), tagLinks(s.topics, topicHref, [selected.topic])).replace(
             'class="l"',
             'class="l wide bare more"',
           )}<td class="num more">${s.months}</td>${volCell(s.visits, '—')}${volCell(s.visits !== null && s.months ? s.visits / s.months : null, '—')}<td class="num">${total > 0 && s.visits !== null ? pct(s.visits / total) : '—'}</td><td class="num more">${pct(s.searchShare, 2) || '—'}</td><td class="num more">${pct(s.aiShare, 2) || '—'}</td></tr>`,
@@ -1841,7 +1840,7 @@ export function searchPage({
         `<tr>${siteCell(s.domain, s.name, '', true)}${sortCell(
           'l wide bare',
           s.topics.join('、'),
-          tagLinks(s.topics, (t) => `/#topic=${encodeURIComponent(t)}`, 3),
+          tagLinks(s.topics, (t) => `/#topic=${encodeURIComponent(t)}`),
         )}${volCell(s.visits, '<span class="muted">尚無資料</span>')}</tr>`,
     )
     .join('');
@@ -2427,7 +2426,7 @@ export function watchPage({
   const rowHtml = (w: WatchRow) => {
     const { topics = [], name } = topicsByDomain.get(w.domain) ?? {};
     return `<tr>${siteCell(w.domain, name || w.domain, '', true)}
-${sortCell('l wide bare more', topics.join('、'), topics.length ? tagLinks(topics, (tag) => `/#topic=${encodeURIComponent(tag)}`, 3) : '')}
+${sortCell('l wide bare more', topics.join('、'), topics.length ? tagLinks(topics, (tag) => `/#topic=${encodeURIComponent(tag)}`) : '')}
 ${sortCell('num compact-metric', w.latestVisits, w.latestVisits === null ? '—' : vol(w.latestVisits / 1e6))}
 ${sortCell('l bare compact-state', w.latestMonth, state(w))}
 ${sortCell('l wide more watch-history', w.lastSuccessAt?.toISOString() ?? null, history(w))}
@@ -2557,7 +2556,7 @@ ${sortCell('num', c.votes, `${c.votes} 站`)}${sortCell(
   `<span class="grade" title="平均 ${(c.avgGrade * 100).toFixed(0)}%，最高 ${(c.bestGrade * 100).toFixed(0)}%"><i style="width:${Math.round(c.avgGrade * 100)}%"></i></span> ${(c.avgGrade * 100).toFixed(0)}%`,
 )}${volCell(c.totalVisits === null ? null : c.totalVisits / 1e6, '—')}
 ${sortCell('l more', c.clue ? 1 : 0, clueBadge(c.clue))}<td class="l more">${c.category ? html(categoryLabel(c.category)) : ''}</td>
-${sortCell('l wide bare more', tags.join('、'), tags.length ? tagLinks(tags, (tag) => `/tag/?topic=${encodeURIComponent(tag)}`, 3) : '')}
+${sortCell('l wide bare more', tags.join('、'), tags.length ? tagLinks(tags, (tag) => `/tag/?topic=${encodeURIComponent(tag)}`) : '')}
 <td class="l wide more"><span class="logos sm">${c.listedBy
       .filter((d) => tracked.has(d))
       .map((d) => logoChip(d))

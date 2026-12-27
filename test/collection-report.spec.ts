@@ -88,7 +88,7 @@ const metadata: ManagedSite[] = entries.map((entry, i) => ({
   topics: i === 3 ? ['部落格'] : ['電商', '購物'],
   baseTopics: [],
   revision: 0,
-  custom: false,
+  customTopics: false,
 }));
 const current = [site('partial.tw', 10, null), site('ready.tw', 20)];
 const previous = [site('empty.tw', 30), site('partial.tw', 15), site('ready.tw', 25)];

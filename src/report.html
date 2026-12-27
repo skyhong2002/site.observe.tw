@@ -140,7 +140,7 @@ const tagHref = (topic) => {
   if (state.source) q.set('source', state.source);
   return '#' + esc(q.toString());
 };
-const topicsOf = (s) => s.topics || [];
+const topicsOf = (s, month = state.to) => s.topicsByMonth?.[month] ?? s.topics ?? [];
 const siteHref = (domain) => `/site/${encodeURIComponent(domain)}/`;
 /** The site's icon (/icon/, cached on the server), or the first letter of its name where it has none; hovering it opens the site card (SITE_CARD_SCRIPT). */
 const favicon = (domain, name) =>
@@ -708,10 +708,11 @@ function rankingRow(r, cal) {
   const tr = document.createElement('tr');
   tr.dataset.site = r.domain;
   if (r.domain === state.hl) tr.className = 'hl';
+  const tags = r.topics.toSorted((a, b) => Number(state.active.includes(b)) - Number(state.active.includes(a)));
   const cells = {
     rank: r.rank ?? '—',
     name: `<span class="site-identity stacked">${favicon(r.domain, r.name)}<span class="site-lines"><a class="site-name" href="${siteHref(r.domain)}" title="${esc(r.name)} · ${esc(r.displayDomain)}">${esc(r.name)}</a>${r.name !== r.displayDomain || r.origin === 1 ? '<span class="site-sub">' : ''}${r.name !== r.displayDomain ? `<span class="site-domain table-lead-extra" title="${esc(r.displayDomain)}">${esc(r.displayDomain)}</span>` : ''}${r.origin === 1 ? '<span class="tag table-lead-extra" title="此月使用試算表數字">表</span>' : ''}${r.name !== r.displayDomain || r.origin === 1 ? '</span>' : ''}</span></span>`,
-    topics: `<span class="tags" title="${esc(r.topics.join('、'))}">${r.topics.map((t, i) => `<a class="tag${i > 2 ? ' over' : ''}" href="${tagHref(t)}">${esc(t)}</a>`).join('')}${r.topics.length > 3 ? `<span class="tag-rest">+${r.topics.length - 3}</span>` : ''}</span>`,
+    topics: `<span class="tags">${tags.map((t) => `<a class="tag" href="${tagHref(t)}">${esc(t)}</a>`).join('')}</span>`,
     twVisits: twCell(r),
     visits: millions(r.visits),
     change: `<span class="trend-cell"><span class="spark-cell" title="近一年台灣造訪走勢，各站刻度不同；空心點是比較月份"></span>${deltaHtml(r.change)}</span>`,
@@ -799,9 +800,13 @@ function section(label, topic, rows) {
 const topicRankCache = new Map();
 function topicRanks(topic, month) {
   const key = `${state.source}|${topic}|${month}`;
+  if (state.data.topicRanks) return new Map(Object.entries(state.data.topicRanks[month] ?? {}));
   if (!topicRankCache.has(key)) {
     const list = Object.entries(state.data.sites)
-      .filter(([, s]) => inSource(s) && topicsOf(s).includes(topic) && s.m[month]?.[V] != null)
+      .filter(([, s]) => {
+        const tags = topicsOf(s, month);
+        return inSource(s) && tags.includes(topic) && !tags.some(t => state.exclude.includes(t)) && s.m[month]?.[V] != null;
+      })
       .sort(([, a], [, b]) => byTaiwan({ tw: twVisits(a.m[month]), visits: a.m[month][V] }, { tw: twVisits(b.m[month]), visits: b.m[month][V] }));
     topicRankCache.set(key, new Map(list.map(([d], i) => [d, i + 1])));
   }

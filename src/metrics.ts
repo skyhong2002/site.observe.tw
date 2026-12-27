@@ -280,7 +280,7 @@ export async function monthView(pool: Pool, month: string, purpose: 'report' | '
 }
 
 /** Larger 台灣造訪量 first; sites without a Taiwan share follow, among themselves by plain visits. */
-const byTaiwanVisits = (a: { tw: number | null; visits: number | null }, b: { tw: number | null; visits: number | null }) =>
+export const byTaiwanVisits = (a: { tw: number | null; visits: number | null }, b: { tw: number | null; visits: number | null }) =>
   a.tw !== null && b.tw !== null && a.tw !== b.tw
     ? b.tw - a.tw
     : (a.tw === null) !== (b.tw === null)

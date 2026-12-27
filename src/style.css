@@ -1289,7 +1289,7 @@ button.site-name {
   height: 100%;
   background: var(--series-1);
 }
-/* Tags stay on the row's one line. Table cells scroll independently. */
+/* Compact outside tables. Table cells wrap so every matching tag remains visible. */
 .tags {
   display: inline-flex;
   gap: 4px;
@@ -1360,23 +1360,14 @@ a.logo-chip:hover {
   line-height: 20px;
 }
 td .tags {
-  max-width: none;
+  flex-wrap: wrap;
   align-items: center;
+  overflow: visible;
 }
-.tag-rest {
-  padding: 0 4px;
-  color: var(--muted);
-  font-size: 12px;
-}
-@media (min-width: 641px) {
-  .tag.over {
-    display: none;
-  }
-}
-@media (max-width: 640px) {
-  .stack .tag-rest {
-    display: none;
-  }
+td .tags .tag {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .radar {
   color: var(--ink-2);
