@@ -433,7 +433,9 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           .evaluateAll((nodes) => nodes.map((n) => n.textContent));
       await page.locator('#manage-topic').selectOption('新聞');
       expect(await order()).toEqual(['新聞', '旅遊']);
-      await page.locator('#manage-topic').selectOption('');
+      await page.locator('#manage-search').fill('no-matching-domain');
+      await page.locator('#manage-reset').click();
+      expect(await page.locator('#manage-topic').inputValue()).toBe('');
       expect(await order()).toEqual(['旅遊', '新聞']);
       await page.locator('.site-select').first().check();
       const search = page.locator('#manage-search');

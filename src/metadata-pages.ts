@@ -423,7 +423,7 @@ ${tagInput('add', '要加上的標籤', draft?.add ?? '', '加到每個選取的
  };
  const search = document.getElementById('manage-search'), topic = document.getElementById('manage-topic');
  const filter = () => { let count = 0; rows.forEach(r => { const out = !window.displayDomainText(r.dataset.name + ' ' + r.dataset.domain).toLowerCase().includes(window.displayDomainText(search.value.trim()).toLowerCase()) || (topic.value && !JSON.parse(r.dataset.topics).includes(topic.value)); r.toggleAttribute('data-out', !!out); if (!out) count++; }); document.getElementById('manage-empty').hidden = count > 0;document.getElementById('select-visible').disabled = !count; document.getElementById('manage-count').textContent = count + ' 個網站'; rows[0]?.closest('table').dispatchEvent(new Event('traffic:rows')); };
- document.getElementById('manage-reset')?.addEventListener('click',event=>{event.preventDefault();search.value='';topic.value='';filter();search.focus();});
+ document.getElementById('manage-reset')?.addEventListener('click',event=>{event.preventDefault();search.value='';topic.value='';topic.dispatchEvent(new Event('change'));search.focus();});
  search.addEventListener('input', event => { if (!event.isComposing) filter(); }); search.addEventListener('compositionend', filter); topic.addEventListener('change', () => {
    for (const row of rows) {
      const tags = row.querySelector('.tags');
