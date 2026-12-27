@@ -108,6 +108,8 @@ it('keeps labels and previous volumes for sites with no current data and all tag
   const sort = new URL($('th a').last().attr('href')!, 'https://site.observe.tw');
   expect(sort.searchParams.get('topic')).toBe('電商');
   expect(sort.searchParams.get('source')).toBe('none');
+  const report = load(collectionReportPage(collection, ['202610', '202609'], '202609', data, { topic: '電商,新聞' }));
+  expect(report('a[href^="/#to="]').attr('href')).toContain('topicMode=and');
 });
 it('includes partially filled report rows, treats zero AI as known and preserves source/search filters', () => {
   const $ = load(

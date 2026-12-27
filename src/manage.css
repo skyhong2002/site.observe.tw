@@ -524,24 +524,6 @@
 .manage-filter .domain-search button {
   background: var(--surface);
 }
-#collection-entries th:nth-child(2) {
-  width: 15%;
-}
-#collection-entries th:nth-child(3) {
-  width: 9%;
-}
-#collection-entries th:nth-child(4) {
-  width: 10%;
-}
-#collection-entries th:nth-child(5) {
-  width: 10%;
-}
-#collection-entries th:nth-child(6) {
-  width: 12%;
-}
-#collection-entries th:nth-child(7) {
-  width: 7%;
-}
 #collection-entries td {
   vertical-align: middle;
 }
@@ -1693,21 +1675,6 @@
   white-space: normal;
 }
 @media (min-width: 641px) {
-  #collection-entries:has(.collection-actions) th:first-child {
-    width: 14%;
-  }
-  #collection-entries:has(.collection-actions) th:nth-child(2) {
-    width: 19%;
-  }
-  #collection-entries:has(.collection-actions) th:last-child {
-    width: 13%;
-  }
-  #collection-entries:not(:has(.collection-actions)) {
-    min-width: 950px;
-  }
-  #collection-entries:not(:has(.collection-actions)) th:nth-child(2) {
-    width: 23%;
-  }
   .report-collection-table .tags a.tag:not(.over) {
     display: inline-flex;
     align-items: center;
@@ -2516,37 +2483,34 @@ main:has(#manage-empty:not([hidden])) :is(.list-line:has(#manage-count), .table-
   color: var(--muted);
 }
 @media (min-width: 641px) {
-  #collection-entries.collection-table th:nth-child(n) {
-    width: auto;
+  #collection-entries th:first-child {
+    width: 12%;
   }
-  #collection-entries.collection-table th:first-child {
-    width: 13%;
-  }
-  #collection-entries.collection-table th:nth-child(2) {
+  #collection-entries th:nth-child(2) {
     width: 19%;
   }
-  #collection-entries.collection-table th:nth-child(3),
-  #collection-entries.collection-table th:nth-child(4) {
-    width: 8%;
+  #collection-entries th:nth-child(3),
+  #collection-entries th:nth-child(4) {
+    width: 7%;
     text-align: right;
   }
-  #collection-entries.collection-table th:nth-child(5) {
-    width: 8%;
+  #collection-entries th:nth-child(5) {
+    width: 7%;
   }
-  #collection-entries.collection-table:not(:has(.collection-actions)) th:nth-child(5) {
+  #collection-entries:not(:has(.collection-actions)) th:nth-child(5) {
     width: 13%;
   }
-  #collection-entries.collection-table th:nth-child(6) {
-    width: 8%;
+  #collection-entries th:nth-child(6) {
+    width: 8.5%;
   }
-  #collection-entries.collection-table th:nth-child(7) {
-    width: 10%;
+  #collection-entries th:nth-child(7) {
+    width: 9%;
   }
-  #collection-entries.collection-table th:nth-child(10) {
-    width: 6%;
+  #collection-entries th:nth-child(10) {
+    width: 5%;
   }
-  #collection-entries.collection-table th:nth-child(11) {
-    width: 12%;
+  #collection-entries th:nth-child(11) {
+    width: 11%;
   }
   #collection-entries.collection-table :is(th, td) {
     padding-inline: 5px;

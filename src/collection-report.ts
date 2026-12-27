@@ -331,6 +331,7 @@ export function collectionReportPage(
   const reportHash = new URLSearchParams({
     to: month,
     from,
+    ...(wanted.length > 1 ? { topicMode: 'and' } : {}),
     topic: wanted.join(','),
     exclude: excluded.join(','),
     source: watchSource,

@@ -960,33 +960,6 @@ th.l {
   font-size: 13px;
   line-height: 22px;
 }
-.collection-table th:nth-child(1) {
-  width: 17%;
-}
-.collection-table th:nth-child(2) {
-  width: 8%;
-}
-.collection-table th:nth-child(3) {
-  width: 10%;
-}
-.collection-table th:nth-child(4) {
-  width: 11%;
-}
-.collection-table th:nth-child(5) {
-  width: 15%;
-}
-.collection-table th:nth-child(6) {
-  width: 15%;
-}
-.collection-table th:nth-child(7) {
-  width: 7%;
-}
-.collection-table th:nth-child(8) {
-  width: 10%;
-}
-.collection-table th:nth-child(9) {
-  width: 7%;
-}
 .collection-table td {
   vertical-align: top;
   padding: 6px 8px;

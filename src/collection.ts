@@ -95,13 +95,7 @@ export async function collectionMonths(pool: Pool, config: RunConfig, now = new 
     .reverse();
 }
 
-export async function loadCollection(
-  pool: Pool,
-  config: RunConfig,
-  month = collectionMonth(config),
-  now = new Date(),
-  readMonth = (m: string) => monthView(pool, m),
-) {
+export async function loadCollection(pool: Pool, config: RunConfig, month = collectionMonth(config), now = new Date()) {
   const currentMonth = collectionMonth(config, now);
   const [canary] = config.queueOptimization
     ? await rows<{ rolled_back_at: Date | null; expires_at: Date }>(
@@ -147,7 +141,7 @@ export async function loadCollection(
         [month],
       ),
       rows<{ domain: string; next_attempt_at: Date | null }>(pool, 'SELECT domain, next_attempt_at FROM fetch_state'),
-      readMonth(shiftMonth(month, -1)),
+      monthView(pool, shiftMonth(month, -1), 'collection'),
       rows<{ domain: string; month: string }>(pool, 'SELECT domain, MAX(month) AS month FROM traffic_profiles GROUP BY domain'),
       rows<{ n: number }>(pool, 'SELECT COUNT(*) AS n FROM sends WHERE target_month = ?', [month]),
       rows<{ domain: string; at: Date; outcome: string; http_status: number | null }>(

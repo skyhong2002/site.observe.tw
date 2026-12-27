@@ -123,7 +123,7 @@ interface SheetRow {
   taiwan_share: number | null;
 }
 
-export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]> {
+export async function monthView(pool: Pool, month: string, purpose: 'report' | 'collection' = 'report'): Promise<SiteMonth[]> {
   const prev = shiftMonth(month, -1);
   const [months, profiles, sheet, metadata, manualRows, crowd, adjusted, community, overrides] = await Promise.all([
     rows<{ domain: string; month: string; visits: number }>(
@@ -151,7 +151,8 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
       [month],
     ),
     loadCommunity(pool, [month, prev]),
-    loadTaiwanOverrides(pool, { month }),
+    // A reporting correction must not reclassify a domain or reprioritize the next collection.
+    purpose === 'report' ? loadTaiwanOverrides(pool, { month }) : [],
   ]);
   const overridden = new Map(overrides.map((o) => [o.domain, o.share]));
   const communityRows = new Map(community.map((r) => [`${r.domain} ${r.targetMonth}`, r]));

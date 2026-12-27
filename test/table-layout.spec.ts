@@ -202,6 +202,13 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await page.locator('#collection-entries tbody tr:visible').count()).toBe(100);
       expect(await page.locator('.table-more:visible').count()).toBe(0);
       expect(await page.locator('#collection-entries th button').count()).toBe(0);
+      expect(
+        await page
+          .locator('#collection-entries th a')
+          .evaluateAll((links) =>
+            links.every((a) => a.getBoundingClientRect().right <= a.closest('th')!.getBoundingClientRect().right + 1),
+          ),
+      ).toBe(true);
       expect(await page.locator('#collection-entries .favicon').count()).toBe(100);
       expect(await page.locator('th[aria-sort=descending]').innerText()).toContain('最新更新');
       expect(await page.locator('#collection-entries').evaluate((t) => t.scrollWidth <= t.parentElement!.clientWidth)).toBe(true);

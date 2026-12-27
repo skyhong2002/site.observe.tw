@@ -1314,9 +1314,9 @@ export function buildApp(
     const shortReport = request.query.view === 'report' || (request.query.source === 'none' && request.query.view !== 'collection');
     const from =
       shortReport && validCollectionMonth(request.query.from) && request.query.from < month ? request.query.from : shiftMonth(month, -1);
-    // Both views use the ranking cache, including the prior month used for collection priority.
+    // The report uses the ranking cache. Collection priority uses the original source figures.
     const [collection, months, editor, collectors, current, previous, metadata] = await Promise.all([
-      loadCollection(pool, config, month, new Date(), view),
+      loadCollection(pool, config, month),
       collectionMonths(pool, config),
       editors.currentEditor(request),
       distributedStatus(pool, config),
