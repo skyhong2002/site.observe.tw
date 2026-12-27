@@ -2,10 +2,12 @@ import { createHash } from 'node:crypto';
 import { createReadStream, readFileSync } from 'node:fs';
 import type { FastifyInstance } from 'fastify';
 
+const panel = new URL('./extension-panel.js', import.meta.url);
 const parser = new URL('./manual-ocr-parser.js', import.meta.url);
 const importer = new URL('./manual-ocr-importer.js', import.meta.url);
 const stylesheet = new URL('./manual-ocr.css', import.meta.url);
 const version = createHash('sha256')
+  .update(readFileSync(panel))
   .update(readFileSync(parser))
   .update(readFileSync(importer))
   .update(readFileSync(stylesheet))
@@ -20,6 +22,7 @@ export const OCR_STYLE = `${OCR_BASE}/review.css`;
 export function registerManualOcr(app: FastifyInstance) {
   const assets = new Map<string, { url: URL; type: string }>([
     ['review.css', { url: stylesheet, type: 'text/css; charset=utf-8' }],
+    ['extension-panel.js', { url: panel, type: 'text/javascript; charset=utf-8' }],
     ['parser.js', { url: parser, type: 'text/javascript; charset=utf-8' }],
     ['importer.js', { url: importer, type: 'text/javascript; charset=utf-8' }],
     ['tesseract.min.js', { url: new URL('../node_modules/tesseract.js/dist/tesseract.min.js', import.meta.url), type: 'text/javascript' }],

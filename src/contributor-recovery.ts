@@ -84,7 +84,7 @@ export async function recoverContributorRefusals(pool: Pool, config: RunConfig, 
           : config;
       if (scoped.collectorNode && (!panel || [401, 403, 429].includes(reply.status)))
         await recordCollectorRefusal(pool, scoped, job.domain, error, now, panel ? job.send_id : undefined);
-      const adaptive = config.adaptiveBackoff ? await refuseProvider(pool, scoped, error, now) : null;
+      const adaptive = config.adaptiveBackoff ? await refuseProvider(pool, scoped, error, now, job.send_id) : null;
       const until =
         adaptive?.until ??
         error.retryAt ??

@@ -4,6 +4,8 @@ const normalizeDomain = (name) => name.toLowerCase().replace(/^www\./, '');
 export function parseExtensionPanel(text, expectedDomain, expectedMonth) {
   const panel = parseDisplayedPanel(text, expectedDomain);
   if (panel.month !== expectedMonth) throw Error('面板月份為 ' + panel.month + '，請確認目標月份。');
+  // Manual entry requires a unit below 1,000, even for explicit whole counts.
+  if (panel.payload.visits < 1000 && /^\d+$/.test(panel.fields.visits)) panel.fields.visits = panel.payload.visits / 1000 + 'K';
   return panel;
 }
 

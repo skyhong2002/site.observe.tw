@@ -1957,6 +1957,11 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     .filter((at): at is string => !!at)
     .sort()[0];
   const paused = policy.reason === 'disabled';
+  const restarting = active.filter((p) => p.schedule.automaticRestart);
+  const repeated403 = distributed
+    ? restarting.length > 0 && restarting.every((p) => (p.policy.recovery?.consecutive403 ?? 0) > 1)
+    : !paused && (recovery?.consecutive403 ?? 0) > 1;
+  const core = collection?.priorities.find((p) => p.priority === 2);
   const refused = policy.reason === 'provider-cooldown' && recovery?.source !== 'local-recovery';
   const noSites = !status.watched && !collection?.total;
   const offline = enabled.length > 0 && online.length === 0;
@@ -1965,21 +1970,27 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
   const nextTimeNote = next ? `下次最早可在 ${time(next)} 再試。` : '下次收集時間未定。';
   const pauseReason = paused
     ? '已停用自動收集。重新啟用前不會更新。'
-    : refused
-      ? `Similarweb 拒絕請求，收集暫停。${nextTimeNote}`
-      : needsReview || offline
-        ? '目前無法自動收集，等待管理員檢查。下次收集時間未定。'
-        : policy.reason === 'weekly-limit'
-          ? `本週收集額度已用完。${nextTimeNote}`
-          : policy.reason === 'waiting-for-month'
-            ? `仍在等候新月份資料。${nextTimeNote}`
-            : isRecovery
-              ? '正逐步恢復收集。'
-              : '';
+    : repeated403
+      ? `持續拒絕 · HTTP 403。拒絕原因未確認。${policy.reason === 'recovery-probe-limit' ? '本站近 24 小時的重試名額已用完。' : ''}${nextTimeNote}實際恢復時間未知。${
+          core && core.total > core.complete
+            ? `<a href="${collectionHref}&amp;state=missing&amp;priority=2">查看可補登的 ${core.total - core.complete} 個核心網站</a>`
+            : ''
+        }`
+      : refused
+        ? `Similarweb 拒絕請求，收集暫停。${nextTimeNote}`
+        : needsReview || offline
+          ? '目前無法自動收集，等待管理員檢查。下次收集時間未定。'
+          : policy.reason === 'weekly-limit'
+            ? `本週收集額度已用完。${nextTimeNote}`
+            : policy.reason === 'waiting-for-month'
+              ? `仍在等候新月份資料。${nextTimeNote}`
+              : isRecovery
+                ? '正逐步恢復收集。'
+                : '';
   const latest = policy.latestMonth ? `流量更新至 ${monthLabel(policy.latestMonth)}` : '還沒有流量資料';
   const hero = `<section class="status-current" aria-labelledby="sw-heading">
     <h2 id="sw-heading">${latest}</h2>
-    ${pauseReason && (!noSites || paused || refused) ? `<p class="attention">${pauseReason}</p>` : ''}
+    ${pauseReason && (!noSites || paused || refused || repeated403) ? `<p class="attention">${pauseReason}</p>` : ''}
     ${noSites ? '<p>尚未追蹤網站。<a href="/watch/">查看追蹤名單</a></p>' : ''}
     <dl class="status-fresh">${(
       [
@@ -1996,7 +2007,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
   const estimate = () => {
     if (!remaining) return '已全部完成';
     if (remaining === collection?.manualNeeded) return '剩餘網站均需人工補登';
-    if (refused || paused || needsReview || offline) return '自動收集暫停，無法估算完成時間';
+    if (refused || repeated403 || paused || needsReview || offline) return '自動收集暫停，無法估算完成時間';
     if (policy.reason === 'waiting-for-month') return '尚未取得新月份資料，無法估算完成時間';
     const eta = status.throughput?.conditionalCompletionAt;
     if (!eta) return '近 24 小時未存到目標月份資料，無法估算完成時間';
@@ -2075,6 +2086,17 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
           }
         | null
         | undefined;
+      const forbidden = p?.recovery?.consecutive403 ?? 0;
+      const cooldownNote =
+        forbidden > 1
+          ? `連續 ${forbidden} 次 HTTP 403 · 延長重試間隔`
+          : p?.recovery?.phase === 'recovering'
+            ? '恢復觀察中'
+            : '拒絕後冷卻 · 到時自動恢復驗證';
+      const probeNote =
+        p?.reason === 'recovery-probe-limit' && p.recovery
+          ? `${forbidden > 1 ? '連續 ' + forbidden + ' 次 HTTP 403 · ' : ''}24 小時重試 ${p.recovery.used} / ${p.recovery.limit}`
+          : null;
       const detailId = 'node-detail-' + index;
       const outcome =
         last?.outcome === 'ok'
@@ -2090,7 +2112,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
                   : '錯誤';
       return `<tbody data-node-group="${html(node.id)}"><tr class="status-node ns-row" data-node="${html(node.id)}"><th scope="row" class="ns-node"><span class="ns-name"><i class="ns-dot${node.online && node.schedulingEnabled ? ' online' : ''}" aria-hidden="true"></i>${node.id === 'local' ? '本機 local' : html(node.id)}</span><small class="ns-small">${node.online ? '在線' : '離線'}${node.schedulingEnabled ? '' : ' · 未啟用'}</small></th>
     <td><span class="ns-number">${hourly} 次 / 小時</span><small class="ns-small">至少間隔 ${Math.floor(interval / 60)} 分 ${interval % 60} 秒</small></td>
-    <td><span class="${s?.reviewRequired ? 'ns-warning' : 'ns-number'}">${start}</span><small class="ns-small">${pending ? '任務執行中' : !node.schedulingEnabled ? '暫不安排收集' : !node.online ? '最近回報 ' + time(node.lastSeenAt) : s?.automaticRestart ? (p?.reason === 'provider-cooldown' ? '拒絕後冷卻 · 到時自動恢復驗證' : p?.reason === 'request-spacing' ? '正常間隔 · 自動排程' : '最早允許，自動依此節點排程') : s?.notBeforeAt ? '最早等待至 ' + nodeTime(s.notBeforeAt) : '重新開始時間待確認'}</small></td>
+    <td><span class="${s?.reviewRequired ? 'ns-warning' : 'ns-number'}">${start}</span><small class="ns-small">${pending ? '任務執行中' : !node.schedulingEnabled ? '暫不安排收集' : !node.online ? '最近回報 ' + time(node.lastSeenAt) : s?.automaticRestart ? (probeNote ?? (p?.reason === 'provider-cooldown' ? cooldownNote : p?.reason === 'request-spacing' ? '正常間隔 · 自動排程' : '最早允許，自動依此節點排程')) : s?.notBeforeAt ? '最早等待至 ' + nodeTime(s.notBeforeAt) : '重新開始時間待確認'}</small></td>
     <td class="ns-domain">${nextDomain ? '<a href="/site/' + html(nextDomain) + '/">' + html(nextDomain) + '</a>' : '<span class="ns-muted">等待派工</span>'}<small class="ns-small">${pending ? '已預留任務' : nextDomain ? '預計抓取' : '目前無可預估網域'}</small></td>
     <td class="num ns-total">${node.last24h.successfulRequests}</td><td class="ns-more"><button class="ns-expand" type="button" aria-label="${html(node.id)} 詳細資訊" aria-controls="${detailId}" aria-expanded="false">＋</button></td></tr>
     <tr id="${detailId}" class="ns-detail" hidden><td colspan="6"><div class="ns-detail-grid"><div>最近實際任務<b>${last ? '<a href="/site/' + html(last.domain) + '/">' + html(last.domain) + '</a>' : '尚無任務'}</b>${last ? time(last.requestedAt) + ' · ' + outcome + (last.httpStatus === null ? '' : ' · HTTP ' + last.httpStatus) : ''}<br>最近回報 ${time(node.lastSeenAt)}</div>
@@ -2189,7 +2211,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     <p>${distributed ? '各節點分別安排收集時間。' : policyMessage}</p>${priorities ? `<div class="status-priorities">${priorities}</div>` : ''}
     <h3>本機限速</h3><p>${distributed ? '各節點的頻率、使用量與退避分別計算；明確共用範圍的限制仍適用。以下是相容摘要：' : '全站共用'}每小時 ${policy.hourly.limit} 筆，至少間隔 ${policy.minIntervalSeconds} 秒；目前計入 ${policy.hourly.used} 筆。本週已計入 ${policy.weekly.used} 筆${policy.weekly.limit === null ? '，伺服器週額度未確認' : `，本機每週上限 ${policy.weekly.limit} 筆`}。近 24 小時共 ${requests24} 筆請求／預留紀錄。</p>
     <p>最新流量：${policy.latestMonth ? monthLabel(policy.latestMonth) : '尚無資料'}；最新組成：${policy.latestProfileMonth ? monthLabel(policy.latestProfileMonth) : '尚無資料'}。${policy.waitingForMonth ? `新網域先抓目前可用的月份；新月份依既有 ${policy.probeIntervalHours} 小時探查間隔確認。` : ''}追蹤 ${status.watched} 個網域，${status.due} 個到期；逐站安排見<a href="${collectionHref}">月份收集</a>。</p>
-    ${recovery ? `<h3>恢復探查</h3><p>狀態 ${html(recovery.phase)} · 連續有效回應 ${recovery.successes} / ${recovery.requiredSuccesses} · 連續拒絕 ${recovery.refusals} 次。滾動 24 小時已用 ${recovery.used} / ${recovery.limit} 次，恢復觀察至少間隔 ${recovery.intervalMinutes} 分鐘。${recovery.budgetResumesAt ? `探查名額最早恢復：${tw(recovery.budgetResumesAt)}。` : ''}${recovery.providerRetryAt ? `上游 Retry-After：${tw(recovery.providerRetryAt)}。` : ''}</p>` : ''}
+    ${recovery ? `<h3>恢復探查</h3><p>狀態 ${html(recovery.phase)} · 連續有效回應 ${recovery.successes} / ${recovery.requiredSuccesses} · 連續 HTTP 403 ${recovery.consecutive403} 次 · 本輪額度拒絕 ${recovery.refusals} 次。滾動 24 小時已用 ${recovery.used} / ${recovery.limit} 次，恢復觀察至少間隔 ${recovery.intervalMinutes} 分鐘。${recovery.budgetResumesAt ? `探查名額最早恢復：${tw(recovery.budgetResumesAt)}。` : ''}${recovery.providerRetryAt ? `上游 Retry-After：${tw(recovery.providerRetryAt)}。` : ''}</p>` : ''}
     <h3>最近排程紀錄</h3>${table('<th class="l">時間 ↓</th><th class="l">活動</th><th class="num">請求／預留</th><th class="num">成功 / 錯誤</th><th class="l">備註</th>', runs, emptyState('尚無排程紀錄', '本站尚未記錄任何收集排程的執行結果。', '<a class="button" href="/watch/">查看追蹤名單</a>'), 5, '', { sortable: false, pin: false, className: 'status-table' })}
   </div></details>`;
   return layout(

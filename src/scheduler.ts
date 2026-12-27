@@ -627,7 +627,7 @@ export async function runOnce(
               JSON.stringify({
                 ...error.responseMeta,
                 retrySource: adaptive?.source ?? (error.retryAt ? 'provider' : 'local-policy'),
-                refusalStreak: adaptive?.refusals ?? null,
+                refusalStreak: status === 403 ? (adaptive?.forbidden ?? null) : (adaptive?.refusals ?? null),
               }),
               send.insertId,
             ],
@@ -673,10 +673,16 @@ export async function runOnce(
       consecutive = 0;
       const summary = fetchSummary(data, domain);
       let collectionOutcome = 'no-data';
+      let recovered = false;
       try {
         const traffic = parseDomainTraffic(data, domain, at);
         const beforeCoverage = candidates.find((c) => c.domain === domain)?.collection;
-        await save(pool, [traffic]);
+        const saved = await save(pool, [traffic]);
+        // Contributors omit months with no estimate. The local store keeps
+        // explicit zeros for history, but neither case is a successful probe.
+        if (!saved.months || !traffic.monthly.some((m) => Math.round(m.visits) > 0))
+          throw Error('Similarweb provided no usable visit estimates');
+        const targetMonthSaved = traffic.monthly.some((m) => m.month === requestMonth && Math.round(m.visits) > 0);
         const afterCoverage = config.collectionEnabled
           ? (await loadCollection(pool, config, requestMonth, at)).entries.find((e) => e.domain === domain)
           : undefined;
@@ -686,7 +692,7 @@ export async function runOnce(
           [
             'ok',
             JSON.stringify({
-              targetMonthSaved: traffic.monthly.some((m) => m.month === requestMonth && m.visits > 0),
+              targetMonthSaved,
               targetFieldsAdded:
                 beforeCoverage && afterCoverage ? beforeCoverage.missing.filter((f) => afterCoverage.fields[f]).length : null,
               targetVisitsAdded: beforeCoverage && afterCoverage ? !beforeCoverage.fields.visits && afterCoverage.fields.visits : null,
@@ -713,6 +719,9 @@ export async function runOnce(
           last_error: null,
           result: JSON.stringify(summary),
         });
+        // A saved historical month remains useful. Once the target is published,
+        // an old-only answer cannot verify that target collection has recovered.
+        recovered = current.waitingForMonth || traffic.monthly.some((m) => m.month === current.targetMonth && Math.round(m.visits) > 0);
         tally.ok++;
         collectionOutcome = traffic.monthly.every((m) => m.month < requestMonth) ? 'old-month' : 'response';
       } catch (error) {
@@ -722,7 +731,7 @@ export async function runOnce(
         await recordFailure(pool, domain, at, (error instanceof Error ? error.message : String(error)).slice(0, 255));
         tally.failed++;
       }
-      if (current.recovery) await finishRecovery(pool, config, at, collectionOutcome !== 'no-data');
+      if (current.recovery) await finishRecovery(pool, config, at, recovered);
       if (config.collectionEnabled) await recordCollectionAttempt(pool, requestMonth, domain, at, collectionOutcome);
     }
     if (config.collectorNode) {

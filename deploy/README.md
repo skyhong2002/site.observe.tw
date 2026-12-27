@@ -51,3 +51,22 @@ seconds. Liveness stays independent of the database.
 
 These helpers never activate a release unless `--activate` is passed. Neither
 helper changes systemd EnvironmentFile, provider rate limits, or database data.
+
+## Check a release without activating it
+
+Run from the repository root. Pass the expected Git commit and the actual
+process directories. Use separate checks if the two services target different
+versions. For older installations substitute the unit names described above.
+
+```sh
+web=$(systemctl --user show site-observe-web -p MainPID --value)
+worker=$(systemctl --user show site-observe-worker -p MainPID --value)
+node tools/check-release.ts origin/main "/proc/$web/cwd" "/proc/$worker/cwd"
+```
+
+A nonzero exit signals a mismatch or an incomplete check. A local merge can
+contain important changes. Read each process directory's `.release-revision`,
+verify against that commit, then inspect `git diff --stat origin/main <commit>`
+before preparing a replacement. Compare the web marker with `/healthz` as well.
+The check covers the marker and tracked files in `src`, `assets`, `tools/xvfb-panel.ts`, and the two
+package manifests. It ignores additional files, dependencies, settings and data.

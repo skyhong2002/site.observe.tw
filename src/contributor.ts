@@ -1,69 +1,34 @@
-import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import {
+  CONTRIBUTOR_SCHEMA,
+  type ContributorData,
+  type ContributorPayload,
+  contributorFields,
+  createContributorPayload,
+  isPanel,
+  observationHash,
+  PANEL_VERSION,
+} from './contributor-payload.ts';
 import { type Pool, rows } from './db.ts';
 import { type DomainTraffic, publicDomain, type TrafficChannel, type TrafficProfile, trafficChannels } from './similarweb.ts';
 
-export const CONTRIBUTOR_SCHEMA = 1;
+export {
+  CONTRIBUTOR_SCHEMA,
+  type ContributorData,
+  type ContributorPayload,
+  contributorFields,
+  contributorHash,
+  createContributorPayload,
+  isPanel,
+  PANEL_VERSION,
+} from './contributor-payload.ts';
+
 const NODE = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const MONTH = /^20\d{2}(0[1-9]|1[0-2])$/;
-export interface ContributorData {
-  /** Absolute visits, not millions. Unknown profile fields are omitted. */
-  visits?: number;
-  channels?: Partial<Record<TrafficChannel, number>>;
-  countries?: Array<{ code: string; share: number }>;
-  bounceRate?: number;
-  pagesPerVisit?: number;
-  timeOnSite?: number;
-}
-export interface ContributorPayload {
-  domain: string;
-  targetMonth: string;
-  fetchedAt: string;
-  sourceNode: string;
-  sourceVersion: string;
-  schemaVersion: number;
-  responseStatus: number;
-  fields: string[];
-  payloadHash: string;
-  payload: ContributorData;
-}
 export type ContributorError = { ok: false; error: string; field?: string };
 export type ContributorAccepted = { ok: true; payload: ContributorPayload; idempotencyKey: string };
-const canonical = (value: unknown): unknown =>
-  Array.isArray(value)
-    ? value.map(canonical)
-    : value && typeof value === 'object'
-      ? Object.fromEntries(
-          Object.entries(value)
-            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-            .map(([key, item]) => [key, canonical(item)]),
-        )
-      : value;
-export const contributorHash = (payload: unknown) =>
-  createHash('sha256')
-    .update(JSON.stringify(canonical(payload)))
-    .digest('hex');
-export const contributorFields = (p: ContributorData) =>
-  Object.entries(p)
-    .flatMap(([key, value]) =>
-      key === 'channels'
-        ? Object.keys(value ?? {}).map((c) => `channels.${c}`)
-        : value === undefined || (key === 'countries' && Array.isArray(value) && !value.length)
-          ? []
-          : [key],
-    )
-    .sort();
 export const communityEnabled = () => process.env.SITE_COMMUNITY_ENABLED === '1';
 
-export function createContributorPayload(
-  input: Omit<ContributorPayload, 'payloadHash' | 'schemaVersion' | 'fields'> & { fields?: string[] },
-): ContributorPayload {
-  return {
-    ...input,
-    schemaVersion: CONTRIBUTOR_SCHEMA,
-    fields: contributorFields(input.payload),
-    payloadHash: contributorHash(input.payload),
-  };
-}
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const finite = (v: unknown, max = Number.MAX_SAFE_INTEGER) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max;
 
@@ -106,7 +71,12 @@ export function validateContributorPayload(raw: unknown, expectedNode?: string, 
   if (expectedNode && raw.sourceNode !== expectedNode) return error('sourceNode', 'source_node_mismatch');
   if (typeof raw.sourceVersion !== 'string' || !/^[a-zA-Z0-9._+-]{1,64}$/.test(raw.sourceVersion)) return error('sourceVersion');
   if (raw.schemaVersion !== CONTRIBUTOR_SCHEMA) return error('schemaVersion', 'unsupported_schema');
-  if (!Number.isInteger(raw.responseStatus) || !finite(raw.responseStatus, 599) || Number(raw.responseStatus) < 100)
+  const panel = raw.sourceVersion === PANEL_VERSION;
+  if (
+    panel
+      ? raw.responseStatus !== 0
+      : !Number.isInteger(raw.responseStatus) || !finite(raw.responseStatus, 599) || Number(raw.responseStatus) < 100
+  )
     return error('responseStatus');
   if (!record(raw.payload) || Buffer.byteLength(JSON.stringify(raw.payload)) > 256 * 1024) return error('payload');
   const p = raw.payload;
@@ -141,13 +111,23 @@ export function validateContributorPayload(raw: unknown, expectedNode?: string, 
   }
   for (const key of ['bounceRate', 'pagesPerVisit', 'timeOnSite'])
     if (key in p && !finite(p[key], key === 'bounceRate' ? 1 : Number.MAX_SAFE_INTEGER)) return error(key);
-  if (Number(raw.responseStatus) >= 200 && Number(raw.responseStatus) < 300 && !(Number(p.visits) > 0))
-    return error('visits', 'success_requires_visits');
-  if ((Number(raw.responseStatus) < 200 || Number(raw.responseStatus) >= 300) && Object.keys(p).length)
-    return error('payload', 'failure_must_have_empty_payload');
+  if (
+    panel &&
+    (Object.keys(p).length !== 4 ||
+      !finite(p.bounceRate, 1) ||
+      !finite(p.pagesPerVisit) ||
+      p.pagesPerVisit === 0 ||
+      !Number.isSafeInteger(p.timeOnSite) ||
+      !finite(p.timeOnSite, 359999) ||
+      !finite(p.visits, 1e12))
+  )
+    return error('payload', 'invalid_panel');
+  const observation = panel || (Number(raw.responseStatus) >= 200 && Number(raw.responseStatus) < 300);
+  if (observation && !(Number(p.visits) > 0)) return error('visits', 'success_requires_visits');
+  if (!observation && Object.keys(p).length) return error('payload', 'failure_must_have_empty_payload');
   const fields = contributorFields(p as ContributorData);
   if (!Array.isArray(raw.fields) || JSON.stringify([...raw.fields].sort()) !== JSON.stringify(fields)) return error('fields');
-  const hash = contributorHash(p);
+  const hash = observationHash(p, panel);
   if (raw.payloadHash !== hash) return error('payloadHash', 'payload_hash_mismatch');
   const payload: ContributorPayload = {
     domain,
@@ -201,9 +181,10 @@ export interface ContributorObservation extends ContributorPayload {
 export function selectCanonicalContributor<T extends ContributorPayload>(list: T[], trust = contributorTrust()): T | null {
   return (
     [...list]
-      .filter((r) => r.responseStatus >= 200 && r.responseStatus < 300 && (trust[r.sourceNode] ?? 0) > 0)
+      .filter((r) => (isPanel(r) || (r.responseStatus >= 200 && r.responseStatus < 300)) && (trust[r.sourceNode] ?? 0) > 0)
       .sort(
         (a, b) =>
+          Number(isPanel(a)) - Number(isPanel(b)) ||
           (trust[b.sourceNode] ?? 0) - (trust[a.sourceNode] ?? 0) ||
           b.fields.length - a.fields.length ||
           Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt) ||
@@ -288,7 +269,7 @@ export async function saveContributorPayload(pool: Pool, p: ContributorPayload, 
       );
     const choice = selectCanonicalContributor(await contributorObservations(conn, p.domain, p.targetMonth));
     const reason = choice
-      ? `trusted=${contributorTrust()[choice.sourceNode]}; fields=${choice.fields.length}; fetchedAt=${choice.fetchedAt}; tie=node,hash`
+      ? `${isPanel(choice) ? 'manual-panel; ' : ''}trusted=${contributorTrust()[choice.sourceNode]}; fields=${choice.fields.length}; fetchedAt=${choice.fetchedAt}; tie=node,hash`
       : 'no trusted valid observation';
     await conn.query(
       'UPDATE contributor_canonical SET observation_id = ?, reason = ?, updated_at = ? WHERE domain = ? AND target_month = ?',
