@@ -115,7 +115,6 @@ import { techDomainPage, techOverview, techPage, techSection } from './tech-page
 import { checkNow, knownTechDomains, lastTechRun, loadTech, type TechRecord } from './tech-scan.ts';
 import { aggregateTopics } from './topics.ts';
 import { limitedTraffic, limitRows, publicTraffic, trafficAccess, twoDigits, visibleChannel } from './traffic-access.ts';
-import { unitLine } from './units.ts';
 import { moderateWish, startRequest, verifyWatch, watchMessages, watchRequests } from './watch-requests.ts';
 import { watchTagSuggestions } from './watch-tags.ts';
 
@@ -130,7 +129,6 @@ const REPORT = readFileSync(new URL('./report.html', import.meta.url), 'utf8')
   .replace('<!--js-->', JS_FLAG)
   .replace('<!--tabs-->', sectionTabs('report'))
   .replace('<!--method-->', METHOD_LINK)
-  .replace('<!--units-->', unitLine(true))
   .replace('<!--header-->', siteHeader('report'))
   .replace('</body>', `${SITE_CARD_SCRIPT}</body>`)
   .replace(

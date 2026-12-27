@@ -16,7 +16,6 @@ import { taiwanVisits } from './taiwan-estimate.ts';
 import { THEME_SCRIPT, THEME_TOGGLE } from './theme.ts';
 import type { TopicOverview } from './topics.ts';
 import { limitedTraffic, limitRows, trafficNumber, twoDigits, visibleChannel } from './traffic-access.ts';
-import { UNITS_SCRIPT, unitLine } from './units.ts';
 import { verificationText, type WatchRequests } from './watch-requests.ts';
 
 // Server-rendered pages in the report's design (style.css). Every page has the
@@ -398,8 +397,7 @@ export const SITE_CARD_SCRIPT = `<script>
 </script>`;
 
 /** Lets the stylesheet collapse long chip rows only when the script that expands them will run. */
-export const JS_FLAG =
-  "<script>document.documentElement.classList.add('js')</script>" + THEME_SCRIPT + UNITS_SCRIPT + DOMAIN_DISPLAY_SCRIPT;
+export const JS_FLAG = "<script>document.documentElement.classList.add('js')</script>" + THEME_SCRIPT + DOMAIN_DISPLAY_SCRIPT;
 
 export function layout(
   title: string,
@@ -791,7 +789,7 @@ ${shareCols.map((c, i) => (i < 2 ? shareCell(s, c) : shareCell(s, c).replace('<t
       toolbar: month ? filters : '',
     },
     `${month ? `<details class="refine" data-wide-open open><summary>數值與篩選<span>${[{ share: '占比', tw: '台灣次數', count: '全站次數' }[unit], show === 'change' ? '差距' : '當月', source ? html(SOURCE_LABEL[source] ?? source) : '', topic ? `只看 ${html(topic)}` : '', ...exclude.map((t) => `不含 ${html(t)}`)].filter(Boolean).join('・')}</span></summary><div class="toolbar">${views}${sourceSelect}</div><div class="chip-rows">${chips}</div></details>${collected}` : ''}<section class="block"><p class="results-line" data-table-count="ranking" data-total="${list.length}">${total > list.length ? `前 ${list.length} 站，共 ${total} 站` : `${list.length} 個網站`}${sourceNote ? `・${sourceNote}` : ''}</p>
-${list.length ? unitLine(list.some((s) => s.taiwanBasis && s.taiwanBasis !== 'measured')) : ''}${table(
+${table(
   `<th class="rank" aria-sort="ascending" title="名次（依台灣造訪量）">#</th><th class="l">網站</th><th class="l">標籤</th><th class="num" title="台灣造訪 ＝ 全站造訪 × 台灣占比；名次依此排序">台灣造訪</th><th class="num" title="整個網站的造訪，不分國家">全站造訪</th>${sourced ? '<th class="l" title="流量數字不是 Similarweb 自己的時，標出來源">來源</th>' : ''}<th class="num" title="全站造訪與比較月份相比">全站變化</th><th class="num" title="比較月份的名次">${prevHead}</th>${shareCols
     .map((c) => `<th class="num" title="${html(c.title)}">${c.head}${unit === 'share' ? ' %' : ''}${show === 'change' ? ' ±' : ''}</th>`)
     .join('')}`,
@@ -877,7 +875,7 @@ ${
       )
     : ''
 }
-<section class="block"><h2>網站清單</h2><div class="toolbar">${tableSearch('members', '搜尋網站名稱或網域')}</div>${unitLine()}<p class="results-line" data-table-count="members" data-total="${selected.sites}">${selected.sites} 個網站${limitRows(members).length < members.length ? `，公開頁顯示前 ${limitRows(members).length} 個` : ''}・累計造訪量 ${volText(selected.visits) || '—'}</p>${table(
+<section class="block"><h2>網站清單</h2><div class="toolbar">${tableSearch('members', '搜尋網站名稱或網域')}</div><p class="results-line" data-table-count="members" data-total="${selected.sites}">${selected.sites} 個網站${limitRows(members).length < members.length ? `，公開頁顯示前 ${limitRows(members).length} 個` : ''}・累計造訪量 ${volText(selected.visits) || '—'}</p>${table(
         '<th class="l">網站</th><th class="l">標籤</th><th class="num">有資料月數</th><th class="num" aria-sort="descending">累計造訪量</th><th class="num" title="累計造訪量除以有資料月數；資料月數不同的網站用這欄比較">月平均</th><th class="num">占標籤流量</th><th class="num">搜尋占比</th><th class="num">AI 占比</th>',
         memberRows,
         '尚無網站。',
@@ -936,7 +934,7 @@ ${
     : `<section class="block">${emptyState('還沒有標籤', '網站加入追蹤並掛上標籤後，這裡會依標籤彙整流量。', '<a class="button" href="/watch/">看追蹤名單</a><a href="/status/">查看更新狀態</a>')}</section>`
 }${
   data.topics.length
-    ? `<section class="block"><h2>全部標籤</h2><div class="toolbar">${tableSearch('topics', '搜尋標籤')}</div>${unitLine()}<p class="results-line" data-table-count="topics" data-total="${data.topics.length}">${data.topics.length} 個標籤</p>${table(
+    ? `<section class="block"><h2>全部標籤</h2><div class="toolbar">${tableSearch('topics', '搜尋標籤')}</div><p class="results-line" data-table-count="topics" data-total="${data.topics.length}">${data.topics.length} 個標籤</p>${table(
         '<th class="l">標籤</th><th class="num">網站數</th><th class="num">有流量資料</th><th class="num" aria-sort="descending">累計造訪量</th><th class="num" title="累計造訪量除以有流量資料的網站數">每站平均</th><th class="num">搜尋占比</th><th class="num">AI 占比</th><th class="l" data-nosort>流量最大的網站</th>',
         rowsHtml,
         '尚無標籤。',
@@ -1660,7 +1658,6 @@ export function sitePage(
     ordered.map((m) => ({ month: m.month, value: visitsAt(m), sheet: m.similarweb === null && visitsAt(m) !== null })),
     { label: '每月造訪', fmt: volText, height: 240, wide: 760 },
   )}</div></section>`;
-  const units = latest ? unitLine() : '';
   const s = site.state;
   const fetchState = s
     ? `最近成功抓取 ${tw(s.lastSuccessAt) || '—'}；最近嘗試 ${tw(s.lastAttemptAt) || '—'}${s.nextAttemptAt ? `；下次最早 ${tw(s.nextAttemptAt)}` : ''}${s.failures ? `；連續失敗 ${s.failures} 次（${displayHtml(s.lastError)}）` : ''}。`
@@ -1791,7 +1788,7 @@ export function sitePage(
       tabs: siteTabs(site.domain, 'overview', canEdit),
       breadcrumbs: siteCrumbs(site),
     },
-    `${expediteNotice ? notice(expedite?.notice === 'unavailable' ? 'warn' : 'ok', expediteNotice) : ''}${hero}${units}${stats}${jump}
+    `${expediteNotice ? notice(expedite?.notice === 'unavailable' ? 'warn' : 'ok', expediteNotice) : ''}${hero}${stats}${jump}
 ${composition}
 ${breakdowns}
 ${desktop}
@@ -1855,8 +1852,7 @@ export function searchPage({
       !q
         ? ''
         : found.length
-          ? unitLine() +
-            table(
+          ? table(
               `<th class="l">網站</th><th class="l">標籤</th><th class="num">${month ? `${monthLabel(month)} 全站造訪` : '全站造訪'}</th>`,
               rowsHtml,
               '',
@@ -2466,7 +2462,7 @@ ${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` 
     ${tableSearch(id, '搜尋名稱或網域')}</div>
     ${total > rows.length ? `<p class="watch-scope">這裡只能搜尋前 ${rows.length} 站；要找其他網站，請用頁首的搜尋。</p>` : ''}
     <p role="status" class="manage-count" data-table-count="${id}" data-total="${rows.length}">${total > rows.length ? `前 ${rows.length} 站，共 ${total} 站` : `${rows.length} 個網站`}</p>
-    ${unitLine()}${table(head, rows.map(rowHtml).join(''), '', 6 + Number(showAddedBy) + Number(removable), id, { className: 'watch-table compact-list', order: '加入時間新到舊' })}`
+    ${table(head, rows.map(rowHtml).join(''), '', 6 + Number(showAddedBy) + Number(removable), id, { className: 'watch-table compact-list', order: '加入時間新到舊' })}`
     : list
       ? emptyState('這份名單目前是空的', '這項服務還沒有提供追蹤網域。', '<a class="button" href="/watch/">查看手動追蹤</a>')
       : emptyState(
@@ -2587,7 +2583,7 @@ ${sortCell('l wide bare more', tags.join('、'), tags.length ? tagLinks(tags, (t
 <p role="status" class="manage-count" data-table-count="candidates" data-total="${found.length}">${found.length} 個候選網站</p>`
         : ''
     }
-${found.length ? unitLine() : ''}${table(head, found.map(row).join(''), !fetched.tracked ? emptyState('還沒有候選網站', '尚無流量資料可用來查找相似網站。', '<a class="button" href="/watch/">查看追蹤名單</a>') : !fetched.answered ? emptyState('還沒有相似網站資料', '尚未取得 similarsites.com 的查詢結果。', '<a class="button" href="/status/">查看更新狀態</a>') : minVotes > 1 || taiwanOnly ? emptyState('沒有符合的候選網站', '目前沒有網站符合這組推薦條件。', '<a class="button" href="/discover/?min=1">放寬條件</a>') : emptyState('尚無新候選網站', '相似網站中尚未找到可新增的網域。', '<a class="button" href="/watch/">查看追蹤名單</a>'), editor ? 9 : 8, 'candidates', { order: '推薦數、相似度高到低' })}</section>${ADD_WATCH_SCRIPT}`,
+${table(head, found.map(row).join(''), !fetched.tracked ? emptyState('還沒有候選網站', '尚無流量資料可用來查找相似網站。', '<a class="button" href="/watch/">查看追蹤名單</a>') : !fetched.answered ? emptyState('還沒有相似網站資料', '尚未取得 similarsites.com 的查詢結果。', '<a class="button" href="/status/">查看更新狀態</a>') : minVotes > 1 || taiwanOnly ? emptyState('沒有符合的候選網站', '目前沒有網站符合這組推薦條件。', '<a class="button" href="/discover/?min=1">放寬條件</a>') : emptyState('尚無新候選網站', '相似網站中尚未找到可新增的網域。', '<a class="button" href="/watch/">查看追蹤名單</a>'), editor ? 9 : 8, 'candidates', { order: '推薦數、相似度高到低' })}</section>${ADD_WATCH_SCRIPT}`,
     {
       nav: 'discover',
       method: `<p>相似網站來自 similarsites.com 每個網站頁面列出的最多 20 個相似網站與相似度，每個追蹤中的網站約每月查一次。候選排除有自動流量資料或已手動追蹤的網域，其他來源可能已在追蹤。最多列出 200 站。「全站造訪」是 similarsites.com 的估算，與本站 Similarweb 數字來源相近但不保證相同。</p>${methodPart(
@@ -2675,7 +2671,7 @@ export function similarPage({
         editor || !loginEnabled || !untracked
           ? ''
           : `<p class="note"><a href="/auth/google?next=/site/${html(site.domain)}/similar/">登入</a>後，管理員可以直接加入追蹤。</p>`
-      }${listing.similar.length ? unitLine() : ''}${table(
+      }${table(
         head,
         listing.similar.map(row).join(''),
         emptyState(

@@ -1636,39 +1636,6 @@ button.estimate:hover {
 .why[hidden] {
   display: none;
 }
-/* What the units mean, beside the switch to 萬 and 億. */
-.unit-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 10px;
-  margin: 0 0 10px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.unit-line button {
-  min-height: 26px;
-  padding: 2px 10px;
-  border-color: var(--grid);
-  border-radius: 999px;
-  background: var(--page);
-  color: var(--ink-2);
-  font-size: 12px;
-}
-.unit-line button:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.unit-marks {
-  margin-left: auto;
-}
-:root:not([data-units="zh"]) .units-zh,
-:root[data-units="zh"] .units-en {
-  display: none;
-}
-:root[data-units="zh"] .unit {
-  margin-left: 2px;
-}
 .quiet-note {
   margin: 0 0 12px;
 }
@@ -5366,12 +5333,6 @@ th a .arrow {
     grid-column: 1 / -1;
     grid-row: 2;
   }
-  .unit-marks {
-    margin-left: 0;
-  }
-  .unit-line button {
-    min-height: 32px;
-  }
   /* A manager's five site tabs fit one line on every page of a site. */
   .subnav:has(a:nth-child(5)) {
     display: grid;
@@ -5412,8 +5373,7 @@ main summary {
 }
 
 /* Thumbs: the header, fields and main controls are 44px; text fields are 16px, below which an iPhone zooms the page. */
-.phone-sort,
-.phone-marks {
+.phone-sort {
   display: none;
 }
 @media (max-width: 1023px) {
@@ -5479,11 +5439,11 @@ main summary {
     min-height: 44px;
   }
   /* Small controls beside text answer to a 44px touch without pushing the text apart. */
-  :is(.subnav a, .chip-filter, .chip-more, .unit-line button, .mobile-columns, .coverage-disclosure > summary) {
+  :is(.subnav a, .chip-filter, .chip-more, .mobile-columns, .coverage-disclosure > summary) {
     position: relative;
     isolation: isolate;
   }
-  :is(.subnav a, .chip-filter, .unit-line button, .mobile-columns, .coverage-disclosure > summary)::after {
+  :is(.subnav a, .chip-filter, .mobile-columns, .coverage-disclosure > summary)::after {
     content: "";
     position: absolute;
     z-index: -1;
@@ -5506,9 +5466,6 @@ main summary {
 @media (max-width: 359px) {
   .site .brand-logo {
     width: 104px;
-  }
-  .unit-line button {
-    padding-inline: 8px;
   }
 }
 
@@ -5571,26 +5528,6 @@ main summary {
     gap: 8px;
     margin-bottom: 8px;
     line-height: 22px;
-  }
-  .report-page .unit-line {
-    flex-wrap: nowrap;
-    justify-content: space-between;
-    gap: 4px;
-    margin-bottom: 6px;
-    font-size: 13px;
-  }
-  .report-page .unit-line .unit-marks {
-    display: none;
-  }
-  .report-page .unit-line button {
-    flex: none;
-    font-size: 13px;
-  }
-  .phone-marks {
-    display: block;
-    margin: 10px 0 16px;
-    color: var(--muted);
-    font-size: 13px;
   }
   .report-page .change-cell .wide-word {
     display: none;

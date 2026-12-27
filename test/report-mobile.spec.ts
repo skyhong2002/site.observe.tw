@@ -57,6 +57,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.goto(address);
       await page.waitForSelector('.ranking-table tbody tr:nth-child(3)');
       expect(errors).toEqual([]);
+      expect(await page.locator('main').innerText()).not.toMatch(/切換單位|點數字看原因|單位：/);
       expect(await page.locator('#to').inputValue()).toBe('202609');
       expect(await page.locator('#coverage-summary').innerText()).toBe('欄位完整 100%');
       expect(await page.locator('.change-compare').count()).toBe(0);
@@ -310,6 +311,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
         route.fulfill({ json: { ...data, listed: { 'site0.tw': { rank: 1, taiwanVisits: 9.8, prevTaiwanVisits: 10 } } } }),
       );
       await page.goto(address + '/#to=202610&from=202609');
+      expect(await page.locator('main').innerText()).not.toMatch(/切換單位|點數字看原因|單位：/);
       const published = page.locator('.ranking-table tbody tr').first();
       await published.locator('.spark').hover({ position: { x: 61, y: 12 } });
       expect(await published.locator('.traffic-cell').first().textContent()).toBe('9.8m');

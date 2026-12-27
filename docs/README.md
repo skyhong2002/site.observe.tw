@@ -125,7 +125,7 @@ Similarweb 冷卻或等待新月份時，只保留每小時的排程檢查，不
   - 手機上的表格改為清單（`table()` 的 `stack`，`tables.js` 依欄名標示每個值）；`td.more` 的值收在每列的展開鈕後。
   - 頁首搜尋改到 `/search/`：完全符合直接進網站頁，否則列出結果；輸入時的建議來自 `/search/suggest`。
   - `/api/v1/history` 對非管理員另回 `total`、`filterCounts`（選該標籤會列出的站數）與 `listed`：名次與數值與 `/api/v1/rankings` 相同；變化仍由頁面以公開的捨入值計算，不增加公開精度。
-  - k、m、b 之外可切換萬、億（`src/units.ts`，只存在讀者的瀏覽器）；「≈」「<」可點開看原因。
+  - 流量固定以 k、m、b 顯示。點選帶有「≈」或「<」的數字可查看估算依據。
   - `/status/collection/` 是同一份逐站清單，以「報表 4 欄／全部 11 欄」切換；舊網址與參數不變。
   - 瀏覽器開到錯誤的網址或被拒絕時看到頁面；程式與 `/api/`、`/internal/` 仍收到 JSON。
 - 有 Similarweb 數字就用 Similarweb；沒有的月份或網域用試算表數字，並標「表」。Similarweb 回傳 0 表示該月沒有估算（2026-10-24 查 238 個網域有這種月份，大多是小部落格；tw.news.yahoo.com 三個月都是 0），原值照存，但頁面與 API 視同沒有 Similarweb 數字：改用試算表，沒有就不列入該月，該月的 Similarweb 搜尋、AI、台灣占比也不採用；網站頁的 Similarweb 欄顯示「無估算」。`/internal/v1/traffic` 仍回傳原始數字。

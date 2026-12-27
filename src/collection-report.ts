@@ -19,7 +19,6 @@ import {
   vol,
 } from './pages.ts';
 import { limitRows } from './traffic-access.ts';
-import { unitLine } from './units.ts';
 
 export interface CollectionReportQuery {
   month?: string;
@@ -365,7 +364,7 @@ export function collectionReportPage(
     ${matches.length ? collectionLine('report-collection', `${matches.length} 個網站${visible.length < matches.length ? `，公開頁顯示前 ${visible.length} 個` : ''}`) : ''}`
         : ''
     }
-    ${pages > 1 ? pager : ''}${matches.length ? unitLine() : ''}${table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 全站造訪`)}${numberHeader('prevSearchVisits', '搜尋造訪')}${numberHeader('prevAiVisits', 'AI 造訪')}<th class="l">本月／比較月缺漏</th>${editor ? '<th class="l">操作</th>' : ''}`, rows, emptyResult, editor ? 7 : 6, 'report-collection', { sortable: false, className: 'report-collection-table compact-list' })}${pages > 1 ? pager : ''}`,
+    ${pages > 1 ? pager : ''}${table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 全站造訪`)}${numberHeader('prevSearchVisits', '搜尋造訪')}${numberHeader('prevAiVisits', 'AI 造訪')}<th class="l">本月／比較月缺漏</th>${editor ? '<th class="l">操作</th>' : ''}`, rows, emptyResult, editor ? 7 : 6, 'report-collection', { sortable: false, className: 'report-collection-table compact-list' })}${pages > 1 ? pager : ''}`,
     {
       nav: 'collection',
       method:

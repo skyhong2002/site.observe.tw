@@ -62,10 +62,8 @@
       <div id="total-figures" aria-live="polite"></div>
     </section>
     <div class="highlights" id="highlights" hidden></div>
-    <!--units-->
     <div id="sections" aria-busy="true"><div class="loading-state"><p>正在整理網站排行…</p><div class="skeleton" aria-hidden="true"></div></div></div>
     <noscript><p class="empty">請開啟 JavaScript 使用搜尋，或直接查看<a href="/table/">完整數據</a>。</p></noscript>
-    <p class="phone-marks">≈ 推估、&lt; 上限，點數字看原因</p>
   </section>
   <p class="data-stamp" id="generated"></p>
 </main>
@@ -563,7 +561,7 @@ const placeHighlights = () => {
   const host = document.getElementById('highlights'), list = document.getElementById('sections');
   const totals = document.getElementById('traffic-totals');
   if (phone.matches) list.after(totals, host);
-  else list.parentNode.querySelector('.unit-line').before(totals, host);
+  else list.before(totals, host);
 };
 placeHighlights();
 phone.addEventListener('change', placeHighlights);
