@@ -28,6 +28,7 @@ import {
 import { claimContributorJob, completeContributorJob, configuredNodes, validJobResult, verifyNodeToken } from './contributor-jobs.ts';
 import { COVERAGE_THRESHOLD, defaultCoverageMonth, loadMonthCoverage } from './coverage.ts';
 import {
+  allowWrite,
   cleanTag,
   loadCrowd,
   overridesOf,
@@ -114,6 +115,7 @@ import { checkNow, knownTechDomains, lastTechRun, loadTech, type TechRecord } fr
 import { aggregateTopics } from './topics.ts';
 import { limitedTraffic, limitRows, publicTraffic, trafficAccess, twoDigits, visibleChannel } from './traffic-access.ts';
 import { unitLine } from './units.ts';
+import { moderateWish, startRequest, verifyWatch, watchMessages, watchRequests } from './watch-requests.ts';
 import { watchTagSuggestions } from './watch-tags.ts';
 
 const CACHE_MS = 60_000;
@@ -176,11 +178,15 @@ export function buildApp(
     exchange,
     logger = true,
     icons = iconStore(),
+    watchRequestsEnabled = process.env.SITE_WATCH_REQUESTS === '1',
+    resolveTxt,
   }: {
     tokens?: Map<string, Buffer>;
     config?: ReturnType<typeof runConfig>;
     login?: ReturnType<typeof loginConfig>;
     exchange?: CodeExchange;
+    watchRequestsEnabled?: boolean;
+    resolveTxt?: (name: string) => Promise<string[][]>;
     icons?: (domain: string) => Promise<Icon | null>;
     logger?: boolean;
   } = {},
@@ -1034,12 +1040,22 @@ export function buildApp(
     const user = await editors.currentUser(request);
     return loginPage(request.query.error, editors.enabled, user && { label: user.name || user.email, admin: editors.isEditor(user.email) });
   });
+  const requestsEnabled = watchRequestsEnabled && !!login?.admins.size;
+  const refreshWatchLists = () => {
+    views.clear();
+    coverageCache.clear();
+    historyCache = null;
+    contextCache = null;
+    watchedCache = null;
+    known = null;
+  };
   // Editors (SITE_ADMIN_EMAILS) add and remove domains by hand.
   const watchBack = (back: unknown) => (typeof back === 'string' && /^\/(?!\/)[^\s\\#]*$/.test(back) ? back : null);
   app.get<{
     Querystring: {
       added?: string;
       refused?: string;
+      result?: string;
       removed?: string;
       error?: string;
       list?: string;
@@ -1067,8 +1083,13 @@ export function buildApp(
     const tagChoices = editor ? tagUsage(sites.values()) : [];
     for (const tag of draftTags) if (!tagChoices.some(([known]) => known === tag)) tagChoices.push([tag, 0]);
     const queue = new Map(entries.map((e) => [e.domain, e]));
+    const result =
+      requestsEnabled && user && typeof q.result === 'string' && Object.hasOwn(watchMessages, q.result)
+        ? watchMessages[q.result as keyof typeof watchMessages]
+        : null;
     const flash =
-      q.error === 'tag'
+      result ??
+      (q.error === 'tag'
         ? '請使用清單中的標籤。'
         : q.error === 'tag_limit'
           ? '這個網站的標籤已達上限，請先到網站與標籤管理調整。'
@@ -1078,13 +1099,14 @@ export function buildApp(
               ? `已加入 ${Number(q.added) || 0} 個網域${Number(q.refused) ? `，${Number(q.refused)} 行看不懂而略過` : ''}。`
               : q.removed
                 ? `已停止追蹤 ${q.removed}。已抓到的資料會保留。`
-                : null;
+                : null);
     reply.type('text/html; charset=utf-8');
     return watchPage({
       targetMonth: collectionMonth(config),
       editor,
       loginEnabled: editors.enabled,
       signedIn: !!user,
+      requests: requestsEnabled ? (user ? await watchRequests(pool, user.email, !!editor) : {}) : null,
       manual: publicTraffic(limitRows(manual)),
       others: others.map((o) => ({ ...o, domains: Number(o.domains) })),
       flash,
@@ -1145,6 +1167,26 @@ export function buildApp(
     }
     return editor;
   };
+  if (requestsEnabled) {
+    app.post<{ Body: { action?: string; domain?: string; code?: string; id?: string } }>('/watch/request', async (request, reply) => {
+      if (!editors.sameOrigin(request)) return reply.code(403).send({ error: 'same-origin requests only' });
+      const user = await editors.currentUser(request);
+      if (!user) return reply.redirect('/auth/google?next=/watch/', 303);
+      const { action, domain, code, id } = request.body ?? {};
+      const back = (result: keyof typeof watchMessages | 'challenge') => {
+        if (result === 'approved' || result === 'verified') refreshWatchLists();
+        return reply.redirect(result === 'challenge' ? '/watch/' : `/watch/?result=${result}`, 303);
+      };
+      if (action === 'approve' || action === 'reject') {
+        if (!editors.isEditor(user.email)) return reply.code(403).send({ error: 'admin only' });
+        return back(await moderateWish(pool, user.email, id, action === 'approve'));
+      }
+      if (!allowWrite('watch:' + user.email)) return reply.code(429).send({ error: 'rate limited' });
+      if (action === 'verify') return back(await verifyWatch(pool, user.email, code, resolveTxt));
+      if (action === 'challenge' || action === 'wish') return back(await startRequest(pool, user.email, domain, action === 'wish'));
+      return reply.code(400).send({ error: 'invalid action' });
+    });
+  }
   app.post<{ Body: { domain?: string; tag?: string | string[]; tagMode?: string; domains?: string; note?: string; back?: string } }>(
     '/watch/',
     async (request, reply) => {
@@ -1175,6 +1217,7 @@ export function buildApp(
         tags = [...new Set(requested)];
       }
       const r = await inTransaction(pool, async (conn) => {
+        if (requestsEnabled) await conn.query('DELETE FROM watch_wishes WHERE domain IN (?)', [domains]);
         const result = await addWatches(conn, MANUAL, lines, { by: editor.email, note: typeof body?.note === 'string' ? body.note : null });
         if (!('error' in result)) {
           if (manual && tags.length) await editSitesInTransaction(conn, editor.email, { domains, add: tags.join(','), remove: '' });
@@ -1191,11 +1234,7 @@ export function buildApp(
       });
       if (!r) return fail('tag_limit');
       if ('error' in r || !r.added.length) return fail('invalid');
-      views.clear();
-      coverageCache.clear();
-      historyCache = null;
-      contextCache = null;
-      watchedCache = null;
+      refreshWatchLists();
       request.log.info({ by: editor.email, added: r.added, tagMode: manual ? 'manual' : 'auto' }, 'manual watch added');
       if (asJson) return { added: r.added.length };
       const back = watchBack(body?.back);
@@ -1215,6 +1254,7 @@ export function buildApp(
     if (!editor) return reply;
     const r = await removeWatch(pool, MANUAL, request.body?.domain, { by: editor.email });
     if ('error' in r) return reply.redirect('/watch/?error=invalid', 303);
+    refreshWatchLists();
     request.log.info({ by: editor.email, domain: r.domain }, 'manual watch removed');
     return reply.redirect(`/watch/?removed=${encodeURIComponent(r.domain)}`, 303);
   });

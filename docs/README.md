@@ -144,7 +144,7 @@ Similarweb 冷卻或等待新月份時，只保留每小時的排程檢查，不
 - `/robots.txt` 只擋 `/internal/` 與 `/auth/`。`/api/` 不擋，因為 `/` 在瀏覽器端讀 `/api/v1/history`，擋掉會讓搜尋引擎算繪出空白頁；API 改以 noindex 標頭排除。
 - `/sitemap.xml` 只列 `/`、`/table/`、`/tag/` 三頁；網站頁靠內部連結被發現，不列入。網址前綴取 `SITE_PUBLIC_ORIGIN`。
 - `http://` 由 Cloudflare 規則 308 轉到 https 的同一路徑與查詢字串，本服務不處理（規則由 Codex 部署，不在本 repo）。
-- `/watch/` 匿名可讀，表格顯示網域、備註與加入時間；加入者（`added_by`，編輯的 email）2026-10-25 起只顯示給登入的編輯。
+- `/watch/` 匿名可讀，表格顯示網域、備註與加入時間；加入者（`added_by`）2026-10-25 起只顯示給登入的編輯。
 
 2026-10-23 17:51（台北時間）以 `545f2c8` 重啟 web 服務上線（工作樹同時包含當時已上線、尚未提交的網站名稱與標籤管理改動）。公開站匿名實測：`/`、`/table/`、`/topics/`、`/site/udn.com/` 200 且 canonical 正確，帶查詢字串時 canonical 不含查詢字串；`/status/`、`/watch/`、`/login/`、`/api/v1/`、`/api/v1/history` 200 加 noindex；`/sites/`、編輯頁 303 到登入；`/nope-x1`、`/table`、`/index.html`、不存在的網站與 `/internal/*` 皆 404 加 noindex；`/robots.txt`、`/sitemap.xml` 200。可提交 Google 的 Sitemap：`https://traffic.observe.tw/sitemap.xml`，共 3 個網址。提交不代表已索引。回復方式：移除 `src/app.ts` 的 `registerSeo(app)` 與其 import，再重啟 web 服務。
 
@@ -152,13 +152,19 @@ Similarweb 冷卻或等待新月份時，只保留每小時的排程檢查，不
 
 ## 登入與手動追蹤（`/watch/`）
 
-用 Google 登入（`src/login.ts`，從 tag 的 `app/src/auth/google-login.ts` 簡化而來），OAuth client 與 tag 共用。2026-10-24 起任何驗證過 email 的 Google 帳號都會拿到 session（30 天，cookie `site_session`，改名前發出的 `traffic_session` 仍會讀取，資料庫只存 SHA-256），用來對標籤投票；只有 `SITE_ADMIN_EMAILS` 名單上的帳號是編輯，可以管理網域、名稱、標籤清單與單一標籤的覆寫。名單每次請求都會重新比對，從名單移除後編輯權限立刻失效。非編輯開啟編輯頁會看到 403 說明。看公開頁面不需要登入。
+用 Google 登入（`src/login.ts`，從 tag 的 `app/src/auth/google-login.ts` 簡化而來），OAuth client 與 tag 共用。2026-10-24 起任何驗證過 email 的 Google 帳號都會拿到 session（30 天，cookie `site_session`，改名前發出的 `traffic_session` 仍會讀取，資料庫只存 SHA-256），用來對標籤投票；只有 `SITE_ADMIN_EMAILS` 名單上的帳號是編輯，可以直接管理網域、名稱、標籤清單與單一標籤的覆寫。名單每次請求都會重新比對，從名單移除後編輯權限立刻失效。非編輯開啟編輯頁會看到 403 說明。看公開頁面不需要登入。
 
 | 變數 | 說明 |
 | --- | --- |
 | `GOOGLE_CLIENT_ID`、`GOOGLE_CLIENT_SECRET` | 與 tag 相同。兩個都沒設時關閉登入。 |
 | `SITE_PUBLIC_ORIGIN` | 預設 `https://site.observe.tw`。callback `$SITE_PUBLIC_ORIGIN/auth/google/callback` 必須登記在 OAuth client 的「已授權的重新導向 URI」。 |
 | `SITE_ADMIN_EMAILS` | 逗號分隔，可以手動加入或移除網域的編輯。 |
+| `SITE_WATCH_REQUESTS` | 預設關閉。啟用前先設定登入與管理員，套用 migration 0028，再設為 `1`。設回 `0` 就會隱藏入口並停用申請與審核，保留既有追蹤。 |
+
+啟用後，一般登入者可在 `/watch/` 選擇兩種方式。兩者都不授予移除、改標籤或查看完整流量的權限。
+
+- **站主驗證**。在畫面指定的網域加入整筆 TXT 值，再按「驗證並加入追蹤」。網址依原規則去掉開頭的 `www.`。每個帳號只有一筆有效驗證碼，一小時內有效，重新申請會取代舊碼。驗證時只查該網域的 DNS，成功後即可移除 TXT。自行驗證加入的網域只用限制公開位址的 HTTP 用戶端掃描技術，不啟用瀏覽器重試。
+- **許願追蹤**。每個帳號最多有 10 筆待審許願。同一網域的待審請求合併為一筆，只有第一位申請者會在自己的清單看到它。管理員可逐筆核准或拒絕。待審資料和驗證碼獨立保存，不參與排程。核准或驗證成功才會寫入手動名單與操作紀錄，由既有排程處理。
 
 `/watch/` 可以一次貼多行網域或網址，並附上備註；和其他定期清單一樣每月更新。這些網域以請求者 `manual` 存進 `watches`，記下 `added_by`，每次加入或移除都寫進 `watch_log`。表單只接受本站 `Origin` 送出的 POST。移除只會停止抓取，已經抓到的資料會保留。
 

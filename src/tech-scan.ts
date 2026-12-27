@@ -483,6 +483,17 @@ export async function backfillDnsMail(pool: Pool, lookupMail: MailLookup = looku
   return tally;
 }
 
+// Reader-enrolled sites stay on the address-pinned HTTP client, even after
+// removal from the list. Check the audit trail only if a retry is needed.
+function trustedFallback(pool: Pool, fallback?: PageFetcher): PageFetcher | undefined {
+  if (!fallback) return;
+  return async (domain) => {
+    const verified = await rows(pool, "SELECT 1 FROM watch_log WHERE domain=? AND action='add:verified' LIMIT 1", [domain]);
+    if (verified.length) throw new ScanFailure('network');
+    return fallback(domain);
+  };
+}
+
 /** Domains every scan covers: each service's standing list and the sheet's. */
 const KNOWN = `SELECT domain FROM watches WHERE kind = 'watch' UNION SELECT domain FROM ${visibleSheetRows} sheet WHERE domain IS NOT NULL`;
 export const knownTechDomains = async (pool: Pool) => (await rows<{ domain: string }>(pool, KNOWN)).map((r) => r.domain);
@@ -576,7 +587,7 @@ export async function runTech(
       }
       if (index) await delay(pauseMs);
       tally.sent++;
-      const observation = await scanDomain(domain, rules, fetchPage, now(), fallback, lookupMail);
+      const observation = await scanDomain(domain, rules, fetchPage, now(), trustedFallback(pool, fallback), lookupMail);
       await saveObservation(pool, domain, observation);
       if (observation.status === 'detected' || observation.status === 'unknown') tally.ok++;
       else tally.failed++;
@@ -632,7 +643,7 @@ export async function checkNow(
     if (lock.got !== 1) return { error: 'busy' as const };
     const existing = await cached();
     if (existing) return existing;
-    await saveObservation(pool, domain, await scanDomain(domain, rules, fetchPage, now, fallback));
+    await saveObservation(pool, domain, await scanDomain(domain, rules, fetchPage, now, trustedFallback(pool, fallback)));
     return { domain, record: (await loadTech(pool, [domain])).get(domain) as TechRecord, fresh: true };
   } finally {
     await conn.query("SELECT RELEASE_LOCK('traffic-tech')").catch(() => undefined);

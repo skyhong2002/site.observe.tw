@@ -177,7 +177,7 @@ export async function addWatches(
   pool: Pick<Pool, 'query'>,
   requester: string,
   rawDomains: unknown,
-  { by, note = null, now = new Date() }: { by: string; note?: string | null; now?: Date },
+  { by, note = null, now = new Date(), verified = false }: { by: string; note?: string | null; now?: Date; verified?: boolean },
 ) {
   if (!Array.isArray(rawDomains) || !rawDomains.length || rawDomains.length > MAX_ADD) return { error: 'invalid_domains' as const };
   const accepted = [...new Set(rawDomains.map(publicDomain).filter((d): d is string => !!d))];
@@ -190,7 +190,7 @@ export async function addWatches(
       [accepted.map((d) => [requester, d, 'watch', now, by, clean])],
     );
     await pool.query('INSERT INTO watch_log (at, email, action, domain, note) VALUES ?', [
-      accepted.map((d) => [now, by, `add:${requester}`.slice(0, 16), d, clean]),
+      accepted.map((d) => [now, by, verified ? 'add:verified' : `add:${requester}`.slice(0, 16), d, clean]),
     ]);
   }
   return { added: accepted, refused };

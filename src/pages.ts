@@ -17,6 +17,7 @@ import { THEME_SCRIPT, THEME_TOGGLE } from './theme.ts';
 import type { TopicOverview } from './topics.ts';
 import { limitedTraffic, limitRows, trafficNumber, twoDigits, visibleChannel } from './traffic-access.ts';
 import { UNITS_SCRIPT, unitLine } from './units.ts';
+import { verificationText, type WatchRequests } from './watch-requests.ts';
 
 // Server-rendered pages in the report's design (style.css). Every page has the
 // same shape: the site header, a page head (title, one-line description, page
@@ -2312,7 +2313,42 @@ const WATCH_TAG_SCRIPT = `<script>
 })();
 </script>`;
 
+function watchRequestForms(requests: WatchRequests, signedIn: boolean) {
+  if (!signedIn)
+    return '<p class="note quiet-note"><a href="/auth/google?next=/watch/">登入</a>後可驗證自己的網域或許願追蹤。只有管理員可以移除網域。</p>';
+  const { wishes, challenge, pending } = requests;
+  if (wishes)
+    return wishes.length
+      ? `<details class="watch-requests" open><summary>待審許願（${wishes.length}${wishes.length === 50 ? '＋' : ''}）</summary>${wishes
+          .map(
+            (w) => `
+<form method="post" action="/watch/request">
+<strong>${html(w.domain)}</strong><input type="hidden" name="id" value="${html(w.id)}">
+<button name="action" value="approve" class="primary">核准追蹤</button>
+<button name="action" value="reject">拒絕</button></form>`,
+          )
+          .join('')}</details>`
+      : '';
+  return `<section class="watch-requests" aria-label="申請追蹤">
+<form method="post" action="/watch/request">
+<label class="watch-url">想追蹤的網域<input type="text" name="domain" inputmode="url" maxlength="253" required placeholder="example.com.tw"></label>
+<button name="action" value="challenge" class="primary">取得驗證碼</button>
+<button name="action" value="wish">許願追蹤</button></form>
+<p class="note">站主可用 DNS 驗證後加入。無法驗證時可許願，管理員核准後才會追蹤。只有管理員能移除網域。</p>
+${
+  challenge
+    ? `<form method="post" action="/watch/request">
+<div>在 <strong>${html(challenge.domain)}</strong> 新增以下 DNS TXT 紀錄，再於 ${tw(challenge.expires_at.toISOString())}（台北時間）前驗證。取得新碼會取代舊碼。
+<code>${html(verificationText(challenge.code))}</code></div>
+<input type="hidden" name="code" value="${html(challenge.code)}">
+<button name="action" value="verify" class="primary">驗證並加入追蹤</button></form>`
+    : ''
+}
+${pending?.length ? `<p>我的待審許願：${pending.map((w) => html(w.domain)).join('、')}</p>` : ''}</section>`;
+}
+
 export function watchPage({
+  requests,
   editor,
   loginEnabled,
   signedIn = false,
@@ -2330,6 +2366,7 @@ export function watchPage({
 }: {
   editor: { email: string } | null;
   loginEnabled: boolean;
+  requests?: WatchRequests | null;
   signedIn?: boolean;
   targetMonth?: string;
   manual: WatchRow[];
@@ -2405,7 +2442,9 @@ ${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` 
 <div class="watch-tag-options">${tagChoices.map(([tag, count]) => `<label class="chip-filter watch-tag"><input type="checkbox" class="sr-only" name="tag" value="${html(tag)}"${draft?.tags.includes(tag) ? ' checked' : ''}>${html(tag)}<span aria-hidden="true">${count.toLocaleString('zh-TW')}</span></label>`).join('')}</div>
 <p class="watch-tag-empty" data-tag-empty hidden>沒有符合的標籤。</p><small>不選就不加新標籤；已有標籤會保留。</small></fieldset>
 <div class="watch-submit"><button type="submit" class="primary">加入追蹤</button><span data-tag-count role="status" hidden></span></div></form></details>${WATCH_TAG_SCRIPT}`
-    : `<p class="note quiet-note">僅限指定管理員加入或移除網域。${loginEnabled && !signedIn ? '管理員請<a href="/auth/google?next=/watch/">登入</a>。' : ''}</p>`;
+    : requests
+      ? ''
+      : `<p class="note quiet-note">僅限指定管理員加入或移除網域。${loginEnabled && !signedIn ? '管理員請<a href="/auth/google?next=/watch/">登入</a>。' : ''}</p>`;
   const feedback = flash ? notice(flash.startsWith('已') ? (flash.includes('略過') ? 'warn' : 'ok') : 'error', displayHtml(flash)) : '';
   const content = rows.length
     ? `<div class="manage-list-head">
@@ -2418,7 +2457,7 @@ ${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` 
       ? emptyState('這份名單目前是空的', '這項服務還沒有提供追蹤網域。', '<a class="button" href="/watch/">查看手動追蹤</a>')
       : emptyState(
           '尚無手動追蹤的網站',
-          '管理員加入的網站會列在這裡。',
+          '加入追蹤的網站會列在這裡。',
           editor ? '<a class="button" href="#watch-domain">輸入網站網址</a>' : '<a class="button" href="/discover/">查看候選網站</a>',
         );
   return layout(
@@ -2427,7 +2466,7 @@ ${draft?.back ? `<input type="hidden" name="back" value="${html(draft.back)}">` 
       title: '追蹤網域',
       dek: `追蹤名單與各站最新一個月的全站造訪${targetMonth ? '，目標月份為 ' + monthLabel(targetMonth) : ''}。`,
     },
-    `${feedback}${tabs}${form}<section class="block" id="list" aria-label="${requesterLabel(list?.requester ?? 'manual')}">${content}</section>`,
+    `${feedback}${tabs}${requests ? watchRequestForms(requests, signedIn) : ''}${form}<section class="block" id="list" aria-label="${requesterLabel(list?.requester ?? 'manual')}">${content}</section>`,
     {
       nav: 'watch',
       method: `${TRAFFIC_METHOD}${methodPart('更新方式與其他來源', `<p>Similarweb 依缺漏佇列、限速與冷卻決定是否送出資料請求；每小時的排程檢查可完全不送出請求。網站技術掃描與 Cloudflare Radar 使用獨立的每日排程，不使用 Similarweb 額度；Radar 只補尚未嘗試且沒有排名的網域。Similarweb 只提供最新一個月的搜尋與 AI 占比，開始追蹤後才會逐月保存。</p><p>其他來源：${services.map((o) => `<a href="/watch/?list=${encodeURIComponent(o.requester)}#list">${requesterLabel(o.requester)} ${o.domains} 個</a>`).join('、') || '沒有'}。這些清單由各服務自己維護。「資料月份」以本站從 Similarweb 抓到的最新造訪量為準，不含人工補登。</p>`)}`,
@@ -2621,7 +2660,7 @@ export function similarPage({
       `${
         editor || !loginEnabled || !untracked
           ? ''
-          : `<p class="note"><a href="/auth/google?next=/site/${html(site.domain)}/similar/">登入</a>後可以把尚未追蹤的加入追蹤。</p>`
+          : `<p class="note"><a href="/auth/google?next=/site/${html(site.domain)}/similar/">登入</a>後，管理員可以直接加入追蹤。</p>`
       }${listing.similar.length ? unitLine() : ''}${table(
         head,
         listing.similar.map(row).join(''),
