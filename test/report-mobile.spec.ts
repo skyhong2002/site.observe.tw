@@ -58,6 +58,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.waitForSelector('.ranking-table tbody tr:nth-child(3)');
       expect(errors).toEqual([]);
       expect(await page.locator('#to').inputValue()).toBe('202609');
+      expect(await page.locator('#coverage-summary').innerText()).toBe('欄位完整 100%');
       expect(await page.locator('.change-compare').count()).toBe(0);
       expect(await page.locator('.mobile-filter-drawer').evaluate((el: unknown) => (el as { open: boolean }).open)).toBe(false);
       const third = await page.locator('.ranking-table tbody tr:nth-child(3)').boundingBox();
@@ -254,7 +255,12 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await header.locator('[data-site-menu]').isVisible()).toBe(false);
       await page.keyboard.press('Escape');
       expect(await header.locator('[data-site-menu]').isVisible()).toBe(true);
-      expect(await page.locator('#coverage-summary').innerText()).toBe('資料收集中');
+      const summary = page.locator('#coverage-summary');
+      expect(await summary.innerText()).toBe('收集中 · 欄位完整 20%');
+      expect((await summary.boundingBox())!.y).toBeLessThan(844);
+      expect(await page.locator('#to option:checked').innerText()).toBe('2026/10 *');
+      expect(await page.locator('#to option:checked').getAttribute('aria-label')).toContain('欄位完整率低於一半');
+      expect(await page.locator('#to option[value="202609"]').innerText()).toBe('2026/09');
       expect(await page.locator('#coverage-detail').isVisible()).toBe(false);
       await page.locator('#coverage-summary').focus();
       await page.keyboard.press('Enter');

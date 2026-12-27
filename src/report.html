@@ -311,14 +311,19 @@ function niceStep(raw) {
 // ---------- header controls ----------
 function fillSelects() {
   const months = state.data.months;
-  const opts = (sel) => [...months].reverse().map((m) => `<option value="${m}"${m === sel ? ' selected' : ''}>${m.slice(0, 4)}/${m.slice(4)}</option>`).join('');
-  document.getElementById('to').innerHTML = opts(state.to);
+  const monthOption = (m, selected, name = '') => {
+    const c = state.data.coverage?.[m];
+    const low = c?.tracked > 0 && c.complete / c.tracked < 0.5;
+    const label = `${m.slice(0, 4)}/${m.slice(4)}${name ? ' ' + name : ''}`;
+    return `<option value="${m}"${m === selected ? ' selected' : ''}${low ? ` aria-label="${label} 欄位完整率低於一半"` : ''}>${label}${low ? ' *' : ''}</option>`;
+  };
+  document.getElementById('to').innerHTML = [...months].reverse().map((m) => monthOption(m, state.to)).join('');
   // The common comparisons are named in the list itself instead of separate buttons.
   const prevYear = `${Number(state.to.slice(0, 4)) - 1}${state.to.slice(4)}`;
   const idx = months.indexOf(state.to);
   const named = new Map([[months[idx - 1], '上月'], [months[idx - 3], '3 個月前'], [months[idx - 6], '6 個月前'], [prevYear, '去年同月']]);
   const fromSelect = document.getElementById('from');
-  fromSelect.innerHTML = [...months].reverse().filter((m) => m < state.to).map((m) => `<option value="${m}"${m === state.from ? ' selected' : ''}>${m.slice(0, 4)}/${m.slice(4)}${named.has(m) ? ` ${named.get(m)}` : ''}</option>`).join('');
+  fromSelect.innerHTML = [...months].reverse().filter((m) => m < state.to).map((m) => monthOption(m, state.from, named.get(m))).join('');
   fromSelect.disabled = state.from === state.to;
   if (state.from === state.to) fromSelect.innerHTML = '<option>無更早月份</option>';
 }
@@ -518,8 +523,10 @@ function renderResults(scoped = scopedRows()) {
     const ratio = coverage.complete / coverage.tracked;
     coverageNote.hidden = false;
     const collecting = coverage.withVisits < coverage.tracked || coverage.complete < coverage.tracked;
-    document.getElementById('coverage-summary').textContent = collecting ? '資料收集中' : '收集進度';
-    document.getElementById('coverage-detail').innerHTML = `${monthLabel(state.to)} 已取得 ${coverage.withVisits.toLocaleString('zh-TW')} / ${coverage.tracked.toLocaleString('zh-TW')} 個追蹤網站資料，欄位完整 ${coverage.complete.toLocaleString('zh-TW')} 個（${(ratio * 100).toFixed(1)}%）。排行依已收錄的資料計算，未收錄不代表零流量。<a href="/status/collection/?month=${state.to}">查看逐站資料</a>`;
+    const percent = Math.floor(coverage.complete * 100 / coverage.tracked);
+    const progress = percent === 0 && coverage.complete > 0 ? '<1%' : `${percent}%`;
+    document.getElementById('coverage-summary').textContent = `${collecting ? '收集中 · ' : ''}欄位完整 ${progress}`;
+    document.getElementById('coverage-detail').innerHTML = `${monthLabel(state.to)} 已取得 ${coverage.withVisits.toLocaleString('zh-TW')} / ${coverage.tracked.toLocaleString('zh-TW')} 個追蹤網站資料，欄位完整 ${coverage.complete.toLocaleString('zh-TW')} 個（${(ratio * 100).toFixed(1)}%）。排行依已收錄的資料計算，未收錄不代表零流量。月份旁的 * 表示欄位完整率低於一半。<a href="/status/collection/?month=${state.to}">查看逐站資料</a>`;
     const stamp = document.getElementById('generated');
     stamp.textContent = coverage.lastUpdatedAt ? `本月資料最後異動 ${new Date(coverage.lastUpdatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })} · 台北時間` : '本月尚無資料異動時間';
   } else { coverageNote.hidden = true; document.getElementById('generated').textContent = '本月尚無資料異動時間'; }

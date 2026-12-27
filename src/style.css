@@ -5556,6 +5556,16 @@ main summary {
     gap: 8px;
     margin-bottom: 8px;
   }
+  /* Reserve room for the comparison name and low-coverage marker. */
+  .report-toolbar .select-field {
+    padding-left: 5px;
+  }
+  .report-toolbar .select-field:has(#to) {
+    flex-basis: 140px;
+  }
+  .report-toolbar .select-field:has(#from) {
+    flex-basis: 210px;
+  }
   .report-page .report-meta {
     align-items: center;
     gap: 8px;
