@@ -42,6 +42,7 @@ export function reportComparison(current: SiteMonth[], previous: SiteMonth[], in
         prevSearchShare: prev?.searchShare ?? null,
         prevAiShare: prev?.aiShare ?? null,
         prevTaiwanShare: prev?.taiwanShare ?? null,
+        prevTaiwanBasis: prev?.taiwanBasis ?? null,
         prevTaiwanShareUsed: prev?.taiwanShareUsed ?? null,
         prevChannels: prev?.channels ?? null,
       };

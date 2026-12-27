@@ -8,6 +8,7 @@ import { visibleSheetRows } from './sheet-data.ts';
 import { aiShare, estimated, searchShare, type TrafficChannel, type TrafficProfile, taiwanShare, trafficChannels } from './similarweb.ts';
 import { latestTopics } from './tags.ts';
 import { estimateTaiwanShare, type TaiwanBasis, taiwanVisits } from './taiwan-estimate.ts';
+import { loadTaiwanOverrides } from './taiwan-overrides.ts';
 
 // The ranking and site API resolve the same monthly gaps. Keep the visit
 // source independent from the provenance of a contributed profile field.
@@ -98,6 +99,7 @@ export interface SiteMonth {
   channels: Partial<Record<TrafficChannel, number>> | null;
   /** The comparison month's 台灣 share and channels, set by the rankings when a month is compared. */
   prevTaiwanShare?: number | null;
+  prevTaiwanBasis?: TaiwanBasis | null;
   prevTaiwanShareUsed?: number | null;
   prevChannels?: Partial<Record<TrafficChannel, number>> | null;
 }
@@ -121,9 +123,9 @@ interface SheetRow {
   taiwan_share: number | null;
 }
 
-export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]> {
+export async function monthView(pool: Pool, month: string, purpose: 'report' | 'collection' = 'report'): Promise<SiteMonth[]> {
   const prev = shiftMonth(month, -1);
-  const [months, profiles, sheet, metadata, manualRows, crowd, adjusted, community] = await Promise.all([
+  const [months, profiles, sheet, metadata, manualRows, crowd, adjusted, community, overrides] = await Promise.all([
     rows<{ domain: string; month: string; visits: number }>(
       pool,
       'SELECT domain, month, visits FROM traffic_months WHERE month IN (?, ?)',
@@ -149,7 +151,10 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
       [month],
     ),
     loadCommunity(pool, [month, prev]),
+    // A reporting correction must not reclassify a domain or reprioritize the next collection.
+    purpose === 'report' ? loadTaiwanOverrides(pool, { month }) : [],
   ]);
+  const overridden = new Map(overrides.map((o) => [o.domain, o.share]));
   const communityRows = new Map(community.map((r) => [`${r.domain} ${r.targetMonth}`, r]));
   const manual = new Map(manualRows.map((r) => [`${r.domain} ${r.month}`, r]));
   // A month Similarweb has no estimate for falls back to the sheet, like a month it was never asked about.
@@ -239,6 +244,7 @@ export async function monthView(pool: Pool, month: string): Promise<SiteMonth[]>
     if (now.visits === null) continue;
     const before = pick(domain, prev);
     const taiwan = estimateTaiwanShare({
+      override: overridden.get(domain),
       measured: now.taiwan,
       countries: now.countries,
       divisor: divisor.get(domain) ?? null,

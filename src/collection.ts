@@ -141,7 +141,7 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
         [month],
       ),
       rows<{ domain: string; next_attempt_at: Date | null }>(pool, 'SELECT domain, next_attempt_at FROM fetch_state'),
-      monthView(pool, shiftMonth(month, -1)),
+      monthView(pool, shiftMonth(month, -1), 'collection'),
       rows<{ domain: string; month: string }>(pool, 'SELECT domain, MAX(month) AS month FROM traffic_profiles GROUP BY domain'),
       rows<{ n: number }>(pool, 'SELECT COUNT(*) AS n FROM sends WHERE target_month = ?', [month]),
       rows<{ domain: string; at: Date; outcome: string; http_status: number | null }>(

@@ -68,11 +68,15 @@ const SITE_ROW: Field[] = [
     type: 'number | null',
     desc: '台灣造訪量 ＝ visits × taiwanShareUsed，百萬次；名次（rank）依此排序，沒有任何占比可用的網站排在最後',
   },
-  { name: 'sites[].taiwanShareUsed', type: 'number | null', desc: '排名採用的台灣占比（0–1）：有 taiwanShare 時就是它，否則是估算' },
+  {
+    name: 'sites[].taiwanShareUsed',
+    type: 'number | null',
+    desc: '排名採用的台灣占比（0–1）：先採該月人工指定值，其次是 taiwanShare，再來才是估算',
+  },
   {
     name: 'sites[].taiwanBasis',
-    type: '"measured" | "manual" | "history" | "bound" | null',
-    desc: 'taiwanShareUsed 的依據：measured 是 Similarweb（或試算表）的數字；manual 是編輯者在試算表以 /N 估的 1/N；history 是較早月份的占比；bound 是 Similarweb 前 5 大國家推出的上限',
+    type: '"measured" | "manual" | "history" | "bound" | "override" | null',
+    desc: 'taiwanShareUsed 的依據：override 是管理員為該月指定的占比，優先於其他來源；measured 是 Similarweb（或試算表）的數字；manual 是編輯者在試算表以 /N 估的 1/N；history 是較早月份的占比；bound 是 Similarweb 前 5 大國家推出的上限',
   },
   {
     name: 'sites[].taiwanShareMax',
@@ -141,7 +145,7 @@ export const ENDPOINTS: Endpoint[] = [
     path: '/api/v1/rankings',
     summary: '單一月份的網站排行',
     detail:
-      '依台灣造訪量（造訪量 × 台灣占比）由大到小。Similarweb 沒有台灣占比的網站依序用編輯者的 1/N、較早月份的占比、前 5 大國家推出的上限估算（taiwanBasis 註明），都沒有的排在最後。topic、exclude、source 可同時使用；名次在篩選後剩下的網站之間重新計算。沒有 Similarweb 估算的月份用 人工補登或試算表數字，visitsSource 會註明。',
+      '依台灣造訪量（造訪量 × 台灣占比）由大到小。指定月份的人工占比優先，其餘 Similarweb 沒有台灣占比的網站依序用編輯者的 1/N、較早月份的占比、前 5 大國家推出的上限估算（taiwanBasis 註明），都沒有的排在最後。topic、exclude、source 可同時使用；名次在篩選後剩下的網站之間重新計算。沒有 Similarweb 估算的月份用 人工補登或試算表數字，visitsSource 會註明。',
     params: RANKING_PARAMS,
     example: `/api/v1/rankings?month=202609&exclude=${encodeURIComponent('非台灣')}`,
     type: 'application/json',
@@ -192,14 +196,14 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'fields',
         type: 'string[]',
-        desc: '每月陣列的欄位：造訪量、搜尋S、AI（百萬次）、台灣占比、來源（0 Similarweb、1 試算表、2 平台補登、3 可信社群）、排名採用的台灣占比、其依據（0 實測、1 編輯者 1/N、2 較早月份、3 上限）、上限、是否因超過上限而改用上限（1 是）',
+        desc: '每月陣列的欄位：造訪量、搜尋S、AI（百萬次）、台灣占比、來源（0 Similarweb、1 試算表、2 平台補登、3 可信社群）、排名採用的台灣占比、其依據（0 實測、1 編輯者 1/N、2 較早月份、3 上限、4 人工指定）、上限、是否因超過上限而改用上限（1 是）',
       },
       { name: 'topics', type: 'string[]', desc: '所有用到的標籤' },
       { name: 'total', type: 'integer', desc: '僅非管理員：符合條件的網站總數，sites 最多列出其中 30 個' },
       {
         name: 'listed.<domain>',
         type: 'object',
-        desc: '僅非管理員：month 相對 from 的 rank、taiwanVisits、taiwanSearchVisits、taiwanAiVisits（百萬次）與 aiShare，與 /api/v1/rankings 相同，兩位有效數字',
+        desc: '僅非管理員：month 相對 from 的 rank、taiwanVisits、taiwanSearchVisits、taiwanAiVisits 及比較月的 prevTaiwanVisits、prevTaiwanSearchVisits、prevTaiwanAiVisits（百萬次）與 aiShare，與 /api/v1/rankings 相同，兩位有效數字',
       },
       { name: 'sources', type: 'object[]', desc: '各追蹤來源的網域數（tag、blog、manual）' },
       { name: 'sites', type: 'object', desc: '以網域為鍵' },
@@ -245,6 +249,7 @@ export const ENDPOINTS: Endpoint[] = [
       { name: 'months[].searchShare', type: 'number | null' },
       { name: 'months[].aiShare', type: 'number | null' },
       { name: 'months[].taiwanShare', type: 'number | null' },
+      { name: 'months[].taiwanOverride', type: 'number', desc: '該月人工指定占比（0–1），未指定時省略' },
       {
         name: 'labels',
         type: 'object[]',

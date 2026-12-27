@@ -51,11 +51,19 @@
   </details>
   </div>
   <section class="block directory" aria-label="網站排行">
+    <section id="traffic-totals" hidden aria-label="整體流量">
+      <div class="total-heading">
+        <h2>整體流量</h2>
+        <select id="total-range" aria-label="統計範圍" disabled></select>
+        <input id="total-custom" type="number" min="1" step="1" required hidden aria-label="自訂前幾站" disabled>
+        <span id="total-period"></span>
+        <details><summary id="total-help">計算方式</summary><div id="total-notes"></div></details>
+      </div>
+      <div id="total-figures" aria-live="polite"></div>
+    </section>
     <div class="highlights" id="highlights" hidden></div>
-    <!--units-->
     <div id="sections" aria-busy="true"><div class="loading-state"><p>正在整理網站排行…</p><div class="skeleton" aria-hidden="true"></div></div></div>
     <noscript><p class="empty">請開啟 JavaScript 使用搜尋，或直接查看<a href="/table/">完整數據</a>。</p></noscript>
-    <p class="phone-marks">≈ 推估、&lt; 上限，點數字看原因</p>
   </section>
   <p class="data-stamp" id="generated"></p>
 </main>
@@ -79,10 +87,10 @@ const monthShort = (m) => `${m.slice(2, 4)}/${m.slice(4)}`;
 // a whole number under a thousand, then k, m below ten billion and b (437, 12.34k, 757.3m, 4031m, 12.34b).
 const limitedTraffic = /*limited-traffic*/false;
 const trafficDigits = /*traffic-digits*/4;
-function visitParts(millions) {
-  const n = Number((millions * 1e6).toPrecision(trafficDigits));
-  const [v, unit] = n >= (trafficDigits === 2 ? 1e9 : 1e10) ? [n / 1e9, 'b'] : n >= 1e6 ? [n / 1e6, 'm'] : n >= 1e3 ? [n / 1e3, 'k'] : [n, ''];
-  if (trafficDigits === 2) return [String(Number(v.toPrecision(2))), unit];
+function visitParts(millions, digits = trafficDigits) {
+  const n = Number((millions * 1e6).toPrecision(digits));
+  const [v, unit] = n >= (digits === 2 ? 1e9 : 1e10) ? [n / 1e9, 'b'] : n >= 1e6 ? [n / 1e6, 'm'] : n >= 1e3 ? [n / 1e3, 'k'] : [n, ''];
+  if (digits === 2) return [String(Number(v.toPrecision(2))), unit];
   if (!unit) return [String(Math.round(v)), ''];
   const r = Number(v.toPrecision(4));
   return [r.toFixed(r >= 1000 ? 0 : 3 - Math.floor(Math.log10(r))), unit];
@@ -115,7 +123,7 @@ function cruxText(n) {
 // Per month: visits, search, AI, Taiwan share, and where the visits came from.
 const V = 0, S = 1, A = 2, T = 3, ORIGIN = 4, USED = 5, BASIS = 6, CAPPED = 8;
 /** How the Taiwan share in use was found (BASIS): not measured by Similarweb, so shown with ≈ or <. */
-const BASIS_NOTE = { 1: '管理員在試算表以 1/N 估算的台灣占比', 2: '沿用這個網站較早月份的台灣占比', 3: 'Similarweb 前 5 大國家沒有台灣：台灣占比不會超過第 5 名，也不會超過 100% 減前 5 名，這是上限' };
+const BASIS_NOTE = { 4: '管理員為這個月份人工指定的台灣占比', 1: '管理員在試算表以 1/N 估算的台灣占比', 2: '沿用這個網站較早月份的台灣占比', 3: 'Similarweb 前 5 大國家沒有台灣：台灣占比不會超過第 5 名，也不會超過 100% 減前 5 名，這是上限' };
 const ORIGIN_NOTE = { 1: '試算表', 2: 'Similarweb 平台補登', 3: '社群貢獻（Similarweb 估算）' };
 function calendar(first, last) {
   const out = [];
@@ -131,6 +139,7 @@ const tagHref = (topic) => {
   const q = new URLSearchParams({ topic, to: state.to, from: state.from });
   if (state.topicMode === 'and') q.set('topicMode', 'and');
   q.set('exclude', state.exclude.filter((t) => t !== topic).join(','));
+  if (state.range !== 30) q.set('range', state.range);
   if (state.source) q.set('source', state.source);
   return '#' + esc(q.toString());
 };
@@ -159,16 +168,17 @@ function row(domain, s) {
   const now = s.m[state.to];
   if (!now || now[V] == null) return null;
   const before = state.from === state.to ? null : s.m[state.from];
-  const taiwanNow = twVisits(now);
-  const taiwanBefore = twVisits(before);
   const listed = state.data.listed?.[domain];
+  const taiwanNow = listed?.taiwanVisits ?? twVisits(now);
+  const taiwanBefore = listed?.prevTaiwanVisits ?? twVisits(before);
   const change = state.from === state.to || taiwanNow == null ? null
     : taiwanBefore > 0 ? taiwanNow / taiwanBefore - 1 : before ? null : 'new';
   const radar = (state.data.radar[domain] || []).at(-1) || null;
   const crux = cruxAt(domain, state.to);
   return {
-    domain, displayDomain: window.displayDomainText(domain), name: window.displayDomainText(s.name || domain), group: s.group, topics: topicsOf(s), visits: now[V], twVisits: listed ? listed.taiwanVisits : taiwanNow, rank: listed?.rank, twBasis: now[BASIS] || 0, twShare: twShare(now), twCapped: now[CAPPED] === 1, prev: before ? before[V] : null,
-    change, search: now[S], ai: now[A], twSearch: listed ? listed.taiwanSearchVisits : now[S] != null && twShare(now) != null ? now[S] * twShare(now) : null, twAi: listed ? listed.taiwanAiVisits : now[A] != null && twShare(now) != null ? now[A] * twShare(now) : null, taiwan: now[T], origin: now[ORIGIN], radar,
+    domain, displayDomain: window.displayDomainText(domain), name: window.displayDomainText(s.name || domain), group: s.group, topics: topicsOf(s), visits: now[V], twVisits: taiwanNow, rank: listed?.rank, twBasis: now[BASIS] || 0, twShare: twShare(now), twCapped: now[CAPPED] === 1, prev: before ? before[V] : null,
+    change, search: now[S], ai: now[A], twSearch: listed ? listed.taiwanSearchVisits : now[S] != null && twShare(now) != null ? now[S] * twShare(now) : null, twAi: listed ? listed.taiwanAiVisits : now[A] != null && twShare(now) != null ? now[A] * twShare(now) : null, taiwan: now[BASIS] === 4 ? twShare(now) : now[T],
+    prevTwVisits: taiwanBefore, priorShare: before ? twShare(before) : null, origin: now[ORIGIN], radar,
     radarSort: radar ? (radar.rank ?? radar.bucket ?? (radar.gt != null ? radar.gt * 10 : null)) : null,
     crux: crux ? crux[1] : null, cruxMonth: crux ? crux[0] : null,
   };
@@ -349,6 +359,7 @@ function readHash() {
   const wanted = SOURCE_OF[q.get('source')] ?? q.get('source');
   state.source = state.data.sources.some((o) => o.source === wanted) ? wanted : null;
   state.hl = q.get('hl');
+  setRange(q.get('range'));
   state.bumpTop = q.get('top') === '20' ? 20 : 10;
   state.query = q.get('q') || '';
   resetList();
@@ -363,6 +374,7 @@ function writeHash() {
   if (!excludesDefault()) q.set('exclude', state.exclude.join(','));
   if (state.source) q.set('source', state.source);
   if (state.hl) q.set('hl', state.hl);
+  if (state.range !== 30) q.set('range', state.range);
   if (state.bumpTop !== 10) q.set('top', String(state.bumpTop));
   if (state.query) q.set('q', state.query);
   const sort = currentSort();
@@ -452,6 +464,7 @@ let drawn = false;
 async function render() {
   const version = ++renderVersion;
   if (limitedTraffic) {
+    totalRange.disabled = customRange.disabled = true;
     const params = new URLSearchParams({ month: state.to, from: state.from, topic: state.active.join(','), topicMode: state.topicMode, exclude: state.exclude.join(','), source: state.source || '', q: state.query });
     try {
       const response = await fetch(`/api/v1/history?${params}`);
@@ -470,6 +483,7 @@ async function render() {
     }
   }
   drawn = true;
+  totalRange.disabled = customRange.disabled = false;
   fillSelects();
   const all = rowsFor(null);
   const counts = new Map();
@@ -485,7 +499,6 @@ async function render() {
   renderChips(topics.map((t) => ({ value: t, text: t, count: counts.get(t) })), sourceCounts());
   const scoped = scopedRows(all);
   document.getElementById('clear-search').hidden = !state.query;
-  document.getElementById('reset').hidden = !state.active.length && state.topicMode === 'or' && excludesDefault() && !state.source && !state.query;
   const q = new URLSearchParams({ month: state.to, topicMode: state.topicMode });
   if (state.from && state.from !== state.to) q.set('from', state.from);
   if (state.active.length) q.set('topic', state.active.join(','));
@@ -531,7 +544,8 @@ function renderResults(scoped = scopedRows()) {
     stamp.textContent = coverage.lastUpdatedAt ? `本月資料最後異動 ${new Date(coverage.lastUpdatedAt).toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })} · 台北時間` : '本月尚無資料異動時間';
   } else { coverageNote.hidden = true; document.getElementById('generated').textContent = '本月尚無資料異動時間'; }
   document.getElementById('result-count').textContent = `${activeKey() ? `${activeKey()}・` : ''}${query ? `${(limitedTraffic ? state.data.total ?? rows.length : rows.length).toLocaleString('zh-TW')} 個搜尋結果` : limitedTraffic && state.data.total > rows.length ? `前 ${rows.length} 站，共 ${state.data.total.toLocaleString('zh-TW')} 站` : `已收錄 ${rows.length.toLocaleString('zh-TW')} 個網站`}`;
-  renderHighlights(query ? [] : rows);
+  summaryRows = rows;
+  renderTotals();
   fillPhoneSort();
   const host = document.getElementById('sections');
   nearEnd.disconnect();
@@ -545,7 +559,9 @@ function renderResults(scoped = scopedRows()) {
 const phone = matchMedia('(max-width: 640px)');
 const placeHighlights = () => {
   const host = document.getElementById('highlights'), list = document.getElementById('sections');
-  if (phone.matches) list.after(host); else list.parentNode.insertBefore(host, list.parentNode.querySelector('.unit-line'));
+  const totals = document.getElementById('traffic-totals');
+  if (phone.matches) list.after(totals, host);
+  else list.before(totals, host);
 };
 placeHighlights();
 phone.addEventListener('change', placeHighlights);
@@ -566,14 +582,120 @@ function fillPhoneSort() {
   document.getElementById('phone-sort').innerHTML = [...PHONE_SORTS, ...(known ? [] : [[now.key, now.dir]])]
     .map(([key, dir]) => `<option value="${key}:${dir}"${key === now.key && dir === now.dir ? ' selected' : ''}>${sortText(key, dir)}</option>`).join('');
 }
+// The cohort follows this month's Taiwan ranking, independent of display sort and pagination.
+// A channel and its denominator always use the very same sites in both months.
+function pairedTotals(rows, comparing) {
+  const measures = [
+    ['台灣搜尋', S, 'taiwanSearchVisits', 'prevTaiwanSearchVisits'],
+    ['台灣 AI', A, 'taiwanAiVisits', 'prevTaiwanAiVisits'],
+    ['台灣造訪', V, 'taiwanVisits', 'prevTaiwanVisits'],
+    ['全站造訪', V],
+  ];
+  return measures.map(([label, column, key, priorKey]) => {
+    const channel = column !== V;
+    // Prefer published figures over multiplying two independently rounded inputs.
+    const value = m => {
+      const share = key ? twShare(m) : 1;
+      return m?.[column] != null && share != null ? m[column] * share : null;
+    };
+    const missing = [];
+    let now = 0, before = 0, base = 0, priorBase = 0;
+    for (const r of rows) {
+      const months = state.data.sites[r.domain].m;
+      const current = months[state.to], prev = months[state.from];
+      const listed = state.data.listed?.[r.domain];
+      const amount = listed?.[key] ?? value(current);
+      const prior = listed?.[priorKey] ?? value(prev);
+      if (amount == null || (comparing && prior == null)) {
+        missing.push(r);
+        continue;
+      }
+      now += amount;
+      if (comparing) before += prior;
+      if (channel) {
+        base += listed?.taiwanVisits ?? twVisits(current);
+        if (comparing) priorBase += listed?.prevTaiwanVisits ?? twVisits(prev);
+      }
+    }
+    const count = rows.length - missing.length;
+    return {
+      label, count, missing, channel, now: count ? now : null, before: count && comparing ? before : null,
+      change: before > 0 ? now / before - 1 : null,
+      share: base > 0 ? now / base : null, priorShare: priorBase > 0 ? before / priorBase : null,
+    };
+  });
+}
+const totalRange = document.getElementById('total-range');
+const customRange = document.getElementById('total-custom');
+let summaryRows = [];
+const ranges = limitedTraffic ? [10, 20, 30] : [10, 20, 30, 50, 100];
+totalRange.innerHTML = ranges.map(n => `<option value="${n}">前 ${n} 站</option>`).join('') +
+  (limitedTraffic ? '' : '<option value="all">全部符合網站</option>') + '<option value="custom">自訂站數</option>';
+if (limitedTraffic) customRange.max = '30';
+function setRange(value) {
+  const n = Number(value);
+  state.range = value === 'all' && !limitedTraffic ? 'all' : Number.isSafeInteger(n) && n > 0 && (!limitedTraffic || n <= 30) ? n : 30;
+  totalRange.value = state.range === 'all' || ranges.includes(state.range) ? String(state.range) : 'custom';
+  customRange.hidden = totalRange.value !== 'custom';
+  customRange.value = String(state.range === 'all' ? 30 : state.range);
+}
+totalRange.addEventListener('change', () => {
+  if (totalRange.value === 'custom') {
+    customRange.hidden = false;
+    customRange.focus({preventScroll:true});
+    customRange.select();
+    return;
+  }
+  setRange(totalRange.value);
+  renderTotals();
+  writeHash();
+});
+customRange.addEventListener('change', () => {
+  if (!customRange.reportValidity()) {
+    customRange.value = String(state.range === 'all' ? 30 : state.range);
+    return;
+  }
+  state.range = customRange.valueAsNumber;
+  renderTotals();
+  writeHash();
+});
+customRange.addEventListener('keydown', event => { if (event.key === 'Enter') customRange.blur(); });
+const shortDate = m => m.slice(0, 4) + '/' + m.slice(4);
+function renderTotals() {
+  document.getElementById('reset').hidden = !state.active.length && state.topicMode === 'or' && excludesDefault() && !state.source && !state.query && state.range === 30;
+  const rows = summaryRows;
+  const cohort = state.range === 'all' ? rows : rows.slice(0, state.range);
+  renderHighlights(state.query.trim() ? [] : cohort);
+  const host = document.getElementById('traffic-totals');
+  host.hidden = !rows.length;
+  if (!rows.length) return;
+  const comparing = state.from !== state.to;
+  const totals = pairedTotals(cohort, comparing);
+  document.getElementById('total-period').textContent = shortDate(state.to) + (comparing ? ' 對比 ' + shortDate(state.from) : '') + ' · ' + cohort.length + ' 站' + (limitedTraffic ? ' · 依公開數值估算' : '');
+  const shareText = value => value == null ? '—' : Number((value * 100).toFixed(3)) + '%';
+  const points = t => {
+    if (t.priorShare == null || t.share == null) return '';
+    const diff = Number(((t.share - t.priorShare) * 100).toFixed(3));
+    return `<span class="${diff < 0 ? 'down' : diff > 0 ? 'up' : ''}">${diff > 0 ? '+' : ''}${diff} 個百分點</span>`;
+  };
+  document.getElementById('total-figures').innerHTML = totals.map(t =>
+    `<div><div class="total-label">${t.label}<small>${t.count} / ${cohort.length} 站</small></div>
+     <div class="total-value"><strong>${millions(t.now, 4)}</strong>${comparing ? deltaHtml(t.change) : ''}</div>
+     ${comparing ? `<div>比較期 ${millions(t.before, 4)}${t.channel ? ' · 占比 ' + shareText(t.priorShare) : ''}</div>` : ''}
+     ${t.channel ? `<div>本期占比 ${shareText(t.share)}　${points(t)}</div>` : ''}</div>`).join('');
+  const gaps = totals.filter(t => t.missing.length);
+  document.getElementById('total-help').textContent = gaps.length ? '查看缺漏與算法' : '計算方式';
+  document.getElementById('total-notes').innerHTML = `依本期台灣造訪排名選站。${comparing ? '各項僅加總兩期都有數值的同一批網站，再計算變化率。比較期為零時不計變化率。' : '各項只加總有數值的網站。'}搜尋與 AI 占比以各自納入的台灣造訪總量為分母。${limitedTraffic ? '公開版依公開估算值計算，最多 30 站。' : ''}` +
+    gaps.map(t => `<p>${t.label}缺資料（${t.missing.length} 站）　${t.missing.map(r => `<a href="${siteHref(r.domain)}">${esc(r.name)}</a>`).join('、')}</p>`).join('');
+}
+
 /** What moved most in the ranking shown: one site each for growth, decline and the share arriving from AI tools. */
-function renderHighlights(rows) {
+function renderHighlights(listed) {
   const host = document.getElementById('highlights');
-  const listed = limitedTraffic ? rows.slice(0, 30) : rows;
   const best = (value, better) => listed.reduce((top, r) => { const v = value(r); return v != null && (!top || better(v, value(top))) ? r : top; }, null);
   const change = (r) => (typeof r.change === 'number' ? r.change : null);
   const aiShare = (r) => state.data.listed?.[r.domain]?.aiShare ?? (r.ai != null && r.visits ? r.ai / r.visits : null);
-  const within = limitedTraffic && state.data.total > listed.length ? `前 ${listed.length} 站中` : '';
+  const within = (state.data.total ?? summaryRows.length) > listed.length ? `前 ${listed.length} 站中` : '';
   const up = best(change, (a, b) => a > b), down = best(change, (a, b) => a < b), ai = best(aiShare, (a, b) => a > b);
   const cards = [
     up && change(up) > 0.0005 ? ['成長最多', up, deltaHtml(up.change), `台灣造訪 ${visits(up.twVisits)}`] : null,
@@ -586,9 +708,9 @@ function renderHighlights(rows) {
 }
 /** Volumes in millions carry an m, so the unit is visible in every cell. */
 /** Visits with a muted unit, for table cells and cards. */
-const millions = (n) => {
+const millions = (n, digits = trafficDigits) => {
   if (n == null) return '—';
-  const [v, unit] = visitParts(n);
+  const [v, unit] = visitParts(n, digits);
   return unit ? `${v}<span class="unit">${unit}</span>` : v;
 };
 /** 台灣造訪量 with ≈ (an estimate) or < (a ceiling) where Similarweb did not measure the share; the title says how. */
@@ -597,6 +719,12 @@ function twCell(r, n = r.twVisits) {
   const pct = trafficDigits === 2 ? String(Number((r.twShare * 100).toPrecision(2))) : r.twShare < 0.1 ? (r.twShare * 100).toFixed(2) : (r.twShare * 100).toFixed(1);
   const note = `${BASIS_NOTE[r.twBasis]}（占比 ${pct}%）${r.twCapped ? '；原本的估算超過這個上限，已改用上限' : ''}`;
   return `<button type="button" class="estimate" data-why="${esc(note)}">${r.twBasis === 3 ? '&lt;' : '≈'}${millions(n)}</button>`;
+}
+function shareCell(r) {
+  const label = r.twBasis === 4 ? `<span class="tag">人工</span> ${pct(r.twShare, 3)}` : pct(r.taiwan);
+  if (r.priorShare == null || r.twShare == null || Math.abs(r.twShare - r.priorShare) < 0.1 - 1e-10) return label;
+  const note = `台灣占比變動達 10 個百分點，請核對。排名採用的占比由 ${shortDate(state.from)} 的 ${pct(r.priorShare,2)} 變為 ${shortDate(state.to)} 的 ${pct(r.twShare,2)}。`;
+  return `<button type="button" class="estimate share-alert" data-why="${esc(note)}" title="${esc(note)}">⚠ ${label}</button>`;
 }
 function rankingRow(r, cal) {
   const tr = document.createElement('tr');
@@ -609,12 +737,12 @@ function rankingRow(r, cal) {
     twVisits: twCell(r),
     visits: millions(r.visits),
     change: `<span class="trend-cell"><span class="spark-cell" title="近一年台灣造訪走勢，各站刻度不同；空心點是比較月份"></span>${deltaHtml(r.change)}</span>`,
-    twSearch: twCell(r, r.twSearch), twAi: twCell(r, r.twAi), taiwan: pct(r.taiwan), radar: radarText(r.radar) || '—',
+    twSearch: twCell(r, r.twSearch), twAi: twCell(r, r.twAi), taiwan: shareCell(r), radar: radarText(r.radar) || '—',
     crux: r.crux == null ? '—' : r.cruxMonth === state.to ? cruxText(r.crux) : `<span title="${esc(`${monthLabel(r.cruxMonth)} 的資料`)}">${cruxText(r.crux)}</span>`,
   };
   const by = currentSort().key;
   tr.innerHTML = COLS.map((c) => `<td class="${c.cls}${c.key === by && hiddenOnPhones(by) ? ' sorted' : ''}" data-name="${plainLabel(c)}">${cells[c.key]}</td>`).join('');
-  const pts = cal.map((k) => ({ key: k, value: k === state.to ? r.twVisits : twVisits(state.data.sites[r.domain].m[k]) }));
+  const pts = cal.map((k) => ({ key: k, value: k === state.to ? r.twVisits : k === state.from ? r.prevTwVisits : twVisits(state.data.sites[r.domain].m[k]) }));
   tr.querySelector('.spark-cell').append(lineChart(pts, { width: 64, height: 24, pad: { t: 3, r: 3, b: 3, l: 3 }, mark: state.from === state.data.months[state.data.months.indexOf(state.to) - 1] ? null : state.from, yMin0: false, label: '台灣造訪' }));
   return tr;
 }
@@ -880,9 +1008,17 @@ document.getElementById('topic-mode').addEventListener('change', (ev) => {
   resetList();
   render();
 });
-document.getElementById('search').addEventListener('input', (ev) => { state.query = ev.target.value; resetList(); render(); });
+const domainInput = document.getElementById('search');
+function updateSearch(event) {
+  if (event.isComposing || state.query === domainInput.value) return;
+  state.query = domainInput.value;
+  resetList();
+  render();
+}
+domainInput.addEventListener('compositionend', updateSearch);
+domainInput.addEventListener('input', updateSearch);
 document.getElementById('clear-search').addEventListener('click', () => { state.query = ''; resetList(); document.getElementById('search').value = ''; render(); document.getElementById('search').focus(); });
-document.getElementById('reset').addEventListener('click', () => { state.query = ''; state.active = []; state.topicMode = 'or'; state.exclude = [...DEFAULT_EXCLUDE]; state.source = null; resetList(); document.getElementById('search').value = ''; render(); document.getElementById('search').focus(); });
+document.getElementById('reset').addEventListener('click', () => { state.query = ''; state.active = []; state.topicMode = 'or'; state.exclude = [...DEFAULT_EXCLUDE]; state.source = null; setRange(30); resetList(); document.getElementById('search').value = ''; render(); document.getElementById('search').focus(); });
 /** Old links opened a site in a drawer (#…&site=example.com); that is now the site's own page. */
 const leaveForSite = () => {
   const site = new URLSearchParams(location.hash.slice(1)).get('site');

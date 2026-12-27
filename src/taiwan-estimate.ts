@@ -1,5 +1,5 @@
-// The Taiwan share a ranking is sorted by (台灣造訪量 = visits × share). Similarweb's own figure
-// wins; a site without one gets, in this order:
+// The Taiwan share a ranking is sorted by (台灣造訪量 = visits × share). A monthly override
+// takes precedence over Similarweb's own figure. If neither is available, use:
 //   manual   the editors' 「/N」 guess in the sheet (1/N of the visits are Taiwan's)
 //   history  the site's latest known share from an earlier month
 //   bound    the ceiling Similarweb's top five countries leave: Taiwan is not among them, so it
@@ -7,7 +7,7 @@
 // A manual or earlier share above that ceiling contradicts Similarweb's own countries and is replaced
 // by the ceiling (a little slack, since both are estimates).
 
-export type TaiwanBasis = 'measured' | 'manual' | 'history' | 'bound';
+export type TaiwanBasis = 'override' | 'measured' | 'manual' | 'history' | 'bound';
 
 export interface TaiwanEstimate {
   /** 0–1: the share the ranking uses. */
@@ -31,6 +31,8 @@ export function taiwanCeiling(countries: Array<{ code: string; share: number }> 
 }
 
 export function estimateTaiwanShare(input: {
+  /** Explicit editor choice for this month only, independent of the source profile. */
+  override?: number;
   measured: number | null;
   countries: Array<{ code: string; share: number }> | null | undefined;
   /** The sheet's 「/N」 divisor. */
@@ -40,6 +42,7 @@ export function estimateTaiwanShare(input: {
 }): TaiwanEstimate | null {
   const { measured, divisor, earlier } = input;
   const max = measured === null ? taiwanCeiling(input.countries) : null;
+  if (input.override !== undefined) return { share: input.override, basis: 'override', max, capped: false };
   if (measured !== null) return { share: measured, basis: 'measured', max: null, capped: false };
   const guess = (share: number, basis: 'manual' | 'history'): TaiwanEstimate =>
     max !== null && share > max * BOUND_SLACK ? { share: max, basis: 'bound', max, capped: true } : { share, basis, max, capped: false };

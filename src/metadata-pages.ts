@@ -12,6 +12,7 @@ import { breakdownFields, breakdownTotals } from './manual-breakdowns.ts';
 import { MANUAL_FORM_SCRIPT } from './manual-form-script.ts';
 import { OCR_IMPORTER, OCR_STYLE } from './manual-ocr.ts';
 import type { ManagedSite } from './metadata.ts';
+import { shiftMonth } from './metrics.ts';
 import { displayHtml, emptyState, favicon, html, layout, notice, siteCrumbs, siteTabs, vol, volText } from './pages.ts';
 
 export interface ManualForm {
@@ -22,6 +23,8 @@ export interface ManualForm {
   free: Array<{ month: string; estimated: boolean }>;
   sheetMonths?: Array<{ month: string; records: number; visits: number | null }>;
   sheetMessage?: string;
+  overrides?: Array<{ month: string; share: number }>;
+  references?: Array<{ month: string; share: number | null; visits: number | null }>;
   message?: string;
   error?: string;
   errorFields?: string[];
@@ -165,12 +168,59 @@ ${tagInput('topics', '標籤', draft?.topics ?? site.baseTopics.join(', '), '點
   );
 }
 
+/** This form saves independently of the platform figures and their per-tab drafts. */
+function shareForm(domain: string, month: string, choices: string[], form: ManualForm) {
+  const overrides = new Map(form.overrides?.map((row) => [row.month, row.share]));
+  const references = new Map(form.references?.map((row) => [row.month, row]));
+  const inputValue = (m: string) => (overrides.has(m) ? String(Number((overrides.get(m)! * 100).toPrecision(12))) : '');
+  const options = choices
+    .filter((m) => validManualMonth(m))
+    .map((m) => {
+      const row = references.get(m);
+      const original = row?.share == null ? '無資料' : percent(row.share, 3);
+      const prior = references.get(shiftMonth(m, -1))?.share;
+      const alert = prior != null && row?.share != null && Math.abs(row.share - prior) >= 0.1 - 1e-10;
+      const description = `全站造訪 ${row?.visits == null ? '—' : volText(row.visits)}　原始占比 ${original}${prior != null ? '　上月 ' + percent(prior, 3) : ''}${alert ? '　⚠ 相差至少 10 個百分點，請核對' : ''}`;
+      return `<option value="${html(m)}" data-value="${inputValue(m)}" data-info="${html(description)}"${m === month ? ' selected' : ''}>${html(monthLabel(m))}${overrides.has(m) ? '（人工）' : ''}</option>`;
+    });
+  return `<form class="share-form" method="post" action="/site/${html(domain)}/manual/taiwan-share">
+    <div><strong>人工設定台灣占比</strong><span class="note">只影響指定月份的台灣流量估算與排名，保留原始資料。可單獨儲存。</span></div>
+    <div class="share-controls"><label>月份 <select name="month" required>${options.join('')}</select></label>
+    <label>台灣占比 <input name="share" type="number" inputmode="decimal" min="0" max="100" step="any" value="${inputValue(month)}" required placeholder="例如 0.2"> %</label>
+    <button type="submit" name="action" value="save">儲存占比</button>
+    <button type="submit" class="quiet" name="action" value="clear" formnovalidate>恢復原值</button>
+    <span class="share-info" role="status"></span></div>
+    </form>
+    <script>
+    (() => {
+      const form = document.currentScript.previousElementSibling;
+      const month = form.elements.month;
+      const update = () => {
+        const option = month.selectedOptions[0];
+        form.elements.share.value = option?.dataset.value ?? '';
+        form.querySelector('[value=clear]').disabled = !option?.dataset.value;
+        form.querySelector('.share-info').textContent = option?.dataset.info ?? '';
+      };
+      month.addEventListener('change',update);
+      update();
+    })();
+    </script>`;
+}
+
 /** Copying months from Similarweb's platform for a domain its free data does not estimate. */
 export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: ManualForm) {
   const d = form.draft ?? {};
   const byMonth = new Map(form.months.map((m) => [m.month, m]));
   const selected = d.month ?? form.selectedMonth;
-  const choices = [...new Set([...form.choices, ...byMonth.keys(), ...(selected ? [selected] : [])])]
+  const choices = [
+    ...new Set([
+      ...form.choices,
+      ...byMonth.keys(),
+      ...(form.overrides ?? []).map((row) => row.month),
+      ...(form.references ?? []).map((row) => row.month),
+      ...(selected ? [selected] : []),
+    ]),
+  ]
     .filter((month) => validManualMonth(month))
     .sort()
     .reverse();
@@ -212,6 +262,7 @@ export function manualPage(site: Pick<ManagedSite, 'domain' | 'name'>, form: Man
     `${form.error ? notice('error', `<b>尚未儲存。</b>${html(form.error)} 已填內容仍保留，請修正後再按儲存。${(form.errorFields ?? []).map((key) => `<a href="#manual-${html(key)}">前往欄位</a>`).join('　')}`, ' id="manual-error" tabindex="-1"') : flash(undefined, form.message)}
 <link rel="stylesheet" href="${OCR_STYLE}">
 <section class="block manual-workspace">
+${shareForm(site.domain, month, choices, form)}
 <div class="manual-intro"><div><h2>對照截圖補登</h2><p class="note">可直接填寫，或選取截圖後核對辨識結果。</p></div><a href="${html(proUrl(site.domain))}" rel="noopener">開啟 Similarweb ↗</a></div>
 <dialog class="manual-earlier" open aria-labelledby="earlier-title">
 <form id="manual-month-picker" class="manual-month-picker" method="get" action="/site/${html(site.domain)}/manual/">
@@ -359,7 +410,7 @@ ${tagInput('add', '要加上的標籤', draft?.add ?? '', '加到每個選取的
  const search = document.getElementById('manage-search'), topic = document.getElementById('manage-topic');
  const filter = () => { let count = 0; rows.forEach(r => { const out = !window.displayDomainText(r.dataset.name + ' ' + r.dataset.domain).toLowerCase().includes(window.displayDomainText(search.value.trim()).toLowerCase()) || (topic.value && !JSON.parse(r.dataset.topics).includes(topic.value)); r.toggleAttribute('data-out', !!out); if (!out) count++; }); document.getElementById('manage-empty').hidden = count > 0;document.getElementById('select-visible').disabled = !count; document.getElementById('manage-count').textContent = count + ' 個網站'; rows[0]?.closest('table').dispatchEvent(new Event('traffic:rows')); };
  document.getElementById('manage-reset')?.addEventListener('click',event=>{event.preventDefault();search.value='';topic.value='';filter();search.focus();});
- search.addEventListener('input', filter); topic.addEventListener('change', filter);
+ search.addEventListener('input', event => { if (!event.isComposing) filter(); }); search.addEventListener('compositionend', filter); topic.addEventListener('change', filter);
  rows.forEach(r => r.querySelector('input').addEventListener('change', e => { const selected = new Set(selection()); if(e.target.checked) selected.add(r.dataset.domain); else selected.delete(r.dataset.domain); field.value = [...selected].map(window.displayDomainText).join('\\n'); sync(); }));
  field.addEventListener('input', sync);
  document.getElementById('select-visible').addEventListener('click', () => { field.value = [...document.querySelectorAll('tr[data-domain]')].filter(r => !r.hasAttribute('data-out')).slice(0, 200).map(r => window.displayDomainText(r.dataset.domain)).join('\\n'); sync(); });

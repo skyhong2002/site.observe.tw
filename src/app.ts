@@ -14,8 +14,8 @@ import {
   syncCollections,
   validCollectionMonth,
 } from './collection.ts';
-import { collectionPage, collectionSearchText, validCollectionSort, validCollectionSource } from './collection-pages.ts';
-import { type CollectionReportQuery, collectionReportPage, loadCollectionReport } from './collection-report.ts';
+import { collectionPage, collectionSearchText, comparisonParams, validCollectionSort, validCollectionSource } from './collection-pages.ts';
+import { type CollectionReportQuery, collectionReportPage, prepareCollectionReport } from './collection-report.ts';
 import {
   communityEnabled,
   communityProfile,
@@ -107,6 +107,7 @@ import { loadQueue, serviceStatus } from './status.ts';
 import { loadTraffic } from './store.ts';
 import { STYLE, STYLE_HREF, TABLES_HREF, TABLES_SCRIPT } from './style.ts';
 import { latestTopics } from './tags.ts';
+import { loadTaiwanOverrides, setTaiwanOverride } from './taiwan-overrides.ts';
 import { activeRules, PRODUCTS } from './tech.ts';
 import { browserFetcher } from './tech-browser.ts';
 import { loadManualTech, manualTechPage, saveManualTech } from './tech-manual.ts';
@@ -114,7 +115,6 @@ import { techDomainPage, techOverview, techPage, techSection } from './tech-page
 import { checkNow, knownTechDomains, lastTechRun, loadTech, type TechRecord } from './tech-scan.ts';
 import { aggregateTopics } from './topics.ts';
 import { limitedTraffic, limitRows, publicTraffic, trafficAccess, twoDigits, visibleChannel } from './traffic-access.ts';
-import { unitLine } from './units.ts';
 import { moderateWish, startRequest, verifyWatch, watchMessages, watchRequests } from './watch-requests.ts';
 import { watchTagSuggestions } from './watch-tags.ts';
 
@@ -129,7 +129,6 @@ const REPORT = readFileSync(new URL('./report.html', import.meta.url), 'utf8')
   .replace('<!--js-->', JS_FLAG)
   .replace('<!--tabs-->', sectionTabs('report'))
   .replace('<!--method-->', METHOD_LINK)
-  .replace('<!--units-->', unitLine(true))
   .replace('<!--header-->', siteHeader('report'))
   .replace('</body>', `${SITE_CARD_SCRIPT}</body>`)
   .replace(
@@ -504,9 +503,9 @@ export function buildApp(
   ) => {
     const site = await manualSiteFor(domain);
     if (!site) return null;
-    const [months, traffic, collection, sheetMonths] = await Promise.all([
+    const [months, traffic, collection, sheetMonths, overrides] = await Promise.all([
       loadManualMonths(pool, { domain: site.domain }),
-      loadTraffic(pool, [site.domain]),
+      siteData(pool, site.domain),
       rows<{ month: string }>(pool, 'SELECT month FROM collection_domains WHERE domain = ?', [site.domain]),
       rows<NonNullable<ManualForm['sheetMonths']>[number]>(
         pool,
@@ -514,9 +513,26 @@ export function buildApp(
          FROM ${visibleSheetRows} sheet WHERE domain = ? GROUP BY month ORDER BY month DESC`,
         [site.domain],
       ),
+      loadTaiwanOverrides(pool, { domain: site.domain }),
     ]);
-    const free = (traffic.get(site.domain)?.monthly ?? []).slice(-3).map((m) => ({ month: m.month, estimated: estimated(m.visits) }));
-    return manualPage(site, { months, choices: [...recentMonths(), ...collection.map((r) => r.month)], free, sheetMonths, ...form });
+    const free = (traffic?.months ?? [])
+      .filter((m) => m.similarweb !== null || m.noEstimate)
+      .slice(-3)
+      .map((m) => ({ month: m.month, estimated: m.similarweb !== null }));
+    const references = (traffic?.months ?? []).map((m) => ({
+      month: m.month,
+      share: m.taiwanShare,
+      visits: m.similarweb ?? m.manual ?? m.community ?? m.sheet,
+    }));
+    return manualPage(site, {
+      months,
+      choices: [...recentMonths(), ...collection.map((r) => r.month)],
+      free,
+      sheetMonths,
+      references,
+      overrides,
+      ...form,
+    });
   };
   const DONE: Record<string, string> = { saved: '已儲存。', deleted: '已刪除這個月份的補登數字。' };
   app.get<{ Params: { domain: string }; Querystring: { saved?: string } }>('/site/:domain/edit/', async (request, reply) => {
@@ -525,7 +541,7 @@ export function buildApp(
     if (!page) return reply.code(404).send({ error: 'not found' });
     return reply.type('text/html').send(page);
   });
-  app.get<{ Params: { domain: string }; Querystring: { done?: string; month?: string; sheet?: string } }>(
+  app.get<{ Params: { domain: string }; Querystring: { done?: string; month?: string; sheet?: string; ratio?: string } }>(
     '/site/:domain/manual/',
     async (request, reply) => {
       if (!(await requireEditor(request, reply, request.url))) return reply;
@@ -540,7 +556,13 @@ export function buildApp(
         error = cause.message;
       }
       const page = await manualFor(request.params.domain, {
-        message: error ? undefined : message,
+        message: error
+          ? undefined
+          : request.query.ratio === 'saved'
+            ? '已儲存本月人工占比。'
+            : request.query.ratio === 'cleared'
+              ? '已恢復本月原有占比算法。'
+              : message,
         error,
         errorFields: error ? ['month'] : [],
         selectedMonth,
@@ -554,6 +576,26 @@ export function buildApp(
         .send(page);
     },
   );
+  app.post<{ Params: { domain: string }; Body: Record<string, string> }>('/site/:domain/manual/taiwan-share', async (request, reply) => {
+    const editor = await requireEditor(request, reply, `/site/${request.params.domain}/manual/`);
+    if (!editor) return reply;
+    if (!trafficAccess.getStore()) return reply.code(403).send({ error: 'full traffic access required' });
+    const site = await manualSiteFor(request.params.domain);
+    if (!site) return reply.code(404).send({ error: 'not found' });
+    try {
+      const month = await setTaiwanOverride(pool, site.domain, editor.email, request.body ?? {});
+      views.clear();
+      historyCache = null;
+      contextCache = null;
+      return reply.redirect(
+        `/site/${site.domain}/manual/?month=${month}&ratio=${request.body.action === 'clear' ? 'cleared' : 'saved'}`,
+        303,
+      );
+    } catch (error) {
+      if (!(error instanceof ManualInputError)) throw error;
+      return reply.code(400).send({ error: error.message });
+    }
+  });
   app.post<{ Params: { domain: string }; Body: { month?: string } }>('/site/:domain/manual/delete-sheet-month', async (request, reply) => {
     const domain = publicDomain(request.params.domain);
     if (!domain) return reply.code(404).send({ error: 'not found' });
@@ -1269,23 +1311,30 @@ export function buildApp(
     const month = request.query.month ?? currentMonth;
     const search = collectionSearchText(request.query.q);
     if (!validCollectionMonth(month)) return reply.code(400).send({ error: 'invalid month' });
-    const [collection, months, editor, collectors] = await Promise.all([
+    const shortReport = request.query.view === 'report' || (request.query.source === 'none' && request.query.view !== 'collection');
+    const from =
+      shortReport && validCollectionMonth(request.query.from) && request.query.from < month ? request.query.from : shiftMonth(month, -1);
+    // The report uses the ranking cache. Collection priority uses the original source figures.
+    const [collection, months, editor, collectors, current, previous, metadata] = await Promise.all([
       loadCollection(pool, config, month),
       collectionMonths(pool, config),
       editors.currentEditor(request),
       distributedStatus(pool, config),
+      view(month),
+      view(from),
+      tagContext(),
     ]);
+    const entries = prepareCollectionReport(collection, current, previous, [...metadata.sites.values()]);
     const state = ['all', 'missing', 'pending', 'retry', 'retry-wait', 'manual-needed', 'complete'].includes(request.query.state ?? '')
       ? request.query.state!
       : 'all';
     reply.type('text/html; charset=utf-8');
-    if (request.query.view === 'report' || (request.query.source === 'none' && request.query.view !== 'collection')) {
-      const from = validCollectionMonth(request.query.from) && request.query.from < month ? request.query.from : shiftMonth(month, -1);
+    if (shortReport) {
       return collectionReportPage(
         collection,
         [...new Set([month, from, ...months])].sort().reverse(),
         from,
-        await loadCollectionReport(pool, collection, from),
+        { entries },
         { ...request.query, q: search },
         !!editor,
       );
@@ -1302,6 +1351,8 @@ export function buildApp(
       collectors?.mode === 'distributed' ? undefined : await fetchPolicy(pool, config),
       validCollectionSort(request.query.sort),
       {
+        report: entries,
+        ...comparisonParams(request.query),
         search,
         unupdated: request.query.unupdated === '1',
         nodes: collectors?.mode === 'distributed' ? collectors.activeNodes.length : undefined,
@@ -1320,6 +1371,9 @@ export function buildApp(
       month?: string;
       state?: string;
       filterPriority?: string;
+      topic?: string;
+      exclude?: string;
+      needs?: string;
       page?: string;
       source?: string;
       sort?: string;
@@ -1370,7 +1424,16 @@ export function buildApp(
     const source = validCollectionSource(request.body?.source);
     const sort = validCollectionSort(request.body?.sort);
     const search = collectionSearchText(request.body?.q);
-    const params = new URLSearchParams({ month, state, priority: String(filterPriority), source, sort, page: String(page), saved: domain });
+    const params = new URLSearchParams({
+      month,
+      state,
+      priority: String(filterPriority),
+      source,
+      sort,
+      page: String(page),
+      saved: domain,
+      ...comparisonParams(request.body),
+    });
     if (expedite || request.body?.view === 'collection') params.set('view', 'collection');
     if (expedite) params.set('expedite', expedite);
     if (search) params.set('q', search);
@@ -1408,7 +1471,7 @@ export function buildApp(
       /** What choosing each tag would list, less the sites another excluded tag leaves out. */
       filterCounts: result?.chips ?? [],
       total: result?.total ?? 0,
-      // The rank and figures /api/v1/rankings publishes, so the pages agree. The change is left to the page, from the rounded history.
+      // The rank and figures /api/v1/rankings publishes, so the pages agree. The page calculates changes from the same published values.
       listed: Object.fromEntries(
         (result?.list ?? []).map((s) => [
           s.domain,
@@ -1417,6 +1480,9 @@ export function buildApp(
             taiwanVisits: s.taiwanVisits,
             taiwanSearchVisits: s.taiwanSearchVisits,
             taiwanAiVisits: s.taiwanAiVisits,
+            prevTaiwanVisits: s.prevTaiwanVisits,
+            prevTaiwanSearchVisits: s.prevTaiwanSearchVisits,
+            prevTaiwanAiVisits: s.prevTaiwanAiVisits,
             aiShare: s.aiShare,
           },
         ]),
@@ -1467,7 +1533,7 @@ export function buildApp(
       '流量(百萬)',
       '台灣造訪(百萬)',
       '台灣占比採用',
-      '台灣占比依據(measured/manual/history/bound)',
+      '台灣占比依據(measured/manual/history/bound/override)',
       '成長',
       '上月名次',
       '搜尋S',
@@ -1986,7 +2052,7 @@ export function buildApp(
 }
 
 export async function siteData(pool: Pool, domain: string): Promise<SitePage | null> {
-  const [traffic, labels, watchers, [state], radar, metadata, manual, crowd, crux, community] = await Promise.all([
+  const [traffic, labels, watchers, [state], radar, metadata, manual, crowd, crux, community, overrides] = await Promise.all([
     loadTraffic(pool, [domain]),
     rows<{
       month: string;
@@ -2024,7 +2090,9 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
     loadCrowd(pool, [domain]),
     loadCrux(pool, [domain]),
     loadCommunity(pool, undefined, [domain]),
+    loadTaiwanOverrides(pool, { domain }),
   ]);
+  const overrideByMonth = new Map(overrides.map((row) => [row.month, row.share]));
   const t = traffic.get(domain);
   if (
     !t &&
@@ -2100,6 +2168,7 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
         manual: byHand.has(month) ? (byHand.get(month)?.visits ?? 0) / 1e6 : null,
         sheet: sh && !sh.adjusted ? sh.visits : null,
         ...shares,
+        taiwanOverride: overrideByMonth.get(month),
       };
     }),
     // The newest month Similarweb profiled with an estimate: rank, engagement, every channel and the top countries.

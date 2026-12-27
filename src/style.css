@@ -960,33 +960,6 @@ th.l {
   font-size: 13px;
   line-height: 22px;
 }
-.collection-table th:nth-child(1) {
-  width: 17%;
-}
-.collection-table th:nth-child(2) {
-  width: 8%;
-}
-.collection-table th:nth-child(3) {
-  width: 10%;
-}
-.collection-table th:nth-child(4) {
-  width: 11%;
-}
-.collection-table th:nth-child(5) {
-  width: 15%;
-}
-.collection-table th:nth-child(6) {
-  width: 15%;
-}
-.collection-table th:nth-child(7) {
-  width: 7%;
-}
-.collection-table th:nth-child(8) {
-  width: 10%;
-}
-.collection-table th:nth-child(9) {
-  width: 7%;
-}
 .collection-table td {
   vertical-align: top;
   padding: 6px 8px;
@@ -1635,39 +1608,6 @@ button.estimate:hover {
 }
 .why[hidden] {
   display: none;
-}
-/* What the units mean, beside the switch to 萬 and 億. */
-.unit-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px 10px;
-  margin: 0 0 10px;
-  color: var(--muted);
-  font-size: 12px;
-}
-.unit-line button {
-  min-height: 26px;
-  padding: 2px 10px;
-  border-color: var(--grid);
-  border-radius: 999px;
-  background: var(--page);
-  color: var(--ink-2);
-  font-size: 12px;
-}
-.unit-line button:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-.unit-marks {
-  margin-left: auto;
-}
-:root:not([data-units="zh"]) .units-zh,
-:root[data-units="zh"] .units-en {
-  display: none;
-}
-:root[data-units="zh"] .unit {
-  margin-left: 2px;
 }
 .quiet-note {
   margin: 0 0 12px;
@@ -5366,12 +5306,6 @@ th a .arrow {
     grid-column: 1 / -1;
     grid-row: 2;
   }
-  .unit-marks {
-    margin-left: 0;
-  }
-  .unit-line button {
-    min-height: 32px;
-  }
   /* A manager's five site tabs fit one line on every page of a site. */
   .subnav:has(a:nth-child(5)) {
     display: grid;
@@ -5412,8 +5346,7 @@ main summary {
 }
 
 /* Thumbs: the header, fields and main controls are 44px; text fields are 16px, below which an iPhone zooms the page. */
-.phone-sort,
-.phone-marks {
+.phone-sort {
   display: none;
 }
 @media (max-width: 1023px) {
@@ -5479,11 +5412,11 @@ main summary {
     min-height: 44px;
   }
   /* Small controls beside text answer to a 44px touch without pushing the text apart. */
-  :is(.subnav a, .chip-filter, .chip-more, .unit-line button, .mobile-columns, .coverage-disclosure > summary) {
+  :is(.subnav a, .chip-filter, .chip-more, .mobile-columns, .coverage-disclosure > summary) {
     position: relative;
     isolation: isolate;
   }
-  :is(.subnav a, .chip-filter, .unit-line button, .mobile-columns, .coverage-disclosure > summary)::after {
+  :is(.subnav a, .chip-filter, .mobile-columns, .coverage-disclosure > summary)::after {
     content: "";
     position: absolute;
     z-index: -1;
@@ -5506,9 +5439,6 @@ main summary {
 @media (max-width: 359px) {
   .site .brand-logo {
     width: 104px;
-  }
-  .unit-line button {
-    padding-inline: 8px;
   }
 }
 
@@ -5571,26 +5501,6 @@ main summary {
     gap: 8px;
     margin-bottom: 8px;
     line-height: 22px;
-  }
-  .report-page .unit-line {
-    flex-wrap: nowrap;
-    justify-content: space-between;
-    gap: 4px;
-    margin-bottom: 6px;
-    font-size: 13px;
-  }
-  .report-page .unit-line .unit-marks {
-    display: none;
-  }
-  .report-page .unit-line button {
-    flex: none;
-    font-size: 13px;
-  }
-  .phone-marks {
-    display: block;
-    margin: 10px 0 16px;
-    color: var(--muted);
-    font-size: 13px;
   }
   .report-page .change-cell .wide-word {
     display: none;
@@ -5699,4 +5609,128 @@ main summary {
   .report-page:not(.show-all-columns) .ranking-table .change-cell:has(.change-compare) {
     width: 108px;
   }
+}
+
+#traffic-totals {
+  margin: 6px 0 12px;
+  border: 1px solid var(--axis);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.total-heading,
+.total-value,
+.total-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.total-heading {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--grid);
+}
+#traffic-totals h2 {
+  font-size: 16px;
+  margin: 0;
+  color: var(--ink);
+}
+.total-heading :is(select, input) {
+  font: inherit;
+  background: var(--chip);
+  color: var(--ink);
+  border-radius: 6px;
+  border: 1px solid var(--axis);
+  padding: 5px 8px;
+  min-height: 32px;
+}
+#total-custom {
+  width: 84px;
+}
+.total-heading details {
+  margin-left: auto;
+}
+.total-heading details[open] {
+  flex-basis: 100%;
+}
+#total-help {
+  color: var(--accent);
+  cursor: pointer;
+}
+#total-notes {
+  line-height: 1.8;
+  max-height: 180px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#total-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 14px 0;
+  line-height: 1.6;
+}
+#total-figures > div {
+  padding: 0 18px;
+}
+#total-figures > div + div {
+  border-left: 1px solid var(--axis);
+}
+.total-label {
+  font-size: 14px;
+  color: var(--ink-2);
+  justify-content: space-between;
+}
+.total-label small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.total-value {
+  font-size: 16px;
+  color: var(--ink);
+}
+.total-value strong {
+  font-size: 25px;
+  line-height: 1.5;
+}
+.total-value .unit {
+  font-size: 0.75em;
+}
+@media (max-width: 990px) {
+  #total-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 14px;
+  }
+  #total-figures > div:nth-child(3) {
+    border: 0;
+  }
+}
+@media (max-width: 640px) {
+  #traffic-totals {
+    font-size: 12px;
+  }
+  #total-figures > div,
+  .total-heading {
+    padding-inline: 9px;
+  }
+  .total-heading,
+  .total-label,
+  .total-value {
+    gap: 2px 6px;
+  }
+  .total-value strong {
+    font-size: 19px;
+  }
+  .total-value,
+  .total-label {
+    font-size: 13px;
+  }
+  #total-period {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+.ranking-table .share-alert {
+  color: var(--warn);
 }

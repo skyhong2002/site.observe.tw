@@ -224,6 +224,16 @@ describe.skipIf(!url)('monthly collection database', () => {
     ]);
     expect(dueDomains(await loadCandidates(pool, config(), at), at)).toEqual(c.queue.map((e) => e.domain));
   });
+  it('keeps monthly reporting overrides out of the next collection queue', async () => {
+    await watch('leader.com', 'next.tw');
+    await save('leader.com', '202609', 1_000_000, { ...profile('202609'), countries: [{ code: 'TW', share: 0.6 }] });
+    await save('next.tw', '202609', 500_000);
+    const priorities = async () => (await loadCollection(pool, config(), '202610', at)).queue.map((e) => [e.domain, e.priority, e.score]);
+    const before = await priorities();
+    expect(before[0]).toEqual(['leader.com', 2, 0.6]);
+    await pool.query("INSERT INTO taiwan_share_overrides(domain,month,share,updated_by) VALUES ('leader.com','202609',0.2,'test')");
+    expect(await priorities()).toEqual(before);
+  });
   it('lets a site with a rare tag go ahead of a bigger site with only common tags', async () => {
     const common = Array.from({ length: 21 }, (_, i) => `common${i}.tw`);
     await watch('core.tw', 'rare.tw', 'small-rare.tw', ...common);

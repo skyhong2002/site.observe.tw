@@ -1,9 +1,13 @@
 import { type Collection, type CollectionEntry, canExpedite, coverageFields, FIELD_LABELS, PRIORITY_LABELS } from './collection.ts';
+import { collectionTags, comparisonNeeds, matchesComparison, splitTags } from './collection-filters.ts';
+import type { CollectionReport } from './collection-report.ts';
 import { cruxLabel } from './crux.ts';
 import { displayDomainText } from './domain-display.ts';
 import type { FetchPolicy } from './fetch-policy.ts';
-import { CHANNELS, domainSearch, emptyState, favicon, fieldScope, html, layout, notice, table, tw, unupdatedFilter } from './pages.ts';
+import { shiftMonth } from './metrics.ts';
+import { CHANNELS, domainSearch, emptyState, favicon, fieldScope, html, layout, notice, table, tw, unupdatedFilter, vol } from './pages.ts';
 import { publicDomain } from './similarweb.ts';
+import { limitedTraffic } from './traffic-access.ts';
 
 // Server sorting applies to the entire result, not just the rows loaded on this page.
 // Move the original control on phones so there is still exactly one GET parameter.
@@ -47,6 +51,12 @@ const SOURCES = [
 export const validCollectionSource = (value = '') => (SOURCES.some(([key]) => value === key) ? value : 'all');
 const SORTS = [
   ['updated-desc', '更新時間：新到舊'],
+  ['previous-desc', '上月台灣造訪：高到低'],
+  ['previous-asc', '上月台灣造訪：低到高'],
+  ['current-desc', '本月台灣造訪：高到低'],
+  ['current-asc', '本月台灣造訪：低到高'],
+  ['tags-asc', '標籤：升冪'],
+  ['tags-desc', '標籤：降冪'],
   ['updated-asc', '更新時間：舊到新'],
   ['request-desc', '抓取時間：新到舊'],
   ['request-asc', '抓取時間：舊到新'],
@@ -55,12 +65,41 @@ const SORTS = [
 ];
 export const validCollectionSort = (value = '') => (SORTS.some(([key]) => value === key) ? value : 'updated-desc');
 export const collectionSearchText = (value: unknown) => (typeof value === 'string' ? value.trim().slice(0, 500) : '');
+const NEEDS = [
+  ['all', '全部狀況'],
+  ['empty', '完全無資料'],
+  ['partial', '缺部分欄位'],
+  ...comparisonNeeds.map(([value, label]) => [value, label.replace('比較月', '上月')]),
+];
+export const comparisonParams = (input: { topic?: string; exclude?: string; needs?: string }) => {
+  const params: Record<string, string> = {};
+  const wanted = splitTags(input.topic);
+  const excluded = splitTags(input.exclude).filter((tag) => !wanted.includes(tag));
+  if (wanted.length) params.topic = wanted.join(',');
+  if (excluded.length) params.exclude = excluded.join(',');
+  if (input.needs && input.needs !== 'all' && NEEDS.some(([k]) => k === input.needs)) params.needs = input.needs;
+  return params;
+};
+type ReportMap = Map<string, CollectionReport['entries'][number]>;
 const updatedAt = (e: CollectionEntry) =>
   [e.automaticVisitsAt, e.automaticProfileAt, e.manualUpdatedAt, e.communityProvenance?.fetchedAt].filter(Boolean).sort().at(-1) ?? null;
 /** Display ordering only: never change the worker's priority queue. Missing timestamps always go last. */
-export function sortCollectionEntries(entries: CollectionEntry[], sort = 'updated-desc') {
+export function sortCollectionEntries(entries: CollectionEntry[], sort = 'updated-desc', report: ReportMap = new Map()) {
   const selected = validCollectionSort(sort);
+  const [field, direction] = selected.split('-');
   return [...entries].sort((a, b) => {
+    if (['previous', 'current', 'tags'].includes(field)) {
+      const value = (domain: string) => {
+        const row = report.get(domain);
+        if (field === 'tags') return row?.topicText || null;
+        return (field === 'previous' ? row?.prevTaiwanVisits : row?.taiwanVisits) ?? null;
+      };
+      const left = value(a.domain),
+        right = value(b.domain);
+      if (left === null || right === null) return Number(left === null) - Number(right === null);
+      const order = typeof left === 'string' ? left.localeCompare(String(right), 'zh-TW') : left - Number(right);
+      return (direction === 'asc' ? order : -order) || a.domain.localeCompare(b.domain);
+    }
     if (selected === 'priority') return 0;
     if (selected === 'crux') return (a.cruxRank ?? 1e12) - (b.cruxRank ?? 1e12);
     const left = selected.startsWith('request-') ? a.lastRequestAt : updatedAt(a);
@@ -136,7 +175,7 @@ function requestCell(e: CollectionEntry) {
 function missingCell(e: CollectionEntry) {
   if (e.complete) return `<span class="collection-status is-complete">${glyph('complete')}已齊</span>`;
   const status = `<span class="collection-status is-${e.status}">${glyph(e.status === 'manual-needed' ? 'manual' : 'pending')}${e.status === 'retry-wait' && e.nextAttemptAt ? `${stamp(e.nextAttemptAt)} 後重試` : STATUS[e.status]}</span>`;
-  const count = `<span class="collection-missing-count">缺 ${e.missing.length}／${Object.keys(e.fields).length}</span>`;
+  const count = `<span class="collection-missing-count">${e.status === 'pending' && !Object.values(e.fields).some(Boolean) ? '無資料 · ' : ''}缺 ${e.missing.length}／${Object.keys(e.fields).length}</span>`;
   const fields = e.missing.map(fieldLabel);
   return `<details class="collection-missing"><summary>${status}${count}</summary><ul>${fields.map((name) => `<li>${html(name)}</li>`).join('')}</ul></details>
     <div class="phone-gap">${status}<div>${count}<p>${html(fields.join('、'))}</p></div></div>`;
@@ -178,36 +217,75 @@ export function collectionPage(
     search = '',
     unupdated = false,
     nodes,
-  }: { expedite?: { enabled: boolean; notice?: 'add' | 'remove' }; search?: string; unupdated?: boolean; nodes?: number } = {},
+    report = [],
+    topic,
+    exclude,
+    needs,
+  }: {
+    report?: CollectionReport['entries'];
+    topic?: string;
+    exclude?: string;
+    needs?: string;
+    expedite?: { enabled: boolean; notice?: 'add' | 'remove' };
+    search?: string;
+    unupdated?: boolean;
+    nodes?: number;
+  } = {},
 ) {
   const { month, summary } = collection;
   source = validCollectionSource(source);
   sort = validCollectionSort(sort);
   const text = search.toLocaleLowerCase();
   const domain = publicDomain(search);
+  const byDomain = new Map(report.map((row) => [row.domain, row]));
+  const params = comparisonParams({ topic, exclude, needs });
+  const wanted = splitTags(params.topic),
+    excluded = splitTags(params.exclude);
+  const topics = new Map<string, number>();
+  for (const row of report) for (const tag of row.topics) topics.set(tag, (topics.get(tag) ?? 0) + 1);
+  for (const tag of [...wanted, ...excluded]) if (!topics.has(tag)) topics.set(tag, 0);
+  const matches = (e: CollectionEntry) => {
+    const row = byDomain.get(e.domain);
+    if (!wanted.every((tag) => row?.topics.includes(tag)) || excluded.some((tag) => row?.topics.includes(tag))) return false;
+    if (!params.needs) return true;
+    const empty = !Object.values(e.fields).some(Boolean);
+    if (params.needs === 'empty') return empty;
+    if (params.needs === 'partial') return !empty && !e.complete;
+    return !!row && matchesComparison(row, params.needs);
+  };
   const eligible = collection.entries.filter(
     (e) =>
+      matches(e) &&
       (filter === 'all' || (filter === 'missing' ? !e.complete : e.status === filter)) &&
       (!priority || e.priority === priority) &&
       (!unupdated || !updatedAt(e)) &&
       (!text ||
         (domain !== null && e.domain.includes(domain)) ||
         e.domain.includes(text) ||
-        displayDomainText(`${e.name} ${e.domain}`).toLocaleLowerCase().includes(text)),
+        displayDomainText(`${byDomain.get(e.domain)?.name ?? e.name} ${e.domain}`)
+          .toLocaleLowerCase()
+          .includes(text)),
   );
   const filtered = sortCollectionEntries(
     eligible.filter((e) => matchesSource(e, source)),
     sort,
+    byDomain,
   );
   const count = 100;
   const totalPages = Math.max(1, Math.ceil(filtered.length / count));
   const at = Math.min(Math.max(1, Math.floor(page) || 1), totalPages);
   const searchParams: Record<string, string> = search ? { q: search } : {};
   if (unupdated) searchParams.unupdated = '1';
+  Object.assign(searchParams, params);
+  const extraFields = (includeNeeds = true) =>
+    Object.entries(params)
+      .filter(([key]) => includeNeeds || key !== 'needs')
+      .map(([k, v]) => `<input type="hidden" name="${k}" value="${html(v)}">`)
+      .join('');
   const explicitView: Record<string, string> = source === 'none' ? { view: 'collection' } : {};
-  const query = (p: number, order = sort) =>
-    `/status/collection/?${new URLSearchParams({ month, state: filter, priority: String(priority), source, sort: order, page: String(p), ...explicitView, ...searchParams })}`;
-  const timeHeader = (key: string, label: string) => {
+  const query = (p: number, order = sort, changes: Record<string, string> = {}) =>
+    `/status/collection/?${new URLSearchParams({ month, state: filter, priority: String(priority), source, sort: order, page: String(p), ...explicitView, ...searchParams, ...changes })}`;
+  const sortHeader = (key: string, label: string) => {
     const active = sort.startsWith(`${key}-`);
     const ascending = sort === `${key}-asc`;
     return `<th class="l"${active ? ` aria-sort="${ascending ? 'ascending' : 'descending'}"` : ''}><a class="collection-sort${active ? ' active' : ''}" href="${html(query(1, `${key}-${active && !ascending ? 'asc' : 'desc'}`))}">${label}<span class="arrow${active ? ' active' : ''}" aria-hidden="true">${active ? (ascending ? '▲' : '▼') : '↕'}</span></a></th>`;
@@ -216,8 +294,22 @@ export function collectionPage(
     `<nav class="pagination" aria-label="${label}"><span>符合條件 ${filtered.length} 個<span class="page-range">${filtered.length ? `，顯示 ${(at - 1) * count + 1}–${Math.min(at * count, filtered.length)} 個` : ''}</span> · 第 ${at} / ${totalPages} 頁</span><span class="links-inline">${at > 1 ? `<a rel="prev" href="${query(at - 1)}">上一頁</a>` : ''}${at < totalPages ? `<a rel="next" href="${query(at + 1)}">下一頁</a>` : ''}</span></nav>`;
   const rows = filtered
     .slice((at - 1) * count, at * count)
-    .map((e) => {
-      const fields = `<input type="hidden" name="domain" value="${html(e.domain)}"><input type="hidden" name="month" value="${month}"><input type="hidden" name="state" value="${html(filter)}"><input type="hidden" name="filterPriority" value="${priority}"><input type="hidden" name="source" value="${source}"><input type="hidden" name="sort" value="${sort}"><input type="hidden" name="page" value="${at}">${search ? `<input type="hidden" name="q" value="${html(search)}">` : ''}${unupdated ? '<input type="hidden" name="unupdated" value="1">' : ''}${filtered.length && source === 'none' ? '<input type="hidden" name="view" value="collection">' : ''}`;
+    .map((e, index) => {
+      const data = byDomain.get(e.domain);
+      const name = data?.name ?? e.name;
+      const tags = (data?.topics ?? [])
+        .map(
+          (tag) =>
+            `<a class="tag" href="${html(query(1, sort, { topic: tag, exclude: excluded.filter((t) => t !== tag).join(',') }))}">${html(tag)}</a>`,
+        )
+        .join('');
+      const traffic = (v: number | null | undefined) =>
+        limitedTraffic() && (at - 1) * count + index >= 30
+          ? '<span title="公開流量僅顯示前 30 站">⋯</span>'
+          : v == null
+            ? '<span class="muted">—</span>'
+            : vol(v);
+      const fields = `${extraFields()}<input type="hidden" name="domain" value="${html(e.domain)}"><input type="hidden" name="month" value="${month}"><input type="hidden" name="state" value="${html(filter)}"><input type="hidden" name="filterPriority" value="${priority}"><input type="hidden" name="source" value="${source}"><input type="hidden" name="sort" value="${sort}"><input type="hidden" name="page" value="${at}">${search ? `<input type="hidden" name="q" value="${html(search)}">` : ''}${unupdated ? '<input type="hidden" name="unupdated" value="1">' : ''}${filtered.length && source === 'none' ? '<input type="hidden" name="view" value="collection">' : ''}`;
       const expediteLabel = e.expeditedAt ? '取消插隊' : '插隊';
       const expediteButton =
         editor && expedite.enabled && (e.expeditedAt || canExpedite(e))
@@ -226,11 +318,15 @@ export function collectionPage(
       const edit = editor
         ? `<details class="collection-edit"><summary title="調整優先級" aria-label="${html(e.domain)} 調整優先級，目前為${html(e.priorityLabel)}">${html(e.priorityLabel)}</summary><form class="priority-form" method="post" action="/status/collection/priority">${fields}<select name="priority" aria-label="${html(e.domain)} 優先級">${PRIORITY_LABELS.map((label, i) => `<option value="${i}"${e.priorityOverride === i ? ' selected' : ''}>${label}</option>`).join('')}</select><button type="submit" aria-label="${html(e.domain)} 儲存優先級">儲存</button></form></details>`
         : '';
+      const priorGap = data?.previousMissing.length && (params.needs === 'currentOnly' || params.needs === 'unpaired');
+      const fixPrevious = priorGap && !data?.missing.length;
       const action = editor
-        ? `<td class="l wide more">${edit}</td><td class="l bare compact-extra"><div class="collection-actions">${expediteButton}<a class="collection-action manage-action${e.complete ? ' is-complete' : ''}" href="/site/${html(e.domain)}/manual/?month=${month}">${glyph('manual')}${e.complete || e.hasManual ? '修改' : '補登'}</a></div></td>`
+        ? `<td class="l wide more">${edit}</td><td class="l bare compact-extra"><div class="collection-actions">${expediteButton}<a class="collection-action manage-action${e.complete ? ' is-complete' : ''}" href="/site/${html(e.domain)}/manual/?month=${fixPrevious ? shiftMonth(month, -1) : month}">${glyph('manual')}${fixPrevious ? '補上月' : e.complete || e.hasManual ? '修改' : '補登'}</a></div></td>`
         : '';
-      return `<tr><td class="l"><div class="collection-site" title="${html(`${e.name} · ${e.domain}`)}">${favicon(e.domain, e.name)}<a href="/site/${html(e.domain)}/" title="${html(`${e.name} · ${e.domain}`)}">${html(e.name)}</a></div></td>
-        <td class="l bare compact-state">${missingCell(e)}</td>
+      return `<tr><td class="l"><div class="collection-site" title="${html(`${e.name} · ${e.domain}`)}">${favicon(e.domain, e.name)}<a href="/site/${html(e.domain)}/" title="${html(`${e.name} · ${e.domain}`)}">${html(name)}</a></div></td>
+        <td class="l bare compact-state">${missingCell(e)}${priorGap ? `<small class="prior-gap">上月缺${html(data.previousMissing.join('、'))}</small>` : ''}</td>
+        <td class="num more">${traffic(data?.prevTaiwanVisits)}</td><td class="num more">${traffic(data?.taiwanVisits)}</td>
+        <td class="l more bare"><div class="collection-tags" title="${html(data?.topicText ?? '')}">${tags || '—'}</div></td>
         <td class="l more">${e.cruxRank ? cruxLabel(e.cruxRank) : '<span class="collection-muted">—</span>'}</td>
         <td class="l more wide">${sourceCell(e)}</td>
         <td class="l compact-metric">${updatedAt(e) ? stamp(updatedAt(e)) : '<span class="collection-muted">尚未更新</span>'}</td>
@@ -243,18 +339,19 @@ export function collectionPage(
     : `<label class="select-field"><span>排序</span><select name="sort">${SORTS.filter(([key]) => editor || key !== 'priority')
         .map(([value, label]) => `<option value="${value}"${sort === value ? ' selected' : ''}>${label}</option>`)
         .join('')}</select></label>`;
-  const otherFilters = `<label class="select-field"><span>月份</span><select name="month">${months.map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${m.slice(0, 4)}/${m.slice(4)}</option>`).join('')}</select></label><label class="select-field"><span>狀態</span><select name="state">${[['missing', '還缺欄位'], ['all', '全部'], ...Object.entries(STATUS)].map(([value, label]) => `<option value="${value}"${filter === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label><label class="select-field"><span>來源</span><select name="source">${SOURCES.map(([value, label]) => `<option value="${value}"${source === value ? ' selected' : ''}>${label}（${eligible.filter((e) => matchesSource(e, value)).length}）</option>`).join('')}</select></label>${editor ? `<label class="select-field"><span>優先級</span><select name="priority">${['全部', ...PRIORITY_LABELS.slice(1)].map((label, i) => `<option value="${i}"${priority === i ? ' selected' : ''}>${label}</option>`).join('')}</select></label>` : priority ? `<input type="hidden" name="priority" value="${priority}">` : ''}${orderControl}`;
+  const otherFilters = `<label class="select-field"><span>月份</span><select name="month">${months.map((m) => `<option value="${m}"${m === month ? ' selected' : ''}>${m.slice(0, 4)}/${m.slice(4)}</option>`).join('')}</select></label><label class="select-field"><span>狀態</span><select name="state">${[['missing', '還缺欄位'], ['all', '全部'], ...Object.entries(STATUS)].map(([value, label]) => `<option value="${value}"${filter === value ? ' selected' : ''}>${label}</option>`).join('')}</select></label><label class="select-field"><span>來源</span><select name="source">${SOURCES.map(([value, label]) => `<option value="${value}"${source === value ? ' selected' : ''}>${label}（${eligible.filter((e) => matchesSource(e, value)).length}）</option>`).join('')}</select></label>${editor ? `<label class="select-field"><span>優先級</span><select name="priority">${['全部', ...PRIORITY_LABELS.slice(1)].map((label, i) => `<option value="${i}"${priority === i ? ' selected' : ''}>${label}</option>`).join('')}</select></label>` : priority ? `<input type="hidden" name="priority" value="${priority}">` : ''}`;
+  const gapControl = `<label class="select-field"><span>缺漏</span><select name="needs">${NEEDS.map(([key, label]) => `<option value="${key}"${params.needs === key ? ' selected' : ''}>${label}</option>`).join('')}</select></label>`;
+  const tagControls = collectionTags(topics, wanted, excluded, (changes) => query(1, sort, changes));
   const selected = [
     filter === 'missing' ? '還缺欄位' : STATUS[filter],
     source !== 'all' && SOURCES.find(([key]) => key === source)?.[1],
     priority ? `優先級：${PRIORITY_LABELS[priority]}` : '',
-    sort !== 'updated-desc' && (editor || sort !== 'priority') && SORTS.find(([key]) => key === sort)?.[1],
   ]
     .filter(Boolean)
     .join(' · ');
   const controls = !collection.entries.length
     ? ''
-    : `<form id="collection-filter" class="manage-filter" method="get"><input type="hidden" name="view" value="collection">${domainSearch(search)}${unupdatedFilter(unupdated, true)}<details><summary>篩選與排序${selected ? ' · ' + html(selected) : ''}</summary><div class="toolbar">${otherFilters}<button type="submit">套用</button></div></details>${selected || search || unupdated ? `<a href="/status/collection/?month=${month}">清除條件</a>` : ''}</form>`;
+    : `<form id="collection-filter" class="manage-filter" method="get"><input type="hidden" name="view" value="collection">${domainSearch(search)}${orderControl}${gapControl}<button type="submit">套用</button>${unupdatedFilter(unupdated, true)}<details><summary>進階篩選${selected ? ' · ' + html(selected) : ''}</summary><div class="toolbar">${otherFilters}<button type="submit">套用進階條件</button></div></details>${selected || sort !== 'updated-desc' || search || unupdated || extraFields() ? `<a href="/status/collection/?month=${month}">清除條件</a>` : ''}${extraFields(false)}<div class="chip-rows">${tagControls}</div></form>`;
   const empty = collection.entries.length
     ? emptyState(
         '沒有符合條件的網域',
@@ -263,7 +360,7 @@ export function collectionPage(
       )
     : emptyState('這個月還沒有追蹤網站', '尚未建立本月的收集名單。', '<a class="button" href="/watch/">查看追蹤名單</a>');
   const priorities = `<details class="collection-overview"><summary>各優先級進度</summary>${table('<th class="l">優先級</th><th class="num">完整</th><th class="num">追蹤</th>', summary.priorities.map((p) => `<tr><td class="l" data-v="${p.priority}">${p.label}</td><td class="num">${p.complete}</td><td class="num">${p.total}</td></tr>`).join(''), '', 3, 'collection-summary', { pin: false, order: '優先級高到低' })}</details>`;
-  const method = `<h3>資料來源與時間</h3><p>自動抓取與人工補登皆為 Similarweb 資料。來源筆數套用目前的月份、搜尋與其他篩選。來源依該月已存紀錄判定。含人工補登也包含自動與人工都有資料的網域，兩類數字不可相加。點開來源可分別查看自動流量、自動組成、人工與社群更新時間。最近送出只列明確記有目標月份的請求，包含拒絕；無紀錄不等於從未抓過。預設依最新更新時間由新到舊排列，取當月自動流量、自動組成、人工補登與可信社群的最近更新；最近抓取則只看實際請求時間，失敗不算資料更新。未記錄時間的網域排在最後。畫面排序不影響抓取優先順序。所有時間為台北時間。</p><h3>完整資料與收集順序</h3><p>完整需有正數造訪量、Direct／Search Organic／Social Organic／Referrals／Display Ads／AI 六個渠道的明確值、國家占比及跳出率／每次頁數／停留時間；搜尋廣告、社群廣告、電子郵件、聯盟行銷常在小網站沒有可測值，因此不列為缺漏。未知不當作零。自動資料與人工補登可合併滿足不同欄位，原始資料各自保留。</p><p>平台若顯示 &lt;0.1%，渠道欄位請留白表示未知；若要保存界線值，可在平台詳細分布填寫 &lt;0.1%，不把它誤記成確切的 0。</p><p>核心名單依上月台灣流量取前 ${collection.settings.coreDomains} 個${editor ? '，管理員可指定必抓或調整優先級' : ''}。同級先擴大覆蓋，每五個可送名額保留一個重試；一般重試間隔 ${collection.settings.retryHours} 小時，最多計入 ${collection.settings.maxAttempts} 次後列為需補登。</p>${editor && expedite.enabled ? '<p>管理員可為本期尚待自動收集的網站插隊。已插隊的網站依登記先後優先抓取，仍受重試間隔與收集限速約束。一次非拒絕的抓取完成後，網站回到一般收集順序。</p>' : ''}<p>只收到舊月份的回應不耗目標月份重試次數，尚未取得新月份資料時依探查間隔等候。舊月份缺漏不刪除，端點已不再提供的組成列為需補登。最早可重試僅反映逐站等待，仍受全域冷卻及限速約束；不是預約時間。實際送出結果請看<a href="/status/">資料更新狀態</a>。</p>`;
+  const method = `<p>上月台灣、本月台灣為 ${shiftMonth(month, -1)} 和 ${month} 的台灣造訪估算。公開版僅顯示每次篩選前 30 站的流量。完全無資料與部分缺漏依全部 11 欄判定，兩期比較依報表 4 欄判定。</p><h3>資料來源與時間</h3><p>自動抓取與人工補登皆為 Similarweb 資料。來源筆數套用目前的月份、搜尋與其他篩選。來源依該月已存紀錄判定。含人工補登也包含自動與人工都有資料的網域，兩類數字不可相加。點開來源可分別查看自動流量、自動組成、人工與社群更新時間。最近送出只列明確記有目標月份的請求，包含拒絕；無紀錄不等於從未抓過。預設依最新更新時間由新到舊排列，取當月自動流量、自動組成、人工補登與可信社群的最近更新；最近抓取則只看實際請求時間，失敗不算資料更新。未記錄時間的網域排在最後。畫面排序不影響抓取優先順序。所有時間為台北時間。</p><h3>完整資料與收集順序</h3><p>完整需有正數造訪量、Direct／Search Organic／Social Organic／Referrals／Display Ads／AI 六個渠道的明確值、國家占比及跳出率／每次頁數／停留時間；搜尋廣告、社群廣告、電子郵件、聯盟行銷常在小網站沒有可測值，因此不列為缺漏。未知不當作零。自動資料與人工補登可合併滿足不同欄位，原始資料各自保留。</p><p>平台若顯示 &lt;0.1%，渠道欄位請留白表示未知；若要保存界線值，可在平台詳細分布填寫 &lt;0.1%，不把它誤記成確切的 0。</p><p>核心名單依上月台灣流量取前 ${collection.settings.coreDomains} 個${editor ? '，管理員可指定必抓或調整優先級' : ''}。同級先擴大覆蓋，每五個可送名額保留一個重試；一般重試間隔 ${collection.settings.retryHours} 小時，最多計入 ${collection.settings.maxAttempts} 次後列為需補登。</p>${editor && expedite.enabled ? '<p>管理員可為本期尚待自動收集的網站插隊。已插隊的網站依登記先後優先抓取，仍受重試間隔與收集限速約束。一次非拒絕的抓取完成後，網站回到一般收集順序。</p>' : ''}<p>只收到舊月份的回應不耗目標月份重試次數，尚未取得新月份資料時依探查間隔等候。舊月份缺漏不刪除，端點已不再提供的組成列為需補登。最早可重試僅反映逐站等待，仍受全域冷卻及限速約束；不是預約時間。實際送出結果請看<a href="/status/">資料更新狀態</a>。</p>`;
   const feedback =
     expedite.notice === 'add'
       ? `已將 ${html(saved)} 加入優先抓取。`
@@ -288,7 +385,7 @@ export function collectionPage(
     <div class="collection-info"><details class="collection-counts"><summary>進度說明</summary><p>統計當月全部追蹤網站。還缺欄位的 ${summary.total - summary.complete} 站中，${summary.missingVisits} 站缺造訪量，${summary.partial} 站有造訪量但缺其他欄位。需人工補登是指無法再自動補齊的網站，可能已有部分資料。時間均為台北時間。</p></details>${editor ? priorities : ''}${schedulingNote(policy, nodes)}</div>`
         : ''
     }
-    <section class="collection-list" aria-label="逐站缺漏">${controls}${filtered.length && source === 'none' ? '<p class="note">只列出當月尚無自動、人工或可信社群資料的網站。</p>' : ''}${filtered.length ? collectionLine('collection-entries', `${filtered.length} 站`) : ''}${totalPages > 1 ? pagination('逐站缺漏上方分頁') : ''}${table(`<th class="l">網站</th><th class="l">狀態／缺漏</th><th class="l"${sort === 'crux' ? ' aria-sort="ascending"' : ''}><a class="collection-sort${sort === 'crux' ? ' active' : ''}" href="${html(query(1, 'crux'))}" title="Chrome UX Report 最新一期的台灣級距">Chrome 台灣<span class="arrow${sort === 'crux' ? ' active' : ''}" aria-hidden="true">${sort === 'crux' ? '▲' : '↕'}</span></a></th><th class="l">資料來源</th>${timeHeader('updated', '最新更新')}${timeHeader('request', '最近抓取')}${editor ? '<th class="l">優先級</th><th class="l">操作</th>' : ''}`, rows, empty, editor ? 8 : 6, 'collection-entries', { sortable: false, className: 'collection-table compact-list' })}${filtered.length > count ? pagination('逐站缺漏下方分頁') : ''}</section>
+    <section class="collection-list" aria-label="逐站缺漏">${controls}${filtered.length && source === 'none' ? '<p class="note">只列出當月尚無自動、人工或可信社群資料的網站。</p>' : ''}${filtered.length ? collectionLine('collection-entries', `${filtered.length} 站`) : ''}${totalPages > 1 ? pagination('逐站缺漏上方分頁') : ''}${table(`<th class="l">網站</th><th class="l">狀態／缺漏</th>${sortHeader('previous', '上月台灣')}${sortHeader('current', '本月台灣')}${sortHeader('tags', '標籤')}<th class="l"${sort === 'crux' ? ' aria-sort="ascending"' : ''}><a class="collection-sort${sort === 'crux' ? ' active' : ''}" href="${html(query(1, 'crux'))}" title="Chrome UX Report 最新一期的台灣級距">Chrome 台灣<span class="arrow${sort === 'crux' ? ' active' : ''}" aria-hidden="true">${sort === 'crux' ? '▲' : '↕'}</span></a></th><th class="l">資料來源</th>${sortHeader('updated', '最新更新')}${sortHeader('request', '最近抓取')}${editor ? '<th class="l">優先級</th><th class="l">操作</th>' : ''}`, rows, empty, editor ? 11 : 9, 'collection-entries', { sortable: false, className: 'collection-table compact-list' })}${filtered.length > count ? pagination('逐站缺漏下方分頁') : ''}</section>
     ${editor ? `<details class="collection-tools"><summary>管理月份清單</summary><form class="month-form" method="post" action="/status/collection/month"><label>月份 <input name="month" pattern="20[0-9]{2}(0[1-9]|1[0-2])" inputmode="numeric" minlength="6" maxlength="6" size="8" placeholder="YYYYMM" required></label><button type="submit">建立</button></form><p class="note">輸入過去的月份，例如 202610。</p></details>` : ''}`,
     { nav: 'collection', method },
   );

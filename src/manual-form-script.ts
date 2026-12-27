@@ -39,9 +39,10 @@ export const MANUAL_FORM_SCRIPT = `<script>
   const dirty = () => fields.some((f) => f.value !== (option()?.dataset[f.name.toLowerCase()] ?? ''));
   const notify = (restored = false) => {
     const changed = dirty();
-    status.textContent = reviewPending ? '截圖核對尚未填入；請先核對並填入，再儲存。' + (changed ? ' 表單另有未儲存的草稿。' : '') : changed
+    const message = reviewPending ? '截圖核對尚未填入；請先核對並填入，再儲存。' + (changed ? ' 表單另有未儲存的草稿。' : '') : changed
       ? (restored ? '已還原此月份的草稿。' : '') + (storageOK ? '尚未儲存；草稿暫存在此分頁，按「儲存」成功後才會生效。' : '尚未儲存；瀏覽器無法暫存草稿，請先完成儲存再離開。')
       : '目前沒有尚未儲存的變更。';
+    if (status.textContent !== message) status.textContent = message;
     discard.hidden = !changed;
   };
   const remember = () => {
