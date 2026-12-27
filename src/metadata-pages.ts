@@ -424,7 +424,16 @@ ${tagInput('add', '要加上的標籤', draft?.add ?? '', '加到每個選取的
  const search = document.getElementById('manage-search'), topic = document.getElementById('manage-topic');
  const filter = () => { let count = 0; rows.forEach(r => { const out = !window.displayDomainText(r.dataset.name + ' ' + r.dataset.domain).toLowerCase().includes(window.displayDomainText(search.value.trim()).toLowerCase()) || (topic.value && !JSON.parse(r.dataset.topics).includes(topic.value)); r.toggleAttribute('data-out', !!out); if (!out) count++; }); document.getElementById('manage-empty').hidden = count > 0;document.getElementById('select-visible').disabled = !count; document.getElementById('manage-count').textContent = count + ' 個網站'; rows[0]?.closest('table').dispatchEvent(new Event('traffic:rows')); };
  document.getElementById('manage-reset')?.addEventListener('click',event=>{event.preventDefault();search.value='';topic.value='';filter();search.focus();});
- search.addEventListener('input', event => { if (!event.isComposing) filter(); }); search.addEventListener('compositionend', filter); topic.addEventListener('change', filter);
+ search.addEventListener('input', event => { if (!event.isComposing) filter(); }); search.addEventListener('compositionend', filter); topic.addEventListener('change', () => {
+   for (const row of rows) {
+     const tags = row.querySelector('.tags');
+     if (tags.children.length < 2) continue;
+     const order = JSON.parse(row.dataset.topics);
+     const index = chip => chip.textContent === topic.value ? -1 : order.indexOf(chip.textContent);
+     tags.replaceChildren(...[...tags.children].sort((a,b) => index(a) - index(b)));
+   }
+   filter();
+ });
  rows.forEach(r => r.querySelector('input').addEventListener('change', e => { const selected = new Set(selection()); if(e.target.checked) selected.add(r.dataset.domain); else selected.delete(r.dataset.domain); field.value = [...selected].map(window.displayDomainText).join('\\n'); sync(); }));
  field.addEventListener('input', sync);
  document.getElementById('select-visible').addEventListener('click', () => { field.value = [...document.querySelectorAll('tr[data-domain]')].filter(r => !r.hasAttribute('data-out')).slice(0, 200).map(r => window.displayDomainText(r.dataset.domain)).join('\\n'); sync(); });

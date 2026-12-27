@@ -46,7 +46,7 @@ import { inTransaction, type Pool, rows } from './db.ts';
 import { collectorPermit, distributedEnabled, distributedStatus } from './distributed-collectors.ts';
 import { displayDomainText } from './domain-display.ts';
 import { fetchPolicy } from './fetch-policy.ts';
-import { buildHistory, type History } from './history.ts';
+import { buildHistory, type History, publicTopicRanks } from './history.ts';
 import { iconDomains, knownIconDomain } from './icon-catalog.ts';
 import { iconStore } from './icons.ts';
 import { type CodeExchange, loginConfig, registerLogin } from './login.ts';
@@ -1469,6 +1469,7 @@ export function buildApp(
     const domains = new Set(result?.list.map((s) => s.domain) ?? []);
     return {
       ...data,
+      topicRanks: result?.topic ? publicTopicRanks(data, domains, result.topic, result.source, result.exclude) : undefined,
       filterTopics: result?.topics ?? [],
       /** What choosing each tag would list, less the sites another excluded tag leaves out. */
       filterCounts: result?.chips ?? [],

@@ -744,6 +744,45 @@ describe.skipIf(!url)('with a database', () => {
     await server.close();
   });
 
+  it('keeps historical sheet membership on AI removal and ranks against all members before filtering the public list', async () => {
+    const domain = 'a.com.tw';
+    const base = {
+      domain,
+      name: 'A',
+      url: null,
+      group: null,
+      topics: '舊分類',
+      visits: 10,
+      adjusted: false,
+      searchShare: null,
+      aiShare: null,
+      taiwanShare: 1,
+      raw: {},
+      month: '202608',
+      rowNo: 2,
+    };
+    await saveSheet(pool, [
+      base,
+      { ...base, domain: 'higher.tw', rowNo: 3, visits: 15 },
+      { ...base, domain: 'other.tw', rowNo: 4, topics: '舊分類,非台灣', visits: 20 },
+      { ...base, month: '202609', topics: '新分類' },
+    ]);
+    await pool.query(
+      "INSERT INTO tag_assignments (domain,tag,source,status,actor,created_at,updated_at) VALUES (?, '新聞','ai','active','ai', NOW(), NOW())",
+      [domain],
+    );
+    await editSites(pool, 'editor@example.com', { domains: [domain], add: '', remove: '新聞' });
+    expect((await monthView(pool, base.month)).find((s) => s.domain === domain)?.topics).toEqual(['舊分類']);
+    const server = app();
+    try {
+      const r = (await server.inject('/api/v1/history?month=202608&topic=舊分類&exclude=非台灣&q=a.com.tw')).json();
+      expect(Object.keys(r.sites)).toEqual([domain]);
+      expect(r.topicRanks).toEqual({ '202608': { [domain]: 2 }, '202609': {} });
+    } finally {
+      await server.close();
+    }
+  });
+
   it('edits the displayed tags without adopting unrelated AI tags or losing administrator decisions', async () => {
     const domain = 'news.com.tw',
       email = 'editor@example.com';

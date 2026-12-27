@@ -1,9 +1,10 @@
 import { COVERAGE_THRESHOLD, loadMonthCoverage, type MonthCoverage } from './coverage.ts';
 import { loadCrux } from './crux.ts';
 import { type Pool, rows } from './db.ts';
-import { availableMonths, monthView } from './metrics.ts';
+import { availableMonths, byTaiwanVisits, monthView } from './metrics.ts';
 import { sourceOf } from './pages.ts';
 import { loadRadar } from './radar.ts';
+import { taiwanVisits } from './taiwan-estimate.ts';
 
 // Every month's view in one payload for the report page (/), which compares
 // any two months and draws rank trajectories client-side. Per site and month:
@@ -140,4 +141,26 @@ export async function buildHistory(pool: Pool, now = new Date()): Promise<Histor
         .map(([domain, ranks]) => [domain, ranks.map((r) => [r.month, r.rank] as [string, number])]),
     ),
   };
+}
+
+// Rank each historical cohort before restricting the output to the public search results.
+export function publicTopicRanks(data: History, domains: Set<string>, topic: string, source: string | null, exclude: string[]) {
+  const sites = Object.entries(data.sites).filter(([, s]) => !source || s.src.some((r) => sourceOf(r) === source));
+  return Object.fromEntries(
+    data.months.map((month) => {
+      const members = [];
+      for (const [domain, s] of sites) {
+        const row = s.m[month];
+        if (row?.[0] == null) continue;
+        const topics = s.topicsByMonth?.[month] ?? s.topics;
+        if (!topics.includes(topic) || topics.some((t) => exclude.includes(t))) continue;
+        members.push({ domain, visits: row[0], tw: taiwanVisits(row[0], row[5] ?? row[3]) });
+      }
+      const ranks: Record<string, number> = {};
+      members.sort(byTaiwanVisits).forEach(({ domain }, i) => {
+        if (domains.has(domain)) ranks[domain] = i + 1;
+      });
+      return [month, ranks];
+    }),
+  );
 }

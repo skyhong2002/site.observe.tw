@@ -394,6 +394,7 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       revision: 2,
       customTopics: true,
     }));
+    sites[0].topics = ['旅遊', '新聞'];
     const browser = await chromium.launch();
     try {
       const page = await browser.newPage({ viewport: { width: 320, height: 844 } });
@@ -424,6 +425,16 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       ).toBeGreaterThanOrEqual(24);
       await page.setViewportSize({ width: 320, height: 844 });
       expect(await page.locator('#selection-bar').isVisible()).toBe(false);
+      const order = () =>
+        page
+          .locator('#managed-sites .tags')
+          .first()
+          .locator('.tag')
+          .evaluateAll((nodes) => nodes.map((n) => n.textContent));
+      await page.locator('#manage-topic').selectOption('新聞');
+      expect(await order()).toEqual(['新聞', '旅遊']);
+      await page.locator('#manage-topic').selectOption('');
+      expect(await order()).toEqual(['旅遊', '新聞']);
       await page.locator('.site-select').first().check();
       const search = page.locator('#manage-search');
       const start = await search.evaluate((input) => {

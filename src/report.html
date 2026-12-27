@@ -800,9 +800,13 @@ function section(label, topic, rows) {
 const topicRankCache = new Map();
 function topicRanks(topic, month) {
   const key = `${state.source}|${topic}|${month}`;
+  if (state.data.topicRanks) return new Map(Object.entries(state.data.topicRanks[month] ?? {}));
   if (!topicRankCache.has(key)) {
     const list = Object.entries(state.data.sites)
-      .filter(([, s]) => inSource(s) && topicsOf(s, month).includes(topic) && s.m[month]?.[V] != null)
+      .filter(([, s]) => {
+        const tags = topicsOf(s, month);
+        return inSource(s) && tags.includes(topic) && !tags.some(t => state.exclude.includes(t)) && s.m[month]?.[V] != null;
+      })
       .sort(([, a], [, b]) => byTaiwan({ tw: twVisits(a.m[month]), visits: a.m[month][V] }, { tw: twVisits(b.m[month]), visits: b.m[month][V] }));
     topicRankCache.set(key, new Map(list.map(([d], i) => [d, i + 1])));
   }

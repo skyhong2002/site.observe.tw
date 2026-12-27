@@ -145,7 +145,9 @@ export async function editSitesInTransaction(conn: Pick<Pool, 'query'>, email: s
     }
     if (added.length || removed.length) {
       // Do not turn untouched AI, vote or admin selections into permanent editorial tags.
-      topics = parseTopics([...site.baseTopics.filter((t) => !removed.includes(t)), ...added].join(','));
+      // Hiding an extra tag alone must leave a null sheet-backed list (including its history) intact.
+      if (added.length || removed.some((t) => site.baseTopics.includes(t)))
+        topics = parseTopics([...site.baseTopics.filter((t) => !removed.includes(t)), ...added].join(','));
       // Removing must also survive future suggestions. Re-adding releases the hide and pins the tag.
       const restore = added.filter((tag) => site.tagItems?.some((t) => t.tag === tag && t.adminOverride === 'hide'));
       for (const tag of [...removed, ...restore]) {
