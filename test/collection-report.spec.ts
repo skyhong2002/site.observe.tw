@@ -137,6 +137,27 @@ it('includes partially filled report rows, treats zero AI as known and preserves
   expect(csv.searchParams.get('q')).toBe('partial');
 });
 
+it('keeps pasted URLs editable while matching and sharing the public domain in report searches', () => {
+  const q = 'https://www.PARTIAL.tw/news?ref=front#top';
+  const report = (text: string) =>
+    load(collectionReportPage(collection, ['202610', '202609'], '202609', data, { source: 'all', needs: 'report', q: text }));
+  const $ = report(q);
+  expect(
+    $('#report-collection tbody tr')
+      .map((_, row) => $(row).attr('data-domain'))
+      .get(),
+  ).toEqual(['partial.tw']);
+  expect($('#report-collection a[href="/site/partial.tw/"]')).toHaveLength(1);
+  expect($('#report-filter input[name=q]').val()).toBe(q);
+  const link = (selector: string) => new URL($(selector).first().attr('href')!, 'https://site.observe.tw');
+  expect(link('th a').searchParams.get('q')).toBe(q);
+  expect(link('#report-filter > a').searchParams.has('q')).toBe(false);
+  expect(link('a[href^="/api/v1/rankings.csv?"]').searchParams.get('q')).toBe('partial.tw');
+  expect(new URLSearchParams(link('a[href^="/#to="]').hash.slice(1)).get('q')).toBe('partial.tw');
+  expect(report('https://ready.tw/')('#report-collection tr[data-domain]')).toHaveLength(0);
+  expect(report('https://user@partial.tw/')('#report-collection tr[data-domain]')).toHaveLength(0);
+});
+
 it('counts missing report values, keeps explicit zero, and omits actions for readers', () => {
   const page = (needs: string) => load(collectionReportPage(collection, ['202610', '202609'], '202609', data, { source: 'all', needs }));
   const $ = page('report');

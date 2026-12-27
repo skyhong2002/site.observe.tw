@@ -19,6 +19,7 @@ import {
   tagLinks,
   vol,
 } from './pages.ts';
+import { publicDomain } from './similarweb.ts';
 import { limitRows } from './traffic-access.ts';
 
 export interface CollectionReportQuery {
@@ -107,7 +108,10 @@ export function collectionReportPage(
   const wanted = splitTags(query.topic);
   const excluded = splitTags(query.exclude ?? '非台灣').filter((tag) => !wanted.includes(tag));
   const watchSource = query.watchSource ?? '';
-  const q = (query.q ?? '').trim().toLocaleLowerCase();
+  // Keep the original input for editing and navigation. Rankings and CSV match plain text only.
+  const search = query.q ?? '';
+  const reportSearch = /[/?#]/.test(search) ? (publicDomain(search.trim()) ?? search) : search;
+  const q = reportSearch.trim().toLocaleLowerCase();
   const source = ['none', 'all', 'automatic', 'manual', 'community'].includes(query.source ?? '') ? query.source! : 'none';
   const needs = ['report', 'all', 'visits', 'empty', 'partial', ...comparisonNeeds.map(([key]) => key)].includes(query.needs ?? '')
     ? query.needs!
@@ -326,7 +330,7 @@ export function collectionReportPage(
     topic: wanted.join(','),
     exclude: excluded.join(','),
     source: watchSource,
-    q: query.q ?? '',
+    q: reportSearch,
   });
   const reportHash = new URLSearchParams({
     to: month,
@@ -335,7 +339,7 @@ export function collectionReportPage(
     topic: wanted.join(','),
     exclude: excluded.join(','),
     source: watchSource,
-    q: query.q ?? '',
+    q: reportSearch,
   });
   const emptyResult = !data.entries.length
     ? emptyState('這個月還沒有追蹤網站', '尚未建立本月的收集名單。', '<a class="button" href="/watch/">查看追蹤名單</a>')
