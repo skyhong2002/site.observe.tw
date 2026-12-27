@@ -432,18 +432,29 @@
   });
   function filters() {
     for (const input of document.querySelectorAll('[data-table-filter]')) {
-      const table = document.getElementById(input.dataset.tableFilter);
-      if (!table || input.dataset.ready) continue;
+      const id = input.dataset.tableFilter;
+      const table = document.getElementById(id);
+      const ranking = id === 'ranking' && input.form?.id === 'table-form';
+      if ((!table && !ranking) || input.dataset.ready) continue;
       input.dataset.ready = 'true';
-      const count = document.querySelector(`[data-table-count="${table.id}"]`);
+      const count = document.querySelector(`[data-table-count="${id}"]`);
       const original = count ? [...count.childNodes] : [];
       // The box sits in a GET form on /table/; Enter must not reload the page.
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.isComposing) e.preventDefault();
       });
+      const links = ranking ? document.querySelectorAll('.refine a[href^="/table/?"]') : [];
       const filter = (event) => {
-        if (event.isComposing) return;
+        if (event?.isComposing) return;
         const query = (window.displayDomainText?.(input.value.trim()) ?? input.value.trim()).toLocaleLowerCase();
+        if (ranking) {
+          // Keep this local search out of requests, including when the month form submits.
+          const hash = query ? '#' + new URLSearchParams({ q: input.value.trim() }) : '';
+          input.form.action = '/table/' + hash;
+          for (const link of links) link.hash = hash;
+          if (event) history.replaceState(history.state, '', location.pathname + location.search + hash);
+        }
+        if (!table) return; // Empty rankings still have a search box and month selector.
         for (const row of table.tBodies[0].rows) {
           if (row.cells.length === 1) continue;
           const text = (row.querySelector('.table-lead') ?? row).textContent.toLocaleLowerCase();
@@ -457,6 +468,21 @@
       };
       input.addEventListener('compositionend', filter);
       input.addEventListener('input', filter);
+      if (ranking) {
+        const restore = () => {
+          input.value = new URLSearchParams(location.hash.slice(1)).get('q') ?? '';
+          filter();
+        };
+        document.querySelector('.footer-bottom a[href="#"]')?.addEventListener('click', (event) => {
+          if (!input.value.trim()) return;
+          event.preventDefault();
+          scrollTo(0, 0);
+        });
+        if (location.hash.startsWith('#q=')) restore();
+        addEventListener('hashchange', () => {
+          if (!location.hash || location.hash.startsWith('#q=')) restore();
+        });
+      }
     }
   }
   if (!document.body.classList.contains('report-page')) addEventListener('scroll', schedule, { passive: true });
