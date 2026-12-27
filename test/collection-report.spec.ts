@@ -4,6 +4,7 @@ import Fastify from 'fastify';
 import { chromium } from 'playwright-core';
 import { expect, it } from 'vitest';
 import { type Collection, coverageFields } from '../src/collection.ts';
+import { collectionPage } from '../src/collection-pages.ts';
 import { type CollectionReportQuery, collectionReportPage, prepareCollectionReport } from '../src/collection-report.ts';
 import type { ManagedSite } from '../src/metadata.ts';
 import type { SiteMonth } from '../src/metrics.ts';
@@ -247,3 +248,31 @@ it.skipIf(!existsSync(chromium.executablePath()))(
   },
   30000,
 );
+
+it('prioritizes the highest previous Taiwan traffic across missing rows and keeps tags on sorting and editing', () => {
+  const page = (needs: string, sort = 'previous-desc') =>
+    load(
+      collectionPage(collection, ['202610'], true, 'missing', 0, 1, '', 'all', undefined, sort, {
+        topic: '電商',
+        exclude: '部落格',
+        needs,
+        report: data.entries,
+        expedite: { enabled: true },
+      }),
+    );
+  const $ = page('unpaired');
+  expect(
+    $('#collection-entries .collection-site a')
+      .map((_, a) => $(a).text())
+      .get(),
+  ).toEqual(['empty.tw', 'partial.tw']);
+  expect($('#collection-entries tbody tr').first().text()).toContain('27.00m');
+  expect($('.priority-form input[name=needs]').first().val()).toBe('unpaired');
+  expect($('.priority-form input[name=topic]').first().val()).toBe('電商');
+  const sort = new URL($('#collection-entries [aria-sort] a').attr('href')!, 'https://example.tw');
+  expect(sort.searchParams.get('exclude')).toBe('部落格');
+  expect(page('paired')('.collection-site a').text()).toBe('ready.tw');
+  expect(page('previousOnly')('.collection-site a').text()).toBe('empty.tw');
+  expect(page('ai')('.collection-site a').text()).toBe('empty.twpartial.tw');
+  expect(page('all', 'current-asc')('.collection-site a').last().text()).toBe('empty.tw');
+});

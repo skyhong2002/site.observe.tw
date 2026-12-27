@@ -346,3 +346,23 @@ it.skipIf(!available)('takes a refused save’s message away with the month it w
     expect(await message.isVisible()).toBe(false);
   });
 });
+
+it.skipIf(!available)('keeps focus, selection and scroll position while typing below Taiwan in the country list', async () => {
+  await run(async (page) => {
+    await page.locator('[data-country-code]').click();
+    await page.locator('#manual-countries').fill('TW 52\nUS 10\nJP 5\nCA 3');
+    await page.locator('.ocr-country-dialog button').filter({ hasText: '完成' }).click();
+    const input = page.locator('#manual-country-US');
+    await input.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await input.selectText();
+    const y = await page.evaluate('scrollY');
+    await page.keyboard.type('12.65');
+    expect(await input.inputValue()).toBe('12.65');
+    expect(await page.evaluate('[document.activeElement.id, document.activeElement.selectionStart, scrollY]')).toEqual([
+      'manual-country-US',
+      5,
+      y,
+    ]);
+    expect(await page.locator('#manual-countries').inputValue()).toContain('US 12.65');
+  });
+});

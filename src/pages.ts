@@ -70,6 +70,7 @@ export const volText = (millions: number | null) => (millions === null ? '' : vi
  * month's share), 「<」 a ceiling from Similarweb's other top countries.
  */
 const TAIWAN_BASIS: Record<string, string> = {
+  override: '管理員為這個月份人工指定的台灣占比',
   manual: '管理員在試算表以 1/N 估算的台灣占比',
   history: '沿用這個網站較早月份的台灣占比',
   bound: 'Similarweb 前 5 大國家沒有台灣：台灣占比不會超過第 5 名，也不會超過 100% 減前 5 名，這是上限',
@@ -274,6 +275,7 @@ export function siteHeader(nav: Nav, search = '') {
 
 export const TRAFFIC_METHOD = `<p>流量是 Similarweb 對整個網域的每月造訪估算（公開資料兩位有效數字，管理員可查看完整資料；其他使用者每次篩選最多顯示 30 個網站）；不是 page views 或不重複讀者。搜尋S＝造訪 × 自然搜尋占比（不含付費搜尋），AI＝造訪 × GenAI 導流占比，與 GeneHong「<a href="${SHEET_URL}">Similar Web</a>」試算表的算法相同。</p>
 <p>造訪量優先採用 Similarweb 免費資料，其次人工補登、可信社群、最後試算表；組成欄位的缺值由同月份人工補登補足，未知渠道保留空白。人工調整（如「/5」）的列不採用。Similarweb 回傳 0 代表那個月沒有估算（小網站，或它不單獨計算的子網域如 tw.news.yahoo.com），視同沒有資料，不當成 0 次造訪。搜尋與 AI 占比只提供抓取時最新一個月，缺少的月份不推算；試算表中的 Ahrefs 搜尋數字與 A/S 比值不在本站資料範圍內。</p>
+<p>管理員可指定單一網站、單一月份的台灣占比，優先用於台灣造訪與導流估算，標示為人工，原始國家資料保留。排行中 ⚠ 表示兩期採用的台灣占比相差至少 10 個百分點。</p>
 <p>Cloudflare Radar 是依 1.1.1.1 DNS 查詢的全球熱門排名：前 100 名才有名次，其餘只有「前 N 名」級距，不能換算成造訪量。</p>
 <p>Chrome 台灣是 Google <a href="https://developer.chrome.com/docs/crux">Chrome UX Report</a> 的台灣熱門度級距（前 1 千、5 千、1 萬、5 萬名…），依台灣 Chrome 使用者（開啟使用統計者）的造訪次數排名，每月第二個星期二前後發布上個月的資料。它只有級距、按網址分開計算，同一網域取各子網域中最好的名次；不能換算成造訪量，也不含其他瀏覽器。Similarweb 沒有資料的網站，可先以它比較熱門程度。</p>
 `;
@@ -712,7 +714,15 @@ export function rankingPage(
     { head: 'AI', title: 'AI 工具導流', digits: 2, now: (s) => s.aiShare, before: (s) => s.prevAiShare },
     ...(unit === 'tw'
       ? []
-      : [{ head: '台灣', title: '台灣訪客', digits: 1, now: (s: Row) => s.taiwanShare, before: (s: Row) => s.prevTaiwanShare ?? null }]),
+      : [
+          {
+            head: '台灣',
+            title: '台灣訪客（若有人工指定，採用指定占比）',
+            digits: 1,
+            now: (s: Row) => (s.taiwanBasis === 'override' ? s.taiwanShareUsed : s.taiwanShare),
+            before: (s: Row) => (s.prevTaiwanBasis === 'override' ? s.prevTaiwanShareUsed : s.prevTaiwanShare) ?? null,
+          },
+        ]),
     ...TABLE_CHANNELS.filter(([key]) => visibleChannel(key)).map(([key, head]) => {
       const [, , title] = CHANNELS.find(([k]) => k === key) as (typeof CHANNELS)[number];
       return {
@@ -953,6 +963,7 @@ export interface SitePage {
     searchShare: number | null;
     aiShare: number | null;
     taiwanShare: number | null;
+    taiwanOverride?: number;
     /** Similarweb answered for this month but had no estimate (0 visits). */
     noEstimate?: boolean;
     /** Millions, entered by hand from Similarweb's platform. */
@@ -1220,7 +1231,10 @@ export function similarwebSection(
       label: regionName(c.code),
       share: c.share,
       // The same figure as at the top of the page, when it is the same month's.
-      count: c.code === 'TW' && site.figures?.month === p.month && month?.taiwanShare === c.share ? site.figures.taiwanVisits : null,
+      count:
+        c.code === 'TW' && site.figures?.month === p.month && month?.taiwanOverride == null && month?.taiwanShare === c.share
+          ? site.figures.taiwanVisits
+          : null,
     })),
     ...(!limitedTraffic() && !p.source && countryTotal < 0.999 ? [{ label: '其他國家', share: 1 - countryTotal }] : []),
   ];
@@ -1545,7 +1559,7 @@ export function siteFigures(site: Pick<SitePage, 'months' | 'profiles'>, shown =
   return {
     month: latest?.month ?? null,
     growth: now !== null && base ? now / base - 1 : null,
-    taiwanVisits: now !== null && latest?.taiwanShare != null ? now * latest.taiwanShare : null,
+    taiwanVisits: taiwanVisits(now, latest?.taiwanOverride ?? latest?.taiwanShare),
     shareChanges: { searchShare: shareChange('searchShare'), aiShare: shareChange('aiShare') },
     channelChanges: channelChanges(prev, last),
   };
@@ -1606,7 +1620,7 @@ export function sitePage(
     .reverse()
     .map(
       (m) =>
-        `<tr><td class="l" data-v="${m.month}">${monthLabel(m.month)}</td>${sortCell('num', m.similarweb, m.noEstimate ? '<span class="muted" title="Similarweb 回傳 0，表示這個月沒有估算">無估算</span>' : vol(m.similarweb))}${hasManual ? volCell(m.manual ?? null) : ''}${known('community') ? volCell(m.community ?? null) : ''}${known('sheet') ? volCell(m.sheet) : ''}<td class="num">${pct(m.searchShare) || UNKNOWN}</td><td class="num">${pct(m.aiShare, 2) || UNKNOWN}</td><td class="num">${pct(m.taiwanShare) || UNKNOWN}</td></tr>`,
+        `<tr><td class="l" data-v="${m.month}">${monthLabel(m.month)}</td>${sortCell('num', m.similarweb, m.noEstimate ? '<span class="muted" title="Similarweb 回傳 0，表示這個月沒有估算">無估算</span>' : vol(m.similarweb))}${hasManual ? volCell(m.manual ?? null) : ''}${known('community') ? volCell(m.community ?? null) : ''}${known('sheet') ? volCell(m.sheet) : ''}<td class="num">${pct(m.searchShare) || UNKNOWN}</td><td class="num">${pct(m.aiShare, 2) || UNKNOWN}</td><td class="num">${m.taiwanOverride != null ? `<span title="原始占比 ${pct(m.taiwanShare) || '未知'}">人工 ${pct(m.taiwanOverride, 3)}</span>` : pct(m.taiwanShare) || UNKNOWN}</td></tr>`,
     )
     .join('');
   const radarRows = [...site.radar]
@@ -1624,7 +1638,7 @@ export function sitePage(
     )
     .join('');
   const topics = site.topics;
-  const share = latest?.taiwanShare ?? null;
+  const share = latest?.taiwanOverride ?? latest?.taiwanShare ?? null;
   /** The first thing to read: how many visits, whether that is more or less than the month before, and the months behind it. */
   const behind = latest && currentMonth && latest.month < currentMonth;
   const hero = `${
@@ -1640,7 +1654,7 @@ export function sitePage(
           growth === null
             ? '<p class="hero-change muted">沒有前一個月可以比較</p>'
             : `<p class="hero-change">${signed(growth)}<span class="muted">比 ${monthLabel(shiftMonth(latest.month, -1))}（${volText(before as number)}）</span></p>`
-        }<dl class="hero-facts"><div><dt>台灣造訪</dt><dd>${taiwanVisits === null ? '—' : `約 ${vol(taiwanVisits)}`}</dd></div><div><dt>台灣占比</dt><dd>${pct(share) || '—'}</dd></div></dl><p class="note">${latest.similarweb !== null ? 'Similarweb 估算' : html(originOf(latest).slice(1))}</p>`
+        }<dl class="hero-facts"><div><dt>台灣造訪</dt><dd>${taiwanVisits === null ? '—' : `約 ${vol(taiwanVisits)}`}</dd></div><div><dt>台灣占比</dt><dd>${latest.taiwanOverride != null ? '人工 ' + pct(share, 3) : pct(share) || '—'}</dd></div></dl><p class="note">${latest.similarweb !== null ? 'Similarweb 估算' : html(originOf(latest).slice(1))}</p>`
       : `<p class="hero-label">全站造訪</p><p class="hero-value">—</p><p class="note">${noEstimate ? 'Similarweb 沒有這個網站的估算。' : '還沒有取得任何月份。'}沒有資料不代表沒有流量。</p>`
   }</div><div class="hero-chart"><h2>每月造訪</h2>${lineChart(
     ordered.map((m) => ({ month: m.month, value: visitsAt(m), sheet: m.similarweb === null && visitsAt(m) !== null })),

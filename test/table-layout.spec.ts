@@ -89,7 +89,7 @@ it('lists only sites without automatic or manual data in the selected month', ()
   const page = load(collectionPage(fixture, ['202610'], false, 'all', 0, 1, '', 'none'));
   expect(page('h1').text()).toBe('2026/10 逐站資料');
   expect(page('#collection-entries tbody tr')).toHaveLength(1);
-  expect(page('#collection-entries th')).toHaveLength(6);
+  expect(page('#collection-entries th')).toHaveLength(9);
   expect(page('.collection-action, .priority-form, select[name=priority], .collection-overview')).toHaveLength(0);
   expect(page('#collection-entries .collection-site a').attr('href')).toBe('/site/site-0.example.tw/');
   // A visitor arriving from the status page's priority links sees the condition, keeps it on the next search and can clear it.
@@ -406,7 +406,27 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       await page.setViewportSize({ width: 320, height: 844 });
       expect(await page.locator('#selection-bar').isVisible()).toBe(false);
       await page.locator('.site-select').first().check();
-      await page.locator('#manage-search').fill('site-110.');
+      const search = page.locator('#manage-search');
+      const start = await search.evaluate((input) => {
+        const window = input.ownerDocument.defaultView!;
+        window.scrollBy({ top: input.getBoundingClientRect().top - 90, behavior: 'instant' });
+        input.focus({ preventScroll: true });
+        return window.scrollY;
+      });
+      expect(start).toBeGreaterThan(0);
+      await search.evaluate((input) => {
+        const { InputEvent } = input.ownerDocument.defaultView!;
+        (input as unknown as { value: string }).value = '注音';
+        input.dispatchEvent(new InputEvent('input', { bubbles: true, isComposing: true }));
+      });
+      expect(await page.locator('.site-select:visible').count()).toBeGreaterThan(1);
+      await search.dispatchEvent('compositionend');
+      expect(await page.locator('.site-select:visible').count()).toBe(0);
+      await search.fill('site-110.');
+      expect(await search.evaluate((el) => [el.ownerDocument.defaultView!.scrollY, el === el.ownerDocument.activeElement])).toEqual([
+        start,
+        true,
+      ]);
       await page.locator('.site-select:visible').check();
       await page.locator('#open-bulk').click();
       expect(await page.locator('#tag-search-0').evaluate((e) => e.matches(':focus'))).toBe(true);

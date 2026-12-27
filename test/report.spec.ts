@@ -52,3 +52,28 @@ it('downloads the comparison month selected on the report instead of defaulting 
   expect(url.searchParams.get('source')).toBe('manual');
   expect(url.searchParams.get('topicMode')).toBe('and');
 });
+
+it('pairs each metric by site and weights shares by the matching Taiwan traffic, including explicit zeros', () => {
+  const totals = report.slice(report.indexOf('function pairedTotals('), report.indexOf('const totalRange ='));
+  const state = {
+    to: '202611',
+    from: '202610',
+    data: {
+      sites: {
+        a: { m: { 202611: [100, 20, 0, 0.9], 202610: [50, 20, 1, 0.8] } },
+        b: { m: { 202611: [20, 10, 2, 0.5], 202610: [10, 2, null, 0.5] } },
+        c: { m: { 202611: [50, 20, 3, 0.6] } },
+        d: { m: { 202611: [20, null, null, null], 202610: [60, 2, 0, 0.2] } },
+      },
+    },
+  };
+  const [search, ai, tw, global] = runInNewContext(
+    `${rowCode}\n${totals}; pairedTotals(Object.keys(state.data.sites).map(domain=>({domain})),true)`,
+    { state, V: 0, S: 1, A: 2, T: 3, USED: 5 },
+  );
+  expect(search).toMatchObject({ count: 2, now: 23, before: 17, share: 0.23, priorShare: 17 / 45, change: 23 / 17 - 1 });
+  expect(ai).toMatchObject({ count: 1, now: 0, before: 0.8, change: -1, share: 0 });
+  expect(ai.missing.map((r: { domain: string }) => r.domain)).toEqual(['b', 'c', 'd']);
+  expect(tw).toMatchObject({ count: 2, now: 100, before: 45 });
+  expect(global).toMatchObject({ count: 3, now: 140, before: 120 });
+});

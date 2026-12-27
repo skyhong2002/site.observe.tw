@@ -9,8 +9,9 @@ import { loadRadar } from './radar.ts';
 // any two months and draws rank trajectories client-side. Per site and month:
 // [visits (millions), search visits, AI visits, Taiwan share, origin of the
 // visits: 0 Similarweb, 1 the sheet, 2 entered by hand from Similarweb's platform,
-// Taiwan share in use (the measured one, else an estimate), its basis: 0 measured, 1 the editors' 「/N」 guess,
-// 2 an earlier month's, 3 the ceiling Similarweb's other top countries leave; that ceiling; 1 if it replaced a contradicting guess]. `src` lists the requesters with a standing watch on
+// Taiwan share in use (override, measurement or estimate), its basis: 0 measured, 1 the editors' 「/N」 guess,
+// 2 an earlier month's, 3 the ceiling Similarweb's other top countries leave, 4 an explicit monthly override;
+// that ceiling; 1 if it replaced a contradicting guess]. `src` lists the requesters with a standing watch on
 // the domain (raw: tag, blog, sheet, manual). `sources` counts distinct domains
 // per source as the pages show it: tag, blog and 手動 (the sheet + /watch/).
 
@@ -40,7 +41,7 @@ export interface History {
           number | null,
           0 | 1 | 2 | 3,
           (number | null)?,
-          (0 | 1 | 2 | 3 | null)?,
+          (0 | 1 | 2 | 3 | 4 | null)?,
           (number | null)?,
           (0 | 1)?,
         ]
@@ -53,7 +54,7 @@ export interface History {
   crux: Record<string, Array<[string, number]>>;
 }
 
-const BASIS_CODE = { measured: 0, manual: 1, history: 2, bound: 3 } as const;
+const BASIS_CODE = { measured: 0, manual: 1, history: 2, bound: 3, override: 4 } as const;
 const SOURCE_ORDER = ['tag', 'blog', 'sheet', 'manual'];
 const GROUP_ORDER = ['tag', 'blog', 'manual'];
 
@@ -108,7 +109,7 @@ export async function buildHistory(pool: Pool, now = new Date()): Promise<Histor
       'taiwanShare',
       'origin(0 similarweb, 1 sheet, 2 platform by hand)',
       'taiwanShareUsed',
-      'taiwanBasis(0 measured, 1 editors /N, 2 earlier month, 3 ceiling)',
+      'taiwanBasis(0 measured, 1 editors /N, 2 earlier month, 3 ceiling, 4 monthly override)',
       'taiwanShareMax',
       'taiwanCapped(1 a guess above the ceiling was replaced)',
     ],

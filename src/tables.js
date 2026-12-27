@@ -296,6 +296,24 @@
     p.endless = false;
     return showRows(table);
   }
+  // Shrinking a long list can clamp scrollY to the new document bottom and
+  // pull a focused domain field out from under the cursor. Reserve just the
+  // current viewport until editing ends, without locking the user's scroll.
+  document.addEventListener('focusin', (event) => {
+    const input = event.target;
+    if (!input.matches('input[data-table-filter], #manage-search, #search, #watch-domain, .watch-url input')) return;
+    const main = input.closest('main');
+    if (!main) return;
+    const saved = main.style.minHeight;
+    main.style.minHeight = Math.max(0, innerHeight - main.getBoundingClientRect().top) + 'px';
+    input.addEventListener(
+      'blur',
+      () => {
+        main.style.minHeight = saved;
+      },
+      { once: true },
+    );
+  });
   function filters() {
     for (const input of document.querySelectorAll('[data-table-filter]')) {
       const table = document.getElementById(input.dataset.tableFilter);
@@ -307,7 +325,8 @@
       input.addEventListener('keydown', (e) => {
         if (e.key === 'Enter' && !e.isComposing) e.preventDefault();
       });
-      input.addEventListener('input', () => {
+      const filter = (event) => {
+        if (event.isComposing) return;
         const query = (window.displayDomainText?.(input.value.trim()) ?? input.value.trim()).toLocaleLowerCase();
         for (const row of table.tBodies[0].rows) {
           if (row.cells.length === 1) continue;
@@ -319,7 +338,9 @@
           if (query) count.textContent = `${matched} 個符合「${input.value.trim()}」・共 ${count.dataset.total} 個`;
           else count.replaceChildren(...original);
         }
-      });
+      };
+      input.addEventListener('compositionend', filter);
+      input.addEventListener('input', filter);
     }
   }
   addEventListener('scroll', schedule, { passive: true });

@@ -193,6 +193,15 @@ formTaiwan.closest('.input-unit').after(formTaiwanWarning);
 describe(formTaiwan, formTaiwanWarning.id);
 let previousListedTw = /^TW\s+(\S+)/m.exec(formCountries.value)?.[1] || '';
 function renderFormCountries(event) {
+  // Editing an unrelated field must never reorder the focused country input.
+  if (
+    event &&
+    ['input', 'change'].includes(event.type) &&
+    event.target !== form &&
+    event.target !== formTaiwan &&
+    event.target !== formCountries
+  )
+    return;
   // Taiwan has one visible editor. Keep its country-list representation in step
   // only when the user edits that value; restoring or recognising drafts never
   // silently resolves a disagreement between existing sources.
@@ -223,6 +232,7 @@ function renderFormCountries(event) {
   formTaiwanWarning.hidden = !mismatch && !basicError;
   formTaiwanWarning.textContent = basicError || (mismatch ? formCountryWarning.textContent : '');
   const codes = new Set();
+  let visibleIndex = 0;
   let rawRequired = false;
   for (const line of formCountries.value.split('\n').filter(Boolean)) {
     const [code, share = ''] = line.trim().toUpperCase().split(/\s+/);
@@ -285,7 +295,9 @@ function renderFormCountries(event) {
     entry.input.setCustomValidity(valid ? totalError : names.of(code) + '占比請填 0–100 的數字，或移除此國家。');
     entry.error.hidden = valid;
     entry.error.textContent = valid ? '' : '請填 0–100 的數字，或移除此國家。';
-    const position = codes.size - 1;
+    // TW has a separate field and no child in formCountryRows. Moving an
+    // already correctly placed DOM node while typing blurs its input.
+    const position = visibleIndex++;
     if (formCountryRows.children[position] !== entry.label)
       formCountryRows.insertBefore(entry.label, formCountryRows.children[position] || null);
   }
@@ -384,7 +396,7 @@ function validateFormValues(event) {
       ({ key }) => key.startsWith('desktop_') === desktop && !['visits', 'pages', 'duration', 'bounce'].includes(key),
     );
     const total = entries.reduce((sum, { control }) => sum + Number(control.value || 0), 0);
-    if (entries.some(({ control }) => control.value))
+    if ((!event || event.type === 'manual:values-changed') && entries.some(({ control }) => control.value))
       form.querySelector(desktop ? '[data-desktop-channels]' : '[data-all-channels]').open = true;
     if (!entries.some(({ key }) => errors.get(key)) && total > 100.1) {
       const target = entries.find(({ control }) => control === event?.target) || entries.find(({ control }) => control.value);
@@ -398,7 +410,7 @@ function validateFormValues(event) {
     control.setCustomValidity(message);
     control.setAttribute('aria-invalid', String(Boolean(message || entry.serverInvalid)));
     error.hidden = !message;
-    error.textContent = message;
+    if (error.textContent !== message) error.textContent = message;
   }
   const first = formValueChecks.find(({ key }) => errors.get(key));
   formValidationMessage = first
@@ -408,6 +420,14 @@ function validateFormValues(event) {
       : '';
   saveHint.textContent = formValidationMessage || defaultSaveHint;
 }
+form.addEventListener(
+  'invalid',
+  (event) => {
+    const group = event.target.closest('.manual-breakdowns');
+    if (group) group.open = true;
+  },
+  true,
+);
 form.addEventListener('input', validateFormValues);
 form.addEventListener('change', validateFormValues);
 form.addEventListener('manual:values-changed', validateFormValues);
@@ -683,7 +703,7 @@ function selectFiles(files) {
   renderFiles();
   if (images.length) {
     showImage(selectedImage);
-    host.closest('.manual-columns').scrollIntoView({ block: 'start', behavior: 'smooth' });
+    // Keep the current field in view when a screenshot is dropped mid-edit.
     runRecognition(notes);
   } else setStatus(notes.join(' '), true);
 }

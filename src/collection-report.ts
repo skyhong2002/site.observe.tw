@@ -1,9 +1,9 @@
 import type { Collection } from './collection.ts';
 import { coverageFields, PRIORITY_LABELS } from './collection.ts';
+import { collectionTags, comparisonNeeds, matchesComparison, splitTags } from './collection-filters.ts';
 import { collectionLine } from './collection-pages.ts';
-import type { Pool } from './db.ts';
-import { type ManagedSite, managedSites } from './metadata.ts';
-import { monthView, type SiteMonth } from './metrics.ts';
+import type { ManagedSite } from './metadata.ts';
+import type { SiteMonth } from './metrics.ts';
 import {
   chipRow,
   domainSearch,
@@ -55,14 +55,6 @@ const SORTS = [
   ['topicText', '標籤'],
   ['name', '網站名稱'],
 ] as const;
-const split = (value = '') => [
-  ...new Set(
-    value
-      .split(',')
-      .map((tag) => tag.trim())
-      .filter(Boolean),
-  ),
-];
 const label = (month: string) => `${month.slice(0, 4)}/${month.slice(4)}`;
 
 export function prepareCollectionReport(collection: Collection, current: SiteMonth[], previous: SiteMonth[], metadata: ManagedSite[]) {
@@ -89,23 +81,19 @@ export function prepareCollectionReport(collection: Collection, current: SiteMon
       topics: currentRow?.topics ?? site?.topics ?? prev?.topics ?? [],
       watchSources: [...new Set(entry.sources.map(sourceOf))],
       missing,
+      previousMissing: reportKeys.filter((key) => prev?.[key] == null).map((key) => REPORT_FIELDS[key]),
       visits: currentRow?.visits ?? null,
       searchVisits: metric(currentRow, 'searchShare'),
       aiVisits: metric(currentRow, 'aiShare'),
-      taiwanVisits:
-        currentRow?.visits != null && currentRow.taiwanShareUsed != null ? currentRow.visits * currentRow.taiwanShareUsed : null,
+      taiwanVisits: taiwan,
       prevVisits: prev?.visits ?? null,
       prevSearchVisits: metric(prev, 'searchShare'),
       prevAiVisits: metric(prev, 'aiShare'),
-      prevTaiwanVisits: prev?.visits != null && prev.taiwanShareUsed != null ? prev.visits * prev.taiwanShareUsed : null,
+      prevTaiwanVisits: prevTaiwan,
     };
   });
 }
-export async function loadCollectionReport(pool: Pool, collection: Collection, from: string) {
-  const [current, previous, metadata] = await Promise.all([monthView(pool, collection.month), monthView(pool, from), managedSites(pool)]);
-  return { entries: prepareCollectionReport(collection, current, previous, metadata), current, previous };
-}
-export type CollectionReport = Awaited<ReturnType<typeof loadCollectionReport>>;
+export type CollectionReport = { entries: ReturnType<typeof prepareCollectionReport> };
 
 export function collectionReportPage(
   collection: Collection,
@@ -116,12 +104,14 @@ export function collectionReportPage(
   editor = false,
 ) {
   const month = collection.month;
-  const wanted = split(query.topic);
-  const excluded = split(query.exclude ?? '非台灣').filter((tag) => !wanted.includes(tag));
+  const wanted = splitTags(query.topic);
+  const excluded = splitTags(query.exclude ?? '非台灣').filter((tag) => !wanted.includes(tag));
   const watchSource = query.watchSource ?? '';
   const q = (query.q ?? '').trim().toLocaleLowerCase();
   const source = ['none', 'all', 'automatic', 'manual', 'community'].includes(query.source ?? '') ? query.source! : 'none';
-  const needs = ['report', 'all', 'visits', 'empty', 'partial'].includes(query.needs ?? '') ? query.needs! : 'all';
+  const needs = ['report', 'all', 'visits', 'empty', 'partial', ...comparisonNeeds.map(([key]) => key)].includes(query.needs ?? '')
+    ? query.needs!
+    : 'all';
   const sort = SORTS.flatMap(([key]) => [`${key}-desc`, `${key}-asc`]).includes(query.sort ?? '') ? query.sort! : 'prevVisits-desc';
   const params = new URLSearchParams({
     month,
@@ -172,6 +162,7 @@ export function collectionReportPage(
               ? entry.hasCommunity
               : entry.hasAutomatic)) &&
       (needs === 'all' ||
+        matchesComparison(entry, needs) ||
         (needs === 'visits' ? entry.visits === null : needs === 'report' ? entry.missing.length > 0 : gaps(entry) === needs)),
   );
   const selectedGap =
@@ -228,32 +219,8 @@ export function collectionReportPage(
         count: data.entries.filter((entry) => entry.watchSources.includes(value)).length,
         on: watchSource === value,
       })),
-    ) +
-    chipRow(
-      '網站標籤',
-      { href: html(href({ topic: '', exclude: '' })), text: '全部標籤', on: !wanted.length && !excluded.length },
-      [...topics]
-        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-        .map(([tag, count]) => {
-          const on = wanted.includes(tag);
-          const out = excluded.includes(tag);
-          return {
-            href: html(
-              href({
-                topic: (on ? wanted.filter((t) => t !== tag) : out ? wanted : [...wanted, tag]).join(','),
-                exclude: (on ? [...excluded, tag] : excluded.filter((t) => t !== tag)).join(','),
-              }),
-            ),
-            text: html(tag),
-            count,
-            on,
-            excluded: out,
-          };
-        }),
-      15,
-      '按一下選取標籤（可多選，需同時符合），再按一下排除，第三下取消',
-    );
-  const select = (name: string, text: string, options: Array<[string, string]>, selected: string) =>
+    ) + collectionTags(topics, wanted, excluded, href);
+  const select = (name: string, text: string, options: string[][], selected: string) =>
     `<label class="select-field"><span>${text}</span><select name="${name}">${options.map(([value, caption]) => `<option value="${html(value)}"${value === selected ? ' selected' : ''}>${html(caption)}</option>`).join('')}</select></label>`;
   const keep = [...params]
     .filter(([name]) => !['month', 'from', 'source', 'needs', 'sort', 'q', 'page'].includes(name))
@@ -266,6 +233,7 @@ export function collectionReportPage(
         ? ''
         : { automatic: '含自動資料', manual: '含人工補登', community: '含可信社群' }[source],
     ({ report: '還缺欄位', empty: '完全沒有資料', partial: '缺部分欄位', visits: '缺造訪量' } as Record<string, string>)[needs],
+    comparisonNeeds.find(([key]) => key === needs)?.[1],
     SOURCE_LABEL[watchSource] ?? watchSource,
     query.state &&
       query.state !== 'all' &&
@@ -287,7 +255,7 @@ export function collectionReportPage(
     .join(' · ');
   const form = !collection.entries.length
     ? ''
-    : `<form id="report-filter" class="manage-filter" method="get">${keep}${domainSearch(query.q)}<details><summary>篩選與排序${scope ? ' · ' + html(scope) : ''}</summary><div class="toolbar">${select(
+    : `<form id="report-filter" class="manage-filter" method="get">${keep}${domainSearch(query.q)}<details open><summary>篩選與排序${scope ? ' · ' + html(scope) : ''}</summary><div class="toolbar">${select(
         'month',
         '報表月份',
         months.map((m) => [m, label(m)]),
@@ -317,6 +285,7 @@ export function collectionReportPage(
           ['empty', '完全沒有資料'],
           ['partial', '缺部分欄位'],
           ['visits', '缺造訪量'],
+          ...comparisonNeeds,
         ],
         needs,
       )}${select(
@@ -327,7 +296,7 @@ export function collectionReportPage(
           [`${value}-asc`, `${text}：${value === 'name' || value === 'topicText' ? '升冪' : '低到高'}`],
         ]),
         sort,
-      )}<button type="submit">套用</button></div><div class="chip-rows">${chips}</div></details>${q || wanted.length || watchSource || query.priority || (query.state && query.state !== 'all') ? `<a href="/status/collection/?month=${month}&amp;view=report&amp;source=all&amp;needs=report">清除條件</a>` : ''}</form>`;
+      )}<button type="submit">套用</button></div></details><div class="chip-rows">${chips}</div>${q || wanted.length || watchSource || query.priority || (query.state && query.state !== 'all') ? `<a href="/status/collection/?month=${month}&amp;view=report&amp;source=all&amp;needs=report">清除條件</a>` : ''}</form>`;
   const numeric = (value: number | null) => (value === null ? '<span class="muted">—</span>' : vol(value));
   const numberHeader = (value: string, text: string) =>
     `<th class="num"${key === value ? ` aria-sort="${direction === 'asc' ? 'ascending' : 'descending'}"` : ''}><a href="${html(href({ sort: `${value}-${key === value && direction === 'desc' ? 'asc' : 'desc'}` }))}">${text}<span class="arrow${key === value ? ' active' : ''}" aria-hidden="true">${key === value ? (direction === 'asc' ? '▲' : '▼') : '↕'}</span></a></th>`;
@@ -343,12 +312,13 @@ export function collectionReportPage(
       const complete = entry.missing.length === 0;
       const count = `缺 ${entry.missing.length}／${reportKeys.length}`;
       const action = editor
-        ? `<td class="l bare compact-extra"><a class="manage-action${complete ? ' is-complete' : ''}" href="/site/${html(entry.domain)}/manual/?month=${month}">${complete || entry.hasManual ? '修改' : '補登'}</a></td>`
+        ? `<td class="l bare compact-extra"><a class="manage-action${complete ? ' is-complete' : ''}" href="/site/${html(entry.domain)}/manual/?month=${complete && entry.previousMissing.length ? from : month}">${complete && entry.previousMissing.length ? '補比較月' : complete || entry.hasManual ? '修改' : '補登'}</a></td>`
         : '';
       return `<tr><td class="l"><div class="report-site">${favicon(entry.domain, entry.name)}<a href="/site/${html(entry.domain)}/" title="${html(`${entry.name} · ${entry.domain}`)}">${html(entry.name)}</a></div></td>
       <td class="l wide bare more"><span class="tags" title="${html(entry.topicText)}">${tags}${entry.topics.length > 3 ? `<span class="tag-rest">+${entry.topics.length - 3}</span>` : ''}</span></td>
       <td class="num compact-metric">${numeric(entry.prevVisits)}</td><td class="num more">${numeric(entry.prevSearchVisits)}</td><td class="num more">${numeric(entry.prevAiVisits)}</td>
-      <td class="l bare report-gap compact-state">${!complete ? `<details class="report-missing"><summary>${count}</summary><ul>${entry.missing.map((field) => `<li>${html(field)}</li>`).join('')}</ul></details><div class="phone-gap">${count}<p>${html(entry.missing.join('、'))}</p></div>` : '<span class="muted">已齊</span>'}</td>${action}</tr>`;
+      <td class="l bare report-gap compact-state">${!complete ? `<details class="report-missing"><summary>${count}</summary><ul>${entry.missing.map((field) => `<li>${html(field)}</li>`).join('')}</ul></details><div class="phone-gap">${count}<p>${html(entry.missing.join('、'))}</p></div>` : '<span class="muted">已齊</span>'}
+      ${entry.previousMissing.length ? `<small class="prior-gap">${label(from)} 缺${html(entry.previousMissing.join('、'))}</small>` : ''}</td>${action}</tr>`;
     })
     .join('');
   const csvParams = new URLSearchParams({
@@ -395,7 +365,7 @@ export function collectionReportPage(
     ${matches.length ? collectionLine('report-collection', `${matches.length} 個網站${visible.length < matches.length ? `，公開頁顯示前 ${visible.length} 個` : ''}`) : ''}`
         : ''
     }
-    ${pages > 1 ? pager : ''}${matches.length ? unitLine() : ''}${table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 全站造訪`)}${numberHeader('prevSearchVisits', '搜尋造訪')}${numberHeader('prevAiVisits', 'AI 造訪')}<th class="l">缺漏</th>${editor ? '<th class="l">操作</th>' : ''}`, rows, emptyResult, editor ? 7 : 6, 'report-collection', { sortable: false, className: 'report-collection-table compact-list' })}${pages > 1 ? pager : ''}`,
+    ${pages > 1 ? pager : ''}${matches.length ? unitLine() : ''}${table(`<th class="l">網站</th><th class="l">標籤</th>${numberHeader('prevVisits', `${label(from)} 全站造訪`)}${numberHeader('prevSearchVisits', '搜尋造訪')}${numberHeader('prevAiVisits', 'AI 造訪')}<th class="l">本月／比較月缺漏</th>${editor ? '<th class="l">操作</th>' : ''}`, rows, emptyResult, editor ? 7 : 6, 'report-collection', { sortable: false, className: 'report-collection-table compact-list' })}${pages > 1 ? pager : ''}`,
     {
       nav: 'collection',
       method:

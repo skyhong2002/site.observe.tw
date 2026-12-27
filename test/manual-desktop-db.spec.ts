@@ -118,4 +118,75 @@ describe.skipIf(!url)('manual desktop-only channels', () => {
       await server.close();
     }
   }, 30_000);
+  it('applies, audits and clears a monthly Taiwan override without creating synthetic traffic', async () => {
+    const origin = 'https://traffic.example';
+    const server = buildApp(pool, {
+      login: { clientId: 'cid', clientSecret: 'secret', origin, admins: new Set(['editor@example.com']) },
+      logger: false,
+    });
+    const domain = 'international.example.tw';
+    const [month, prior] = recentMonths();
+    const cookie = 'site_session=ratio-editor';
+    const url = `/site/${domain}/manual/taiwan-share`;
+    const save = (share: string, action = 'save', user = cookie, m = month) =>
+      server.inject({
+        method: 'POST',
+        url,
+        headers: { origin, cookie: user, 'content-type': 'application/x-www-form-urlencoded' },
+        payload: new URLSearchParams({ month: m, share, action }).toString(),
+      });
+    try {
+      await pool.query('INSERT INTO sessions (token_hash,email,created_at,expires_at) VALUES (?,?,NOW(),DATE_ADD(NOW(),INTERVAL 1 DAY))', [
+        createHash('sha256').update('ratio-editor').digest('hex'),
+        'editor@example.com',
+      ]);
+      for (const m of [month, prior]) {
+        await pool.query('INSERT INTO traffic_months (domain,month,visits,first_seen_at,fetched_at) VALUES (?,?,100000000,NOW(),NOW())', [
+          domain,
+          m,
+        ]);
+        await pool.query('INSERT INTO traffic_profiles (domain,month,profile,first_seen_at,fetched_at) VALUES (?,?,?,NOW(),NOW())', [
+          domain,
+          m,
+          JSON.stringify({ month: m, countries: [{ code: 'TW', share: 0.12 }], channels: { GenAi: 0.02, SearchOrganic: 0.2 } }),
+        ]);
+      }
+      const rank = async () =>
+        (await server.inject({ url: `/api/v1/rankings?month=${month}&from=${prior}`, headers: { cookie } }))
+          .json()
+          .sites.find((s: { domain: string }) => s.domain === domain);
+      expect((await save('5', 'save', '')).headers.location).toContain('/auth/google');
+      for (const invalid of ['101', '-1', '', 'abc']) expect((await save(invalid)).statusCode).toBe(400);
+      expect((await save('10', 'save', cookie, '299912')).statusCode).toBe(400);
+      expect(await rank()).toMatchObject({ taiwanShareUsed: 0.12 });
+      expect((await save('0.2')).statusCode).toBe(303);
+      expect(await rank()).toMatchObject({
+        taiwanShare: 0.12,
+        taiwanShareUsed: 0.002,
+        taiwanBasis: 'override',
+        taiwanVisits: 0.2,
+        prevTaiwanVisits: 12,
+        taiwanAiVisits: 0.004,
+        taiwanSearchVisits: expect.closeTo(0.04, 12),
+      });
+      const history = async () => (await server.inject({ url: '/api/v1/history', headers: { cookie } })).json().sites[domain].m[month];
+      expect((await history()).slice(3, 7)).toEqual([0.12, 0, 0.002, 4]);
+      expect((await server.inject({ url: `/site/${domain}/manual/?month=${month}`, headers: { cookie } })).body).toContain(
+        'data-value="0.2"',
+      );
+      expect((await save('0')).statusCode).toBe(303);
+      expect((await history())[5]).toBe(0);
+      expect((await save('', 'clear')).statusCode).toBe(303);
+      expect(await rank()).toMatchObject({ taiwanShareUsed: 0.12, taiwanBasis: 'measured' });
+      expect((await history())[5]).toBe(0.12);
+      expect(await rows(pool, 'SELECT share FROM taiwan_share_overrides WHERE domain=? ORDER BY id', [domain])).toEqual([
+        { share: 0.002 },
+        { share: 0 },
+        { share: null },
+      ]);
+      expect(await rows(pool, 'SELECT * FROM manual_months WHERE domain=?', [domain])).toHaveLength(0);
+    } finally {
+      await server.close();
+    }
+  }, 30000);
 });

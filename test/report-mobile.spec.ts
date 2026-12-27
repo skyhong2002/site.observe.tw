@@ -307,13 +307,24 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       // The published figure can differ from the product of the rounded inputs.
       await page.setViewportSize({ width: 1280, height: 900 });
       await page.route('**/api/v1/history**', (route) =>
-        route.fulfill({ json: { ...data, listed: { 'site0.tw': { rank: 1, taiwanVisits: 9.8 } } } }),
+        route.fulfill({ json: { ...data, listed: { 'site0.tw': { rank: 1, taiwanVisits: 9.8, prevTaiwanVisits: 10 } } } }),
       );
-      await page.goto(address);
+      await page.goto(address + '/#to=202610&from=202609');
       const published = page.locator('.ranking-table tbody tr').first();
       await published.locator('.spark').hover({ position: { x: 61, y: 12 } });
       expect(await published.locator('.traffic-cell').first().textContent()).toBe('9.8m');
       expect(await page.locator('#tip').innerText()).toContain('台灣造訪 9.8m');
+      expect(await published.locator('.change-cell .delta').textContent()).toBe('▼2%');
+      await page.locator('#total-range').selectOption('custom');
+      await page.locator('#total-custom').fill('1');
+      await page.locator('#total-custom').press('Enter');
+      expect(await page.locator('#total-figures strong').nth(2).textContent()).toBe('9.800m');
+      expect(await page.locator('#total-figures .delta').nth(2).textContent()).toBe('▼2%');
+      expect(page.url()).toContain('range=1');
+      expect(await page.locator('#total-custom').getAttribute('max')).toBe('30');
+      await page.reload();
+      await page.waitForSelector('#total-custom');
+      expect(await page.locator('#total-custom').inputValue()).toBe('1');
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

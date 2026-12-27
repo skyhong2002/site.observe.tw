@@ -5700,3 +5700,127 @@ main summary {
     width: 108px;
   }
 }
+
+#traffic-totals {
+  margin: 6px 0 12px;
+  border: 1px solid var(--axis);
+  border-radius: 12px;
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.total-heading,
+.total-value,
+.total-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.total-heading {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--grid);
+}
+#traffic-totals h2 {
+  font-size: 16px;
+  margin: 0;
+  color: var(--ink);
+}
+.total-heading :is(select, input) {
+  font: inherit;
+  background: var(--chip);
+  color: var(--ink);
+  border-radius: 6px;
+  border: 1px solid var(--axis);
+  padding: 5px 8px;
+  min-height: 32px;
+}
+#total-custom {
+  width: 84px;
+}
+.total-heading details {
+  margin-left: auto;
+}
+.total-heading details[open] {
+  flex-basis: 100%;
+}
+#total-help {
+  color: var(--accent);
+  cursor: pointer;
+}
+#total-notes {
+  line-height: 1.8;
+  max-height: 180px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#total-figures {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 14px 0;
+  line-height: 1.6;
+}
+#total-figures > div {
+  padding: 0 18px;
+}
+#total-figures > div + div {
+  border-left: 1px solid var(--axis);
+}
+.total-label {
+  font-size: 14px;
+  color: var(--ink-2);
+  justify-content: space-between;
+}
+.total-label small {
+  font-size: 12px;
+  color: var(--muted);
+}
+.total-value {
+  font-size: 16px;
+  color: var(--ink);
+}
+.total-value strong {
+  font-size: 25px;
+  line-height: 1.5;
+}
+.total-value .unit {
+  font-size: 0.75em;
+}
+@media (max-width: 990px) {
+  #total-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 14px;
+  }
+  #total-figures > div:nth-child(3) {
+    border: 0;
+  }
+}
+@media (max-width: 640px) {
+  #traffic-totals {
+    font-size: 12px;
+  }
+  #total-figures > div,
+  .total-heading {
+    padding-inline: 9px;
+  }
+  .total-heading,
+  .total-label,
+  .total-value {
+    gap: 2px 6px;
+  }
+  .total-value strong {
+    font-size: 19px;
+  }
+  .total-value,
+  .total-label {
+    font-size: 13px;
+  }
+  #total-period {
+    order: 1;
+    flex-basis: 100%;
+  }
+}
+.ranking-table .share-alert {
+  color: var(--warn);
+}
