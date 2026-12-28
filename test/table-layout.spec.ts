@@ -7,7 +7,8 @@ import { apiDocsPage } from '../src/api-docs.ts';
 import { type Collection, coverageFields } from '../src/collection.ts';
 import { collectionPage, sortCollectionEntries } from '../src/collection-pages.ts';
 import { editSitePage, manageSitesPage } from '../src/metadata-pages.ts';
-import { layout, section, table, tableDescription } from '../src/pages.ts';
+import { ranking } from '../src/metrics.ts';
+import { layout, rankingPage, section, table, tableDescription } from '../src/pages.ts';
 import { STYLE, TABLES_SCRIPT } from '../src/style.ts';
 
 const coverage = coverageFields(null, []);
@@ -487,4 +488,81 @@ it.skipIf(!existsSync(chromium.executablePath()))(
     }
   },
   30000,
+);
+
+it.skipIf(!existsSync(chromium.executablePath()))(
+  'restores the ranking search after visiting a site, sharing the URL and changing months',
+  async () => {
+    const rows = ranking(
+      ['radio', 'news'].map((name) => ({
+        domain: name + '.example.tw',
+        name,
+        group: null,
+        topics: [],
+        visits: 10,
+        prevVisits: null,
+        visitsSource: null,
+        searchShare: null,
+        aiShare: null,
+        taiwanShare: null,
+        taiwanShareUsed: null,
+        taiwanBasis: null,
+        taiwanShareMax: null,
+        taiwanCapped: false,
+        prevSearchShare: null,
+        prevAiShare: null,
+        channels: null,
+      })),
+      null,
+    );
+    const browser = await chromium.launch();
+    try {
+      const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+      await page.route('**/*', (route) => {
+        const url = new URL(route.request().url());
+        if (url.pathname === '/style.css') return route.fulfill({ contentType: 'text/css', body: STYLE });
+        if (url.pathname === '/tables.js') return route.fulfill({ contentType: 'text/javascript', body: TABLES_SCRIPT });
+        if (url.pathname === '/table/') {
+          const month = url.searchParams.get('month')!;
+          const body = rankingPage(month, ['202611', '202610', '202609'], [], null, month === '202609' ? [] : rows);
+          return route.fulfill({ contentType: 'text/html', body });
+        }
+        if (url.pathname.startsWith('/site/')) return route.fulfill({ contentType: 'text/html', body: 'news' });
+        return route.abort();
+      });
+      await page.goto('https://example.tw/table/?month=202611');
+      const search = page.locator('[data-table-filter=ranking]');
+      const names = page.locator('#ranking .site-name:visible');
+      await search.fill('news');
+      expect(await names.allTextContents()).toEqual(['news']);
+      const shared = page.url();
+      expect(shared).toBe('https://example.tw/table/?month=202611#q=news');
+      await names.click();
+      await page.goBack();
+      expect(await search.inputValue()).toBe('news');
+      await page.goto('about:blank');
+      await page.goto(shared);
+      expect(await names.allTextContents()).toEqual(['news']);
+      await page.getByRole('link', { name: '回到頂端 ↑' }).click();
+      expect(page.url()).toBe(shared);
+      await page.selectOption('select[name=month]', '202609');
+      await page.waitForURL(/month=202609/);
+      expect(await names.count()).toBe(0);
+      expect(await search.inputValue()).toBe('news');
+      await page.selectOption('select[name=month]', '202610');
+      await page.waitForURL(/month=202610/);
+      expect(await names.allTextContents()).toEqual(['news']);
+      expect(new URL(page.url()).searchParams.has('q')).toBe(false);
+      await page.locator('.refine summary').click();
+      await page.getByRole('link', { name: '台灣次數' }).click();
+      await page.waitForURL(/unit=tw/);
+      expect(await search.inputValue()).toBe('news');
+      await search.fill('');
+      expect(await names.count()).toBe(2);
+      expect(new URL(page.url()).hash).toBe('');
+    } finally {
+      await browser.close();
+    }
+  },
+  15_000,
 );
