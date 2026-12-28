@@ -471,7 +471,7 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'policy',
         type: 'object',
-        desc: '本機抓取政策（不是已確認的伺服器額度）。reason：disabled、weekly-limit、hourly-limit、request-spacing、recovery-probe-limit、provider-cooldown、waiting-for-month 或 null；resumeAt：最早可恢復時間（不保證伺服器已解除限制）；maxPerRun：當前可送數；initialPending：相容舊模式的首次抓取網域數（月份收集模式為 0）；nextProbeAt：最早可再次探查的時間；hourly：limit、used、remaining（滾動一小時，含所有預留）；minIntervalSeconds：一般請求間隔；recovery：phase、source、providerRetryAt、nextAttemptAt、refusals、successes、requiredSuccesses、intervalMinutes、limit、used、remaining、budgetResumesAt、spacingUntil（null 表示不在恢復階段；恢復探查另受滾動 24 小時上限）；weekly：limit、used、remaining、startsAt、resetsAt（UTC 週一重置，所有預留及送出的請求均計入；auto 模式的 limit、remaining 為 null，代表未設本機固定週上限，仍遵守探查間隔及拒絕退避，不代表伺服器無限額）；waitingForMonth、targetMonth、latestMonth、latestProfileMonth、probeIntervalHours、coolingDownUntil',
+        desc: '本機抓取政策（不是已確認的伺服器額度）。reason：disabled、weekly-limit、hourly-limit、request-spacing、recovery-probe-limit、provider-cooldown、waiting-for-month 或 null；resumeAt：最早可恢復時間（不保證伺服器已解除限制）；maxPerRun：當前可送數；initialPending：相容舊模式的首次抓取網域數（月份收集模式為 0）；nextProbeAt：最早可再次探查的時間；hourly：limit、used、remaining（滾動一小時，含所有預留）；minIntervalSeconds：一般請求間隔；recovery：phase、source、providerRetryAt、nextAttemptAt、refusals（本輪額度拒絕次數）、consecutive403（連續 HTTP 403 次數）、successes、requiredSuccesses、intervalMinutes、limit、used、remaining、budgetResumesAt、spacingUntil（null 表示不在恢復階段；恢復探查另受滾動 24 小時上限）；weekly：limit、used、remaining、startsAt、resetsAt（UTC 週一重置，所有預留及送出的請求均計入；auto 模式的 limit、remaining 為 null，代表未設本機固定週上限，仍遵守探查間隔及拒絕退避，不代表伺服器無限額）；waitingForMonth、targetMonth、latestMonth、latestProfileMonth、probeIntervalHours、coolingDownUntil',
       },
       { name: 'priority', type: 'string[]', desc: '相容舊模式的來源優先序' },
       {
@@ -528,7 +528,7 @@ export const ENDPOINTS: Endpoint[] = [
     path: '/api/v1/contributors/upload',
     summary: '提交社群節點觀察紀錄',
     detail:
-      '需要維護者簽發的 15 分鐘 Bearer token。單筆或最多 100 筆陣列，整個 request 最多 1 MiB，每個 payload 最多 256 KiB；節點每分鐘 30 次。造訪量為整數次（不是百萬）。不接受 Cookie、裝置 ID、headers 或任何額外欄位。只接受已追蹤網域。2xx 來源必須有正整數 visits；失敗來源必須是空 payload。批次部分成功回 207，每筆有 ok/error；全成功 201。重送冪等。',
+      '需使用節點金鑰或維護者簽發的 15 分鐘 Bearer token。單筆或最多 100 筆陣列，整個 request 最多 1 MiB，每個 payload 最多 256 KiB；節點每分鐘 30 次。造訪量為整數次（不是百萬）。不接受 Cookie、裝置 ID、headers 或任何額外欄位。只接受已追蹤網域。2xx 來源必須有正整數 visits；失敗來源必須是空 payload。人工面板使用 manual-panel-v1 與狀態 0，僅在沒有可信的成功觀察時採用。批次部分成功回 207，每筆有 ok/error；全成功 201。重送冪等。',
     params: [],
     example: '/api/v1/contributors/upload',
     type: 'application/json',
@@ -544,7 +544,7 @@ export const ENDPOINTS: Endpoint[] = [
     path: '/api/v1/contributors/{domain}',
     summary: '查詢社群節點觀測與 canonical 選擇',
     detail:
-      '只讀已保存的 contributor provenance；所有來源列都保留，canonical 依來源信任、欄位完整度與抓取時間決定。上傳需短期 token，不會由此端點觸發上游請求。',
+      '只讀已保存的 contributor provenance；所有來源列都保留，canonical 依來源信任、欄位完整度與抓取時間決定。本端點不會觸發上游請求。',
     params: [
       { name: 'domain', in: 'path', type: 'string', desc: '網域，例如 example.com', required: true },
       { name: 'month', in: 'query', type: 'string (YYYYMM)', desc: '只看指定月份' },
@@ -664,7 +664,9 @@ export const openApi = (origin: string) => ({
   },
   servers: [{ url: origin }],
   components: {
-    securitySchemes: { contributorToken: { type: 'http', scheme: 'bearer', description: 'Node-bound HMAC token, valid for 15 minutes' } },
+    securitySchemes: {
+      contributorToken: { type: 'http', scheme: 'bearer', description: 'Node key or node-bound HMAC token valid for 15 minutes' },
+    },
     schemas: {
       ContributorObservation: {
         type: 'object',
@@ -688,7 +690,10 @@ export const openApi = (origin: string) => ({
           sourceNode: { type: 'string', maxLength: 64 },
           sourceVersion: { type: 'string', maxLength: 64 },
           schemaVersion: { const: 1 },
-          responseStatus: { type: 'integer', minimum: 100, maximum: 599 },
+          responseStatus: {
+            oneOf: [{ type: 'integer', minimum: 100, maximum: 599 }, { const: 0 }],
+            description: '0 only for manual-panel-v1, without an HTTP response',
+          },
           fields: { type: 'array', items: { type: 'string' } },
           payloadHash: { type: 'string', pattern: '^[a-f0-9]{64}$' },
           payload: {

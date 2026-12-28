@@ -407,6 +407,23 @@ describe.skipIf(!url)('contributor job HTTP pipeline', () => {
     expect(local).not.toHaveBeenCalled();
     expect(await rows(pool, 'SELECT * FROM contributor_observations')).toHaveLength(0);
   });
+  it('keeps the previous 403 when replaying a timed-out contributor send', async () => {
+    const at = new Date('2026-11-15T12:00:00Z');
+    const job = JSON.stringify({ reply: { status: 403, headers: {} } });
+    await pool.query("INSERT INTO sends(id,domain,at,outcome,http_status) VALUES (1,'a.tw',?,'refused',403),(2,'b.tw',?,'error',NULL)", [
+      at,
+      at,
+    ]);
+    await pool.query(
+      "INSERT INTO contributor_jobs(send_id,source_node,domain,created_at,expires_at,completed_at,result) VALUES (2,'fixture','b.tw',?,?,?,?)",
+      [at, at, at, job],
+    );
+    const config = runConfig({ SITE_ADAPTIVE_BACKOFF: '1' });
+    await recoverContributorRefusals(pool, config, at);
+    const { recovery } = await fetchPolicy(pool, config, at);
+    expect(recovery).toMatchObject({ consecutive403: 2, source: 'local-403-backoff' });
+    expect(Date.parse(recovery!.nextAttemptAt!) - at.getTime()).toBeGreaterThanOrEqual(2 * 3_600_000);
+  });
   it('restores a late refusal after a crashed worker before allowing another send', async () => {
     const at = new Date();
     await pool.query("INSERT INTO sends (id,domain,at,outcome) VALUES (1,'a.tw',?,'error')", [at]);

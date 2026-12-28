@@ -59,3 +59,26 @@ protocol 2 的節點領工後，在真正發送前取得五秒一次性的 start
 每節點獨立計帳／退避，中央跨來源去重；共用 scope、關聯拒絕與實驗到期仍可暫停較大範圍。
 初始會等待既有 legacy 恢復真正關閉，之後才逐步擴容；不能清 counter、忽略 Retry-After 或重新加入已退出的節點。
 完整限制、遷移與驗收見 [分散排程設計](../../docs/contributor-scheduling-design.md)。
+
+## 人工貼上官方擴充功能的流量概況
+
+只使用有權分享的資料。從英文版面板複製單一網域名稱至 Avg. Visit Duration 的數值，包含 Visits Over Time、All Traffic 與月份。網站編輯可在各站的人工補登頁展開「貼上 Similarweb 擴充功能文字」，確認預覽後填入空欄並自行儲存。若無法選取文字，可使用原有截圖辨識。
+
+社群節點使用相同解析器。安裝時在專案根目錄執行以下指令，已安裝的節點可直接使用下一段。
+
+```sh
+mkdir -p "$HOME/.local/share/site-observe-panel"
+node_modules/.bin/rolldown tools/contributor-panel.ts --platform node -f esm -o "$HOME/.local/share/site-observe-panel/contributor-panel.mjs"
+install -m 755 tools/site-panel "$HOME/.local/share/site-observe-panel/site-panel"
+```
+
+把授權的概況文字存成 panel.txt。以下範例中的容器、網域、月份與實際觀察時間需換成當次值。時間包含時區。預設只在容器內預覽，不讀金鑰、不送資料。確認後才加上 `--submit`。
+
+```sh
+panel="$HOME/.local/share/site-observe-panel/site-panel"
+container=$(docker compose -f deploy/contributor/compose.yaml ps -q contributor)
+"$panel" "$container" example.com 202610 2026-11-05T21:30:00+08:00 < panel.txt
+"$panel" "$container" example.com 202610 2026-11-05T21:30:00+08:00 --submit < panel.txt
+```
+
+工具只向網站雷達上傳網域、月份、觀察時間、節點來源及四項概況數字，不上傳面板原文。只接受已追蹤的網域，重送相同數字會去重。未授權的節點不能取代可信來源。節點工具不需要安裝 Chrome，不修改派工或重試排程。

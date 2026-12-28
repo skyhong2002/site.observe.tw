@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createPool, migrate, type Pool, rows } from '../src/db.ts';
 import { type EgressRoute, egressExperimentStatus, experimentalRequest } from '../src/egress-experiment.ts';
 import { fetchPolicy } from '../src/fetch-policy.ts';
-import { backoffDelay, backoffState, reserveRecovery } from '../src/provider-backoff.ts';
+import { backoffDelay, backoffState, forbiddenDelay, reserveRecovery } from '../src/provider-backoff.ts';
 import { recentRequestDiagnostics } from '../src/request-diagnostics.ts';
 import { runConfig, runOnce } from '../src/scheduler.ts';
 import { nextPacedRun } from '../src/worker-timing.ts';
@@ -24,6 +24,12 @@ const answer = (domain: string) => ({
 });
 
 describe('adaptive quota backoff', () => {
+  it('caps repeated 403 waits at one share of the daily probe window without changing the 429 policy', () => {
+    const c = { ...config(), recoveryDailyBudget: 5 };
+    expect([1, 2, 3, 4, 26].map((n) => forbiddenDelay(c, n, () => 0) / HOUR)).toEqual([0, 2, 4, 4.8, 4.8]);
+    expect(forbiddenDelay(c, 26, () => 1)).toBe(4.8 * HOUR);
+    expect(backoffDelay(c, 26, () => 0)).toBe(24 * HOUR);
+  });
   it('increases waits, caps the base delay, and only adds positive jitter', () => {
     const c = config();
     expect([1, 2, 3, 4, 5, 99].map((n) => backoffDelay(c, n, () => 0) / HOUR)).toEqual([2, 4, 8, 16, 24, 24]);
@@ -87,6 +93,16 @@ describe.skipIf(!url)('adaptive quota recovery with a database', () => {
     expect(second.getTime() - first.getTime()).toBeLessThanOrEqual(4.4 * HOUR);
     expect((await backoffState(pool, config()))?.refusals).toBe(2);
   });
+  it('uses the longer of a repeated 403 wait and Retry-After without incrementing quota refusals', async () => {
+    await send('a.tw', start, fetcher(403));
+    const second = await due();
+    await send('b.tw', second, fetcher(403, { 'retry-after': '60' }));
+    expect((await due()).getTime() - second.getTime()).toBeGreaterThanOrEqual(2 * HOUR);
+    const third = await due();
+    await send('c.tw', third, fetcher(403, { 'retry-after': '604800' }));
+    expect(await due()).toEqual(new Date(third.getTime() + 168 * HOUR));
+    expect((await fetchPolicy(pool, config(), third)).recovery).toMatchObject({ consecutive403: 3, refusals: 0, source: 'provider' });
+  });
   it('honors a seven-day provider Retry-After even with the shorter local policy', async () => {
     await send('a.tw', start, fetcher(429, { 'retry-after': '604800' }));
     expect((await due()).toISOString()).toBe('2026-11-17T08:00:00.000Z');
@@ -145,6 +161,43 @@ describe.skipIf(!url)('adaptive quota recovery with a database', () => {
     expect(await send('d.tw', later, f)).toHaveProperty('skipped');
     expect(f.sent).toEqual([]);
     expect(nextPacedRun(config(), p, later)!.getTime()).toBeGreaterThanOrEqual(at.getTime() + 24 * HOUR);
+  });
+  it.each(['empty contributor save', 'zero visit estimate'])('keeps recovery open after %s', async (scenario) => {
+    await send('blocked.tw', start, fetcher(403));
+    const at = await due();
+    const zero = scenario === 'zero visit estimate';
+    const request = (async () =>
+      new Response(
+        JSON.stringify({
+          ...answer('empty.tw'),
+          EstimatedMonthlyVisits: { '2026-10-01': zero ? 0 : 100 },
+        }),
+      )) as typeof fetch;
+    const result = await runOnce(pool, {
+      config: config(),
+      only: ['empty.tw'],
+      request,
+      now: () => at,
+      save: zero ? undefined : async () => ({ months: 0, profiles: 0 }),
+    });
+    expect(result).toMatchObject({ ok: 0, failed: 1 });
+    expect((await recentRequestDiagnostics(pool))[0]).toMatchObject({ httpStatus: 200, outcome: 'no-data' });
+    expect(await backoffState(pool, config())).toMatchObject({ phase: 'open', successes: 0 });
+    expect(await rows(pool, "SELECT visits FROM traffic_months WHERE domain='empty.tw'")).toEqual(zero ? [{ visits: 0 }] : []);
+  });
+  it('stores old months without treating them as recovery of a published target', async () => {
+    await send('blocked.tw', start, fetcher(403));
+    const at = await due();
+    const request = (async () =>
+      new Response(
+        JSON.stringify({
+          SiteName: 'late.tw',
+          EstimatedMonthlyVisits: { '2026-09-01': 91, '2026-10-01': 0 },
+        }),
+      )) as typeof fetch;
+    expect(await runOnce(pool, { config: config(), only: ['late.tw'], request, now: () => at })).toMatchObject({ ok: 1 });
+    expect(await rows(pool, "SELECT visits FROM traffic_months WHERE domain='late.tw' AND month='202609'")).toEqual([{ visits: 91 }]);
+    expect(await backoffState(pool, config())).toMatchObject({ phase: 'open', successes: 0 });
   });
   it('does not treat malformed JSON data as recovery success', async () => {
     await send('initial.tw', start, fetcher(429));

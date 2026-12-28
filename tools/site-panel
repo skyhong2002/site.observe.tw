@@ -1,0 +1,13 @@
+#!/bin/sh
+# Run an on-demand import against the installed contributor, without rebuilding or restarting it.
+set -eu
+if [ "$#" -lt 4 ] || [ "$#" -gt 5 ]; then
+  echo 'Usage: site-panel CONTAINER DOMAIN YYYYMM ISO_TIME [--submit] < panel.txt' >&2
+  exit 2
+fi
+container=$1
+shift
+case "$container" in -*|'') exit 2;; esac
+dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+# Only the program goes in argv. Input stays on stdin, and the key stays in the container.
+exec docker exec -i "$container" node --input-type=module -e "$(cat "$dir/contributor-panel.mjs")" -- panel "$@"

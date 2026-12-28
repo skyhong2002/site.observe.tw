@@ -86,3 +86,7 @@ node --env-file-if-exists=.env tools/collection-diagnostics.ts /secure/after.jso
 採用：覆蓋率、真實時間、手機篩選、明確排除、HTML 404、匿名隱藏管理連結、兩秒 readiness、獨立 liveness、web／worker 固定 commit 發布。保留既有中文分類名稱與完整表欄位，以免改動既有 taxonomy 及 CSV 使用者的意義；手機提供可展開其餘欄位。
 
 本次資料存取決策是人工公開佐證與經授權的標準化觀察，不加入 stealth、身分或出口輪換，不調高節流。既有出口比較程式維持預設關閉；本次不啟動它。此決策不等同宣稱已取得第三方再散布授權；是否接受外部節點仍由部署者核實其來源授權。公開狀態保留必要的成功／拒絕／退避，歷史實驗保留在診斷 JSON，不在 UI 推薦跨出口探查。
+
+## 人工面板補登
+
+[節點工具與操作](../deploy/contributor/README.md#人工貼上官方擴充功能的流量概況)的資料以 `sourceVersion=manual-panel-v1`、`responseStatus=0` 表示未觀察 HTTP 回應，只允許 visits、bounceRate、pagesPerVisit、timeOnSite 四欄。造訪量按面板顯示精度換算成次。這類紀錄的雜湊輸入為 `{source: 'manual-panel-v1', payload}`，與同值的自動紀錄分開。只在沒有可信 2xx 社群觀察時採用，保留既有編輯補登與自動資料的優先順序。可從月份收集頁的來源明細查核。這類補登不作為已發布月份、上游請求或自動恢復成功的證據。
