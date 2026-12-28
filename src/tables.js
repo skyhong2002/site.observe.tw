@@ -718,7 +718,8 @@
   const items = [...catalog.children];
   const count = document.querySelector('[data-table-count="tech-catalog"]');
   const empty = document.querySelector('[data-tech-empty]');
-  input.addEventListener('input', () => {
+  const sort = document.querySelector('[data-tech-sort]');
+  const filter = () => {
     const query = input.value.trim().toLocaleLowerCase();
     let matched = 0;
     for (const item of items) {
@@ -729,13 +730,40 @@
       ? `${matched} 項符合「${input.value.trim()}」・共 ${items.length} 項`
       : `${items.length} 項技術 · 網站數 / 比例`;
     empty.hidden = matched !== 0;
-  });
-  document.querySelector('[data-tech-sort]').addEventListener('change', (event) => {
-    const byName = event.target.value === 'name';
+  };
+  const order = () => {
+    const byName = sort.value === 'name';
     items.sort((a, b) =>
       byName ? a.dataset.techName.localeCompare(b.dataset.techName) : Number(b.dataset.techCount) - Number(a.dataset.techCount),
     );
     catalog.append(...items);
     catalog.setAttribute('aria-label', byName ? '技術，依名稱排序' : '技術，依網站數排序');
+  };
+  // Keep the catalog controls on this history entry only. Never add the search to a URL.
+  const remember = () => {
+    try {
+      history.replaceState({ ...history.state, techCatalog: { query: input.value, sort: sort.value } }, '');
+    } catch {
+      // Filtering still works if the browser refuses a history update.
+    }
+  };
+  input.addEventListener('input', () => {
+    filter();
+    remember();
+  });
+  sort.addEventListener('change', () => {
+    order();
+    remember();
+  });
+  // On a cold Back the browser can restore the select without firing change, after pageshow.
+  addEventListener('pageshow', (event) => {
+    if (event.persisted) return;
+    requestAnimationFrame(() => {
+      const saved = history.state?.techCatalog;
+      if (typeof saved?.query === 'string') input.value = saved.query;
+      if (saved?.sort === 'name' || saved?.sort === 'count') sort.value = saved.sort;
+      if (input.value) filter();
+      if (sort.value === 'name') order();
+    });
   });
 })();
