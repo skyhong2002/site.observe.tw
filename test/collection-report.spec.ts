@@ -217,6 +217,17 @@ it.skipIf(!existsSync(chromium.executablePath()))(
           collectionReportPage(collection, ['202610', '202609'], '202609', request.query.q === 'many' ? many : data, request.query, true),
         ),
     );
+    server.get('/filters', async (_, reply) => {
+      const entry: (typeof data.entries)[number] = {
+        ...data.entries[1],
+        name: '中華民國政府入口網',
+        watchSources: ['manual', 'blog', 'tag', 'English source', '最後來源'],
+        topics: Array.from({ length: 20 }, (_, i) => `網站標籤 ${i}`),
+        previousMissing: ['造訪量', '搜尋造訪', 'AI', '台灣占比'],
+      };
+      const query = { source: 'all', watchSource: '最後來源', q: 'https://partial.tw/', exclude: '' };
+      return reply.type('text/html').send(collectionReportPage(collection, ['202610', '202609'], '202609', { entries: [entry] }, query));
+    });
     const origin = await server.listen({ host: '127.0.0.1', port: 0 });
     const browser = await chromium.launch({ headless: true });
     try {
@@ -282,6 +293,46 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await rows.evaluateAll((items) => new Set(items.map((row) => row.getAttribute('data-domain'))).size)).toBe(201);
       expect(page.url()).toBe(url);
       expect(await page.locator('.collection-more, .pagination').count()).toBe(0);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(origin + '/filters');
+      await page.locator('#report-filter summary').click();
+
+      const filters = page.locator('#report-filter .chip-row');
+      const strips = filters.locator('.report-options');
+      const singleLine = () =>
+        strips.evaluateAll(
+          (rows) =>
+            rows.length === 2 &&
+            rows.every((row) => row.scrollWidth > row.clientWidth && row.scrollHeight <= row.clientHeight && row.clientHeight <= 48),
+        );
+      expect(await singleLine()).toBe(true);
+      expect(await strips.first().locator('a').first().textContent()).toContain('最後來源');
+      await page.keyboard.press('Tab');
+      const active = filters.locator('a[aria-current]:focus-visible');
+      expect(
+        await active.evaluate((link) => {
+          const style = link.ownerDocument.defaultView!.getComputedStyle(link);
+          return style.outlineColor !== style.backgroundColor;
+        }),
+      ).toBe(true);
+      const focusedInside = () =>
+        filters.locator('a:focus').evaluate((link) => {
+          const box = link.getBoundingClientRect();
+          const strip = link.parentElement!.getBoundingClientRect();
+          return box.left >= strip.left - 1 && box.right <= strip.right + 1;
+        });
+      await strips.last().locator('a').nth(2).press('Tab');
+      expect(await focusedInside()).toBe(true);
+      expect(await page.locator('.report-site a').evaluate((link) => link.scrollWidth <= link.clientWidth)).toBe(true);
+      expect(await page.evaluate('document.documentElement.scrollWidth <= innerWidth')).toBe(true);
+      const more = filters.locator('[data-chip-more]');
+      await more.press('Enter');
+      expect(await singleLine()).toBe(true);
+      expect(await filters.locator('.extra:visible').count()).toBe(5);
+      expect(await filters.locator('.extra:focus').count()).toBe(1);
+      expect(await focusedInside()).toBe(true);
+      await more.click();
+      expect(await filters.locator('.extra:visible').count()).toBe(0);
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

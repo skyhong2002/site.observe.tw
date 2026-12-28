@@ -2443,6 +2443,79 @@ main:has(#manage-empty:not([hidden])) :is(.list-line:has(#manage-count), .table-
   flex-basis: 100%;
   min-width: 0;
 }
+#report-filter .chip-rows {
+  margin: 0;
+}
+#report-filter .report-options {
+  display: contents;
+}
+#report-filter .chip-row:not(.open) .report-options .extra {
+  display: none;
+}
+#report-filter .chip-filter {
+  padding-inline: 9px;
+}
+@media (max-width: 900px) {
+  .js #report-filter .chip-rows .chip-row {
+    flex-wrap: nowrap;
+    align-items: center;
+    margin: 0 0 6px;
+    overflow: visible;
+  }
+  #report-filter .report-options {
+    display: flex;
+    gap: 6px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--muted) var(--surface);
+    scroll-padding-inline: 6px;
+  }
+  #report-filter .report-options .chip-filter {
+    flex: none;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  #report-filter .report-options :focus-visible {
+    outline-color: currentColor;
+    outline-offset: -3px;
+  }
+  #report-filter .chip-rows .chip-row .chip-more {
+    flex: none;
+    padding-inline: 8px;
+    background: var(--surface);
+    border-radius: 8px;
+  }
+  #report-filter:has(.report-options.scrollable) summary::after {
+    content: "↔ 左右滑動";
+    margin-left: 12px;
+    font-size: 12px;
+    white-space: nowrap;
+    color: var(--muted);
+  }
+}
+@media (max-width: 640px) {
+  #report-filter .report-options .chip-filter {
+    min-height: 44px;
+  }
+  /* Give a long comparison note its own line below the metrics. */
+  .js #report-collection tbody tr:not(.expanded):has(.prior-gap) {
+    row-gap: 2px;
+  }
+  .js #report-collection tbody tr:not(.expanded) .report-gap:has(.prior-gap) {
+    display: contents;
+  }
+  .js #report-collection tbody tr:not(.expanded) .prior-gap {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    line-height: 18px;
+  }
+  .js #report-collection tbody tr:only-child td.table-lead .report-site a {
+    display: flex;
+    white-space: normal;
+    line-height: 20px;
+  }
+}
 #collection-filter {
   gap: 8px 12px;
 }
