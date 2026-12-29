@@ -4704,6 +4704,7 @@ a.tag:hover,
   .report-page:not(.show-all-columns) .ranking-table th:nth-child(4) {
     width: 70px;
   }
+  /* Keep the sort arrow, heading and comparison month on one line. */
   .report-page:not(.show-all-columns) .ranking-table .change-cell:has(.change-compare) {
     width: 136px;
   }
@@ -5107,7 +5108,10 @@ td .site-name {
     display: none;
   }
   .report-page:not(.show-all-columns) .ranking-table .change-cell:has(.change-compare) {
-    width: 104px;
+    width: 128px;
+  }
+  .report-page:not(.show-all-columns) .ranking-table:not(.sorted-elsewhere):has(.change-compare) .favicon {
+    display: none;
   }
   .report-page:not(.show-all-columns) .ranking-table th:nth-child(3) {
     width: 60px;
@@ -5407,9 +5411,6 @@ main summary {
     line-height: 17px;
   }
   /* A slightly shorter trend line leaves the site's address more room. */
-  .report-page:not(.show-all-columns) .ranking-table .change-cell:has(.change-compare) {
-    width: 124px;
-  }
   .report-page:not(.show-all-columns) .ranking-table .spark-cell,
   .report-page:not(.show-all-columns) .ranking-table .spark-cell svg {
     width: 54px;
@@ -5495,9 +5496,6 @@ main summary {
 @media (max-width: 359px) {
   .report-page:not(.show-all-columns) .ranking-table th {
     font-size: 12px;
-  }
-  .report-page:not(.show-all-columns) .ranking-table .change-cell:has(.change-compare) {
-    width: 108px;
   }
 }
 
