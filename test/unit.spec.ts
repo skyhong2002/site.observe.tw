@@ -142,8 +142,12 @@ describe('swContext', () => {
 describe('publicDomain', () => {
   it('normalises and refuses private names', () => {
     expect(publicDomain('https://www.Example.com.tw/path')).toBe('example.com.tw');
-    for (const bad of ['localhost', '10.0.0.1', 'a.local', 'tag.observe.tw', 'x.ts.net', 'u:p@x.com', 'a b.com'])
+    for (const bad of ['localhost', '10.0.0.1', 'a.local', 'ts.net', 'x.ts.net', 'u:p@x.com', 'a b.com'])
       expect(publicDomain(bad)).toBeNull();
+  });
+  it('accepts observe.tw and its subdomains', () => {
+    expect(publicDomain('https://observe.tw')).toBe('observe.tw');
+    expect(publicDomain('tag.observe.tw')).toBe('tag.observe.tw');
   });
 });
 
