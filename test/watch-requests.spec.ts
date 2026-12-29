@@ -62,7 +62,7 @@ describe.skipIf(!url)('watch requests', () => {
     expect((await page(''))('.quiet-note').text()).toContain('登入後可驗證');
     expect((await post('', 'wish', { domain: 'unverified.tw' })).headers.location).toBe('/auth/google?next=/watch/');
     expect((await post('reader', 'wish', { domain: 'unverified.tw' }, 'https://other.example')).statusCode).toBe(403);
-    for (const domain of ['127.0.0.1', 'site.observe.tw', 'www.www.example.com', 'a.b..tw'])
+    for (const domain of ['127.0.0.1', 'site.ts.net', 'www.www.example.com', 'a.b..tw'])
       expect((await post('reader', 'challenge', { domain })).headers.location).toContain('result=invalid');
     expect(await queue()).toEqual([]);
   });
@@ -137,5 +137,12 @@ describe.skipIf(!url)('watch requests', () => {
     ]);
     expect(await rows(pool, 'SELECT * FROM watch_wishes')).toEqual([]);
     expect(await rows(pool, 'SELECT * FROM sends')).toEqual([]);
+  });
+  it('allows editors to track observe.tw and its subdomains', async () => {
+    for (const domain of ['https://observe.tw', 'https://site.observe.tw/']) {
+      const result = await post('admin', 'add', { domain, tagMode: 'manual' }, origin, '/watch/');
+      expect(result.headers.location).toBe('/watch/?added=1');
+    }
+    expect(await queue()).toEqual(expect.arrayContaining(['observe.tw', 'site.observe.tw']));
   });
 });

@@ -72,7 +72,7 @@ export function trafficDomain(raw: string): string | null {
   }
 }
 
-// Names that are not public internet domains, or are the observe services themselves.
+// Private and reserved suffixes excluded from public domain submissions.
 const PRIVATE_SUFFIXES = [
   'localhost',
   'local',
@@ -87,7 +87,6 @@ const PRIVATE_SUFFIXES = [
   'arpa',
   'onion',
   'ts.net',
-  'observe.tw',
 ];
 
 /**
