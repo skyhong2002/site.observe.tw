@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { detect, PRODUCTS, safeSourceUrl, WAPPALYZER_NAMES } from '../src/tech.ts';
 import { cookieJar, type Hop, homepageFetcher, isPublicAddress, ScanFailure, scanDomain } from '../src/tech-scan.ts';
 import { compileVocabulary, loadRules, MATCH_BUDGET_MS, matchInputOf, matchTech, readPin, rulesDirectory } from '../src/wappalyzer.ts';
@@ -177,6 +177,29 @@ describe('fetching a homepage', () => {
     expect(await scan({ status: 503 })).toMatchObject({ status: 'failed', errorCode: 'http-error' });
     expect(await scan({ headers: { 'content-type': 'application/pdf' } })).toMatchObject({ status: 'failed', errorCode: 'not-html' });
   });
+  it('keeps an HTTP 200 challenge separate from homepage detections and mail evidence', async () => {
+    const domain = 'gated.example';
+    const html = '<meta name="generator" content="Hugo 0.1">';
+    const page = { url: 'https://gated.example/', status: 200, html, headers: {} };
+    const browser = vi.fn(async () => page);
+    const mail = { checkedAt: at.toISOString(), providers: ['google' as const] };
+    const lookup = vi.fn(async () => mail);
+    const challenge = async () => ({ ...page, headers: { 'cf-mitigated': 'challenge' } });
+
+    expect(await scanDomain(domain, rules, challenge, at, browser, lookup)).toMatchObject({
+      status: 'blocked',
+      errorCode: 'waf',
+      httpStatus: 200,
+      detections: [],
+      dnsMail: mail,
+    });
+    expect(await scanDomain(domain, rules, async () => page, at, browser, lookup)).toMatchObject({
+      status: 'detected',
+      detections: [{ id: 'hugo' }],
+    });
+    expect(browser).not.toHaveBeenCalled();
+    expect(lookup).toHaveBeenCalledExactlyOnceWith(domain);
+  });
   it('calls a domain with no DNS for any homepage URL dns, and a name that resolved but would not connect network', async () => {
     const failing = (codes: Record<string, 'dns' | 'network' | 'timeout'>) =>
       homepageFetcher(async (url) => {
@@ -246,9 +269,13 @@ describe('fetching a homepage', () => {
 
 // The pinned third-party data is GPL-3.0 and not in the repository: these run where tools/fetch-wappalyzer-rules.ts
 // has installed it and are skipped elsewhere.
-const installed = existsSync(join(rulesDirectory(), readPin().commit, 'categories.json'));
+const hasPin = existsSync(new URL('../data/wappalyzer-pin.json', import.meta.url));
+const installed = hasPin && existsSync(join(rulesDirectory(), readPin().commit, 'categories.json'));
 describe.skipIf(!installed)('the pinned Wappalyzer rules', () => {
-  const pinned = loadRules(WAPPALYZER_NAMES);
+  let pinned: ReturnType<typeof loadRules>;
+  beforeAll(() => {
+    pinned = loadRules(WAPPALYZER_NAMES);
+  });
   it('have every listed product', () => {
     expect(pinned.missing).toEqual([]);
     expect(pinned.products.size).toBe(PRODUCTS.size);
