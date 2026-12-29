@@ -151,20 +151,26 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       expect(await page.locator('#result-count').innerText()).not.toContain('全部網站');
       expect(await page.locator('#result-count').innerText()).not.toContain('對比');
       expect(await page.locator('.change-compare').innerText()).toBe('對比 2026/09');
-      for (const width of [320, 390]) {
+      const order = page.getByRole('combobox', { name: '排序' });
+      expect(await order.inputValue()).toBe('rank:1');
+      const comparisonFits = () =>
+        page.locator('th.change-cell').evaluate((header) => {
+          const date = header.querySelector('.change-compare')!.getBoundingClientRect();
+          const title = header.querySelector('button')!.getBoundingClientRect();
+          return (
+            date.left > title.right &&
+            date.top >= title.top &&
+            date.bottom <= title.bottom &&
+            date.right <= header.getBoundingClientRect().right
+          );
+        });
+      for (const width of [320, 360, 390]) {
         await page.setViewportSize({ width, height: 844 });
-        expect(
-          await page.locator('th.change-cell').evaluate((header) => {
-            const date = header.querySelector('.change-compare')!.getBoundingClientRect();
-            const title = header.querySelector('button')!.getBoundingClientRect();
-            return (
-              date.left > title.right &&
-              date.top >= title.top &&
-              date.bottom <= title.bottom &&
-              date.right <= header.getBoundingClientRect().right
-            );
-          }),
-        ).toBe(true);
+        expect(await comparisonFits()).toBe(true);
+        await order.selectOption('change:-1');
+        expect(await page.locator('th.change-cell .arrow.active').isVisible()).toBe(true);
+        expect(await comparisonFits()).toBe(true);
+        await order.selectOption('rank:1');
       }
       expect(
         await page
@@ -189,8 +195,6 @@ it.skipIf(!existsSync(chromium.executablePath()))(
       }
       expect(await page.locator('.table-scroll-hint').count()).toBe(0);
       // The order is chosen from a list; a column out of sight takes the change's place, and the address keeps the choice.
-      const order = page.getByRole('combobox', { name: '排序' });
-      expect(await order.inputValue()).toBe('rank:1');
       const shown = () =>
         table.locator('thead th').evaluateAll((heads) => heads.filter((th) => th.getClientRects().length).map((th) => th.className));
       expect((await shown()).at(-1)).toContain('change-cell');
