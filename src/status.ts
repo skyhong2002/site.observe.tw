@@ -98,7 +98,7 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     runs,
     watchers,
     sends,
-    candidates,
+    allCandidates,
     cooling,
     share,
     refused,
@@ -136,7 +136,7 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     lastMonthShare(pool, now, config.similarwebReleaseDay),
     refusedSince(pool),
     fetchPolicy(pool, config, now),
-    config.collectionEnabled ? loadCollection(pool, config, collectionMonth(config, now), now) : null,
+    config.collectionEnabled ? loadCollection(pool, config, collectionMonth(config, now), now, 'status') : null,
     rows<{ at: Date | null }>(pool, 'SELECT MAX(at) AS at FROM sends'),
     rows<{ at: Date | null; domains: number }>(
       pool,
@@ -154,6 +154,9 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     untrackedPopular(pool, 5000),
     contributorStatus(pool, now, config),
   ]);
+  const waits = collection?.entries.filter((e) => e.panelWait) ?? [];
+  const held = new Set(collection?.entries.filter((e) => e.status === 'retry-wait').map((e) => e.domain));
+  const candidates = allCandidates.filter((c) => c.collection?.month !== collection?.month || !held.has(c.domain));
   const distributedState = await distributedStatus(pool, config, now);
   const distributed = distributedState
     ? await collectorForecastStatus(pool, distributedState, candidates, now, config.similarwebReleaseDay)
@@ -241,6 +244,16 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
       ? {
           month: collection.month,
           ...collection.summary,
+          panelWait: waits.length
+            ? {
+                total: waits.length,
+                noEstimate: waits.filter((e) => e.panelWait === 'no-estimate').length,
+                errors: waits.filter((e) => e.panelWait === 'error').length,
+                noData: waits.filter((e) => e.panelWait === 'no-data').length,
+                earliestRetryAt: waits.map((e) => e.nextAttemptAt!).sort()[0],
+                hours: config.collectionRetryHours,
+              }
+            : null,
           // Waiting sites aren't in the ready queue yet. Manual and complete sites never delay automatic completion.
           latestRetryAt: collection.entries.reduce<string | null>(
             (latest, entry) =>
@@ -255,7 +268,7 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     coolingDownUntil: distributed?.mode === 'distributed' ? effectivePolicy.coolingDownUntil : (cooling?.toISOString() ?? null),
     refusedSince: refused?.toISOString() ?? null,
     lastMonth: { ...share, catchUpPerRun: catchUpQuota(share, config.budget) },
-    watched: candidates.length,
+    watched: allCandidates.length,
     due: queue.length,
     queue,
     watchers: watchers.map((w) => ({ requester: w.requester, kind: w.kind, domains: Number(w.n) })),

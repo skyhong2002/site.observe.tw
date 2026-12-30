@@ -54,6 +54,33 @@
 .status-collection .status-next strong {
   font-size: 15px;
 }
+.status-waits {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 14px;
+  margin-top: 12px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.status-waits a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+}
+.status-waits div {
+  flex-basis: 100%;
+}
+.collection-wait {
+  display: inline-grid;
+  gap: 2px;
+}
+.collection-wait small {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: normal;
+}
 .status-links {
   display: flex;
   align-items: center;

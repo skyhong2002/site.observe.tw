@@ -63,6 +63,7 @@ const SORTS = [
   ['updated-asc', '更新時間：舊到新'],
   ['request-desc', '抓取時間：新到舊'],
   ['request-asc', '抓取時間：舊到新'],
+  ['retry-asc', '最早可重試時間'],
   ['priority', '收集優先順序'],
   ['crux', 'Chrome 台灣熱門度：高到低'],
 ];
@@ -71,6 +72,7 @@ export const collectionSearchText = (value: unknown) => (typeof value === 'strin
 const NEEDS = [
   ['all', '全部狀況'],
   ['empty', '完全無資料'],
+  ['panel-wait', '暫時跳過'],
   ['partial', '缺部分欄位'],
   ...comparisonNeeds.map(([value, label]) => [value, label.replace('比較月', '上月')]),
 ];
@@ -90,6 +92,7 @@ const updatedAt = (e: CollectionEntry) =>
 export function sortCollectionEntries(entries: CollectionEntry[], sort = 'updated-desc', report: ReportMap = new Map()) {
   const selected = validCollectionSort(sort);
   const [field, direction] = selected.split('-');
+  const timestamp = (e: CollectionEntry) => (field === 'retry' ? e.nextAttemptAt : field === 'request' ? e.lastRequestAt : updatedAt(e));
   return [...entries].sort((a, b) => {
     if (['previous', 'current', 'tags'].includes(field)) {
       const value = (domain: string) => {
@@ -105,8 +108,8 @@ export function sortCollectionEntries(entries: CollectionEntry[], sort = 'update
     }
     if (selected === 'priority') return 0;
     if (selected === 'crux') return (a.cruxRank ?? 1e12) - (b.cruxRank ?? 1e12);
-    const left = selected.startsWith('request-') ? a.lastRequestAt : updatedAt(a);
-    const right = selected.startsWith('request-') ? b.lastRequestAt : updatedAt(b);
+    const left = timestamp(a);
+    const right = timestamp(b);
     if (!left || !right) return Number(!left) - Number(!right);
     return (selected.endsWith('-asc') ? 1 : -1) * left.localeCompare(right);
   });
@@ -177,7 +180,11 @@ function requestCell(e: CollectionEntry) {
 
 function missingCell(e: CollectionEntry) {
   if (e.complete) return `<span class="collection-status is-complete">${glyph('complete')}已齊</span>`;
-  const status = `<span class="collection-status is-${e.status}">${glyph(e.status === 'manual-needed' ? 'manual' : 'pending')}${e.status === 'retry-wait' && e.nextAttemptAt ? `${stamp(e.nextAttemptAt)} 後重試` : STATUS[e.status]}</span>`;
+  const reason = e.panelWait && { 'no-estimate': '無估算', error: '面板錯誤', 'no-data': '無有效資料' }[e.panelWait];
+  const status =
+    reason && e.nextAttemptAt
+      ? `<span class="collection-wait"><span class="collection-status">${glyph('pending')}${reason} · 暫時跳過</span><small>${stamp(e.nextAttemptAt)} 後可重試</small></span>`
+      : `<span class="collection-status is-${e.status}">${glyph(e.status === 'manual-needed' ? 'manual' : 'pending')}${e.status === 'retry-wait' && e.nextAttemptAt ? `${stamp(e.nextAttemptAt)} 後重試` : STATUS[e.status]}</span>`;
   const count = `<span class="collection-missing-count">${e.status === 'pending' && !Object.values(e.fields).some(Boolean) ? '無資料 · ' : ''}缺 ${e.missing.length}／${Object.keys(e.fields).length}</span>`;
   const fields = e.missing.map(fieldLabel);
   return `<details class="collection-missing"><summary>${status}${count}</summary><ul>${fields.map((name) => `<li>${html(name)}</li>`).join('')}</ul></details>
@@ -252,6 +259,7 @@ export function collectionPage(
     if (!wanted.every((tag) => row?.topics.includes(tag)) || excluded.some((tag) => row?.topics.includes(tag))) return false;
     if (!params.needs) return true;
     const empty = !Object.values(e.fields).some(Boolean);
+    if (params.needs === 'panel-wait') return !!e.panelWait;
     if (params.needs === 'empty') return empty;
     if (params.needs === 'partial') return !empty && !e.complete;
     return !!row && matchesComparison(row, params.needs);

@@ -618,6 +618,78 @@ describe.skipIf(!url)('monthly collection database', () => {
     expect(after.entries.find((e) => e.domain === 'b.tw')).toMatchObject({ priorityOverride: 0, expeditedAt: null });
     expect(after.queue.map((e) => e.domain)).toEqual(['a.tw']);
   });
+  it('shows only current, shared no-data waits in the progress card and its drill-down', async () => {
+    const now = new Date(Math.floor(Date.now() / 1000) * 1000);
+    const options = { ...config(), distributedCollectors: true, xvfbDir: '/panel', collectionRetryHours: 4 };
+    const month = collectionMonth(options, now);
+    await pool.query("UPDATE collector_control SET mode='distributed',continuous_at=?", [now]);
+    await watch('empty.tw', 'parse.tw', 'uncertain.tw', 'filled.tw', 'expired.tw', 'refused.tw', 'old.tw', 'browser.tw');
+    await save('filled.tw', month, 50, null);
+    for (const [domain, outcome, age, verified] of [
+      ['empty.tw', 'no-data', 3, 1],
+      ['empty.tw', 'no-data', 1, 1],
+      ['parse.tw', 'error', 2, 1],
+      ['uncertain.tw', 'no-data', 1, 0],
+      ['filled.tw', 'no-data', 1, 1],
+      ['expired.tw', 'no-data', 4, 1],
+      ['refused.tw', 'refused', 1, 1],
+      ['old.tw', 'no-data', 1, 1],
+      ['browser.tw', 'error', 1, 0],
+    ] as const) {
+      await pool.query('INSERT INTO sends(domain,target_month,at,outcome,http_status,response_meta,node_id) VALUES (?,?,?,?,200,?,?)', [
+        domain,
+        domain === 'old.tw' ? '200001' : month,
+        new Date(now.getTime() - age * 3600000),
+        outcome,
+        JSON.stringify({ httpClient: 'xvfb', panelNoEstimate: verified }),
+        age === 1 ? 'local' : 'test-node',
+      ]);
+    }
+    const app = buildApp(pool, { config: options, logger: false, login: null });
+    try {
+      const $ = load((await app.inject('/status/')).body);
+      const card = $('.status-collection .status-waits');
+      expect(card.text()).toContain('暫時跳過 3 站');
+      expect(card.text()).toContain('無估算 1');
+      expect(card.text()).toContain('面板錯誤 1');
+      expect(card.text()).toContain('無有效資料 1');
+      expect(card.find('time').attr('datetime')).toBe(new Date(now.getTime() + 2 * 3600000).toISOString());
+      const list = load((await app.inject(card.find('a').attr('href')!)).body);
+      const rows = list('#collection-entries tbody tr');
+      expect(
+        rows
+          .map((_, el) => list(el).attr('data-domain'))
+          .get()
+          .sort(),
+      ).toEqual(['empty.tw', 'parse.tw', 'uncertain.tw']);
+      expect(rows.first().attr('data-domain')).toBe('parse.tw');
+      expect(rows.first().find('.collection-status').text()).toContain('面板錯誤');
+      expect(list('[data-domain="empty.tw"] .compact-state time').first().attr('datetime')).toBe(
+        new Date(now.getTime() + 3 * 3600000).toISOString(),
+      );
+      expect(list('select[name=needs] option:selected').val()).toBe('panel-wait');
+      const status = await serviceStatus(pool, options, now);
+      expect(status.watched).toBe(8);
+      expect(status.collection?.waitingRetry).toBe(4);
+      expect(status.queue.map((entry) => entry.domain)).toContain('expired.tw');
+      expect(status.queue.some((entry) => ['parse.tw', 'empty.tw', 'uncertain.tw', 'filled.tw'].includes(entry.domain))).toBe(false);
+      const api = (await app.inject('/api/v1/collection')).json();
+      expect(api.entries).toContainEqual(
+        expect.objectContaining({
+          domain: 'empty.tw',
+          status: 'retry-wait',
+          panelWait: 'no-estimate',
+          automatic: false,
+          nextAttemptAt: new Date(now.getTime() + 3 * 3600000).toISOString(),
+        }),
+      );
+      expect((await loadCollection(pool, options, month, now)).summary.waitingRetry).toBe(0);
+      const later = await serviceStatus(pool, options, new Date(now.getTime() + 3 * 3600000));
+      expect(load(statusPage(later))('.status-waits')).toHaveLength(0);
+    } finally {
+      await app.close();
+    }
+  });
   it('keeps automatic completion after the last retry and separates manual work', async () => {
     await watch('later.tw', 'sooner.tw', 'manual.tw');
     await syncCollections(pool, config(), at);

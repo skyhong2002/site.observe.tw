@@ -482,7 +482,7 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'collection',
         type: 'object | null',
-        desc: '月份收集摘要：month、total、complete、withVisits、partial、missingVisits、manualNeeded、waitingRetry、latestRetryAt（等待自動重試的網站中，最晚的可重試時間，ISO 時間或 null）、eligible、priorities（各級 total、complete）',
+        desc: '月份收集摘要：month、total、complete、withVisits、partial、missingVisits、manualNeeded、waitingRetry、panelWait（暫時跳過且缺造訪量的站數、原因分類、等待時數及最早可重試時間，沒有時為 null）、latestRetryAt（等待自動重試的網站中，最晚的可重試時間，ISO 時間或 null）、eligible、priorities（各級 total、complete）',
       },
       {
         name: 'throughput',
@@ -589,7 +589,7 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'entries',
         type: 'object[]',
-        desc: 'domain、name、month、priority（1 必抓／2 核心／3 台灣／4 其他）、priorityOverride（0 自動）、priorityLabel、status（complete／pending／retry／retry-wait／manual-needed）、complete、missing、availableFields、attempts（總嘗試）、budgetAttempts（不含只收到舊月份的嘗試）、lastAttemptAt、lastResult、nextAttemptAt、automatic、hasAutomatic、hasManual、sources、cruxRank、rareTags（至多 20 個收集網站才有的標籤；同優先級內，有稀有標籤的網站以 10 倍台灣流量排序）；nextAttemptAt 不含全域冷卻，實際政策請讀 status',
+        desc: 'domain、name、month、priority（1 必抓／2 核心／3 台灣／4 其他）、priorityOverride（0 自動）、priorityLabel、status（complete／pending／retry／retry-wait／manual-needed）、complete、missing、availableFields、attempts（總嘗試）、budgetAttempts（不含只收到舊月份的嘗試）、lastAttemptAt、lastResult、nextAttemptAt、panelWait（暫時跳過的原因，no-estimate／error／no-data）、automatic、hasAutomatic、hasManual、sources、cruxRank、rareTags（至多 20 個收集網站才有的標籤；同優先級內，有稀有標籤的網站以 10 倍台灣流量排序）；nextAttemptAt 不含全域冷卻，實際政策請讀 status',
       },
     ],
   },
