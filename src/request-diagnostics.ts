@@ -1,5 +1,8 @@
 import { type Pool, rows } from './db.ts';
 
+// Applies to Xvfb sends for the same domain and target month across all nodes.
+export const sharedPanelWait = `(s.outcome='no-data' OR (s.outcome='error' AND JSON_VALUE(s.response_meta,'$.panelNoEstimate')=1))`;
+
 // Display only. A cached 200 can supply missing HTTP evidence, never override a refusal or an error.
 export const statusOutcome = `CASE
   WHEN (outcome='refused' OR COALESCE(http_status,0) IN (401,403,429)

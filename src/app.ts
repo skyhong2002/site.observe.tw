@@ -1318,7 +1318,7 @@ export function buildApp(
       shortReport && validCollectionMonth(request.query.from) && request.query.from < month ? request.query.from : shiftMonth(month, -1);
     // The report uses the ranking cache. Collection priority uses the original source figures.
     const [collection, months, editor, collectors, current, previous, metadata] = await Promise.all([
-      loadCollection(pool, config, month),
+      loadCollection(pool, config, month, new Date(), 'status'),
       collectionMonths(pool, config),
       editors.currentEditor(request),
       distributedStatus(pool, config),
@@ -1820,7 +1820,7 @@ export function buildApp(
   app.get<{ Querystring: { month?: string } }>('/api/v1/collection', async (request, reply) => {
     const month = request.query.month ?? collectionMonth(config);
     if (!validCollectionMonth(month)) return reply.code(400).send({ error: 'invalid month' });
-    return publicCollection(await loadCollection(pool, config, month));
+    return publicCollection(await loadCollection(pool, config, month, new Date(), 'status'));
   });
 
   // Services on this machine (auth.ts). The /internal/similarweb pair keeps the

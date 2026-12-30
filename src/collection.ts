@@ -5,6 +5,7 @@ import { collectorControl } from './distributed-collectors.ts';
 import { loadManualMonths, manualProfile } from './manual.ts';
 import { monthView, shiftMonth } from './metrics.ts';
 import { baselineQueue, DISTRIBUTED_CYCLE, distributedQueue, optimizedQueue, queueDecision } from './queue-plan.ts';
+import { sharedPanelWait, statusOutcome } from './request-diagnostics.ts';
 import type { RunConfig } from './scheduler.ts';
 import { type TrafficProfile, trafficChannels } from './similarweb.ts';
 import { displaySiteName } from './site-names.ts';
@@ -96,7 +97,13 @@ export async function collectionMonths(pool: Pool, config: RunConfig, now = new 
     .reverse();
 }
 
-export async function loadCollection(pool: Pool, config: RunConfig, month = collectionMonth(config), now = new Date()) {
+export async function loadCollection(
+  pool: Pool,
+  config: RunConfig,
+  month = collectionMonth(config),
+  now = new Date(),
+  view: 'queue' | 'status' = 'queue',
+) {
   const currentMonth = collectionMonth(config, now);
   const [canary] = config.queueOptimization
     ? await rows<{ rolled_back_at: Date | null; expires_at: Date }>(
@@ -154,6 +161,24 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
       latestCruxRanks(pool),
       loadCommunity(pool, [month]),
     ]);
+  const distributed = config.distributedCollectors && (await collectorControl(pool)).mode === 'distributed';
+  // The worker applies this hold under its allocation lock. Mirror it only for status reads.
+  const panelWaits = new Map<string, { reason: 'no-estimate' | 'error' | 'no-data'; until: number }>();
+  if (view === 'status' && distributed && month === currentMonth) {
+    const delay = config.collectionRetryHours * 3_600_000;
+    const recent = await rows<{ domain: string; at: Date; outcome: string; display: string }>(
+      pool,
+      `SELECT s.domain,s.at,s.outcome,${statusOutcome} AS display FROM sends s
+       WHERE s.target_month=? AND s.at>? AND s.at<=? AND JSON_VALUE(s.response_meta,'$.httpClient')='xvfb'
+         AND ${sharedPanelWait} ORDER BY s.at,s.id`,
+      [month, new Date(now.getTime() - delay), now],
+    );
+    for (const r of recent)
+      panelWaits.set(r.domain, {
+        reason: r.outcome === 'error' ? 'error' : r.display === 'no-estimate' ? 'no-estimate' : 'no-data',
+        until: r.at.getTime() + delay,
+      });
+  }
   const communityRows = new Map(community.map((r) => [r.domain, r]));
   const visits = new Map(traffic.map((r) => [r.domain, Number(r.visits)]));
   const profile = new Map(profiles.map((r) => [r.domain, parse<Partial<TrafficProfile>>(r.profile)]));
@@ -221,7 +246,8 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
       const manualNeeded = !complete && (unavailable || budgetAttempts >= config.collectionMaxAttempts);
       const retryHours = !targetPublished && attempt?.last_result === 'old-month' ? config.probeIntervalHours : config.collectionRetryHours;
       const retryAt = count && attempt?.last_attempt_at ? new Date(attempt.last_attempt_at.getTime() + retryHours * 3_600_000) : null;
-      const nextAt = Math.max(next.get(domain)?.getTime() ?? 0, retryAt?.getTime() ?? 0);
+      const wait = sources && !complete && !manualNeeded ? panelWaits.get(domain) : undefined;
+      const nextAt = Math.max(next.get(domain)?.getTime() ?? 0, retryAt?.getTime() ?? 0, wait?.until ?? 0);
       const priority = pinned.get(domain) ?? (core.has(domain) ? 2 : domestic(domain) ? 3 : 4);
       const expeditedAt = attempt?.expedited_at;
       const status = complete
@@ -251,6 +277,7 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
         ...coverage,
         complete,
         status,
+        ...(wait && !coverage.fields.visits ? { panelWait: wait.reason } : {}),
         attempts: count,
         budgetAttempts,
         lastAttemptAt: attempt?.last_attempt_at?.toISOString() ?? null,
@@ -291,7 +318,6 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
     );
   let queue = baselineQueue(entries, Number(allocation?.n ?? 0));
   if (optimized) queue = optimizedQueue(entries, Number(allocation?.n ?? 0), now);
-  const distributed = config.distributedCollectors && (await collectorControl(pool)).mode === 'distributed';
   if (distributed) queue = distributedQueue(entries, Number(allocation?.n ?? 0), now);
   queue.sort(byExpedite);
   const decisions = new Map(

@@ -2022,12 +2022,19 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
     const at = new Date(Math.ceil(earliest / 60000) * 60000).toISOString();
     return `自動收集最快 ${time(at)} 後完成`;
   };
+  const wait = collection?.panelWait;
+  const waitBreakdown = wait
+    ? [wait.noEstimate && '無估算 ' + wait.noEstimate, wait.errors && '面板錯誤 ' + wait.errors, wait.noData && '無有效資料 ' + wait.noData]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
   const progress = collection?.total
     ? `<section class="status-collection" aria-labelledby="collection-heading">
       <header class="status-heading"><h2 id="collection-heading">${monthLabel(collection.month)} 收集進度</h2><a href="${collectionHref}">逐站資料 ${icon('arrow')}</a></header>
       <div class="status-progress-number"><strong>${collection.complete.toLocaleString('en-US')}</strong><span> / ${collection.total.toLocaleString('en-US')} 站完整</span><b>${Math.floor((collection.complete / collection.total) * 100)}%</b></div>
       <progress max="${collection.total}" value="${collection.complete}" aria-label="${monthLabel(collection.month)} 完整網域">${collection.complete} / ${collection.total}</progress>
       <div class="status-next"><strong>${estimate()}</strong></div>
+      ${wait ? `<div class="status-waits"><a href="${collectionHref}&amp;needs=panel-wait&amp;sort=retry-asc">暫時跳過 ${wait.total} 站 ${icon('arrow')}</a><span>${waitBreakdown}</span><div>各站等待 ${wait.hours} 小時，最早 ${time(wait.earliestRetryAt)} 可重試</div></div>` : ''}
       ${collection.manualNeeded ? `<a class="status-manual" href="${collectionHref}&state=manual-needed">${collection.manualNeeded} 站需人工補登，不會自動完成 ${icon('arrow')}</a>` : ''}
       <form class="status-find" action="/status/collection/" method="get"><input type="hidden" name="month" value="${collection.month}">${domainSearch()}</form>
       ${remaining ? `<div class="status-links"><a class="manage-action" href="${collectionHref}&state=missing">查看還不完整的 ${remaining} 站 ${icon('arrow')}</a></div>` : ''}

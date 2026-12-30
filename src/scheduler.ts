@@ -16,7 +16,7 @@ import { fetchPolicy, policyNote, usesPanel } from './fetch-policy.ts';
 import { shiftMonth } from './metrics.ts';
 import { PANEL_JOB, PROFILE_IDS } from './panel-wire.ts';
 import { finishRecovery, refuseProvider, reserveRecovery } from './provider-backoff.ts';
-import { statusOutcome } from './request-diagnostics.ts';
+import { sharedPanelWait, statusOutcome } from './request-diagnostics.ts';
 import { fetchSummary, isRefusal, parseDomainTraffic, requestSimilarweb, responseMetadata, TrafficFetchError } from './similarweb.ts';
 import { saveTraffic } from './store.ts';
 import { collectPanel, PANEL_NODE, PANEL_VERSION, readPanel, remotePanel } from './xvfb.ts';
@@ -400,7 +400,7 @@ export async function runOnce(
             // the charged error without rewriting the original outcome.
             // Share confirmed no-data waits across nodes, not browser failures.
             `SELECT s.domain,s.target_month FROM sends s WHERE JSON_VALUE(s.response_meta,'$.httpClient')='xvfb'
-             AND ((s.at>? AND (s.outcome='no-data' OR (s.outcome='error' AND JSON_VALUE(s.response_meta,'$.panelNoEstimate')=1)))
+             AND ((s.at>? AND ${sharedPanelWait})
                OR (s.target_month=? AND (
                JSON_VALUE(s.response_meta,'$.panelBackfilled')=1 OR (s.outcome='ok' AND (JSON_VALUE(s.response_meta,'$.panelFields') IS NOT NULL OR NOT EXISTS (
                SELECT 1 FROM contributor_observations o
