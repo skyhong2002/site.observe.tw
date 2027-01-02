@@ -542,6 +542,32 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     for (let i = 0; i < 2; i++)
       expect(await state()).toMatchObject({ status: 'retry-wait', attempts: 2, budgetAttempts: 1, panelWait: 'no-estimate' });
   });
+  it('closes a month only after repeated confirmed zeros despite caption failures', async () => {
+    const meta = { httpClient: 'xvfb', panelIssue: 'parse', panelNoEstimate: 1, panelEvidence: { month: '202610', visits: { 202610: 0 } } };
+    const state = async () => (await loadCollection(pool, paired(), '202610', at)).entries.find((e) => e.domain === 'a.tw');
+    await pool.query(
+      "INSERT INTO sends(domain,at,permit_at,node_id,outcome,http_status,target_month,response_meta) VALUES('a.tw',?,?,'local','error',200,'202610',?)",
+      [afterHours(-72), afterHours(-72), JSON.stringify(meta)],
+    );
+    expect(await state()).toMatchObject({ resolved: false, status: 'retry', automatic: true });
+    await pool.query(
+      "INSERT INTO sends(domain,at,permit_at,node_id,outcome,http_status,target_month,response_meta) VALUES('a.tw',?,?,'node-a','error',200,'202610',?)",
+      [at, at, JSON.stringify(meta)],
+    );
+    expect(await state()).toMatchObject({
+      resolved: true,
+      status: 'no-estimate-final',
+      automatic: false,
+      fieldStates: { visits: 'unavailable' },
+      panelHistory: [{ result: 'error' }, { result: 'error' }],
+    });
+    await pool.query("UPDATE sends SET outcome='no-data' WHERE node_id='local'");
+    expect(await state()).toMatchObject({ resolved: true });
+    for (const evidence of [null, { month: '202609', visits: { 202610: 0 } }, { month: '202610', visits: { 202610: 99 } }]) {
+      await pool.query("UPDATE sends SET response_meta=? WHERE node_id='node-a'", [JSON.stringify({ ...meta, panelEvidence: evidence })]);
+      expect(await state()).toMatchObject({ resolved: false });
+    }
+  });
   it('retains evidence on blank zero panels while preserving the error and only publishing prior positive visits', async () => {
     vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');
     const shares = panelShares(

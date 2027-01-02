@@ -17,6 +17,7 @@ interface RecordRow {
   gaps: Record<string, string> | string | null;
   limited: string | null;
   zero: string | null;
+  verifiedZero: number | null;
   node_id: string;
 }
 
@@ -27,6 +28,9 @@ export async function panelHistory(pool: Pool, month: string, now: Date) {
     pool,
     `SELECT s.domain,s.at,s.http_status,s.node_id,JSON_VALUE(s.response_meta,'$.panelNoEstimate') AS zero,${statusOutcome} AS result,
     JSON_VALUE(s.response_meta,'$.panelIssue') AS issue,JSON_VALUE(s.response_meta,'$.panelLimit') AS limited,
+    (s.http_status=200 AND s.permit_at IS NOT NULL
+      AND JSON_VALUE(s.response_meta,'$.panelEvidence.month')=s.target_month
+      AND JSON_VALUE(s.response_meta,CONCAT('$.panelEvidence.visits."',s.target_month,'"'))='0') AS verifiedZero,
     JSON_QUERY(s.response_meta,'$.panelGaps') AS gaps,
     JSON_VALUE(s.response_meta,'$.panelBackfilled')=1 AS repaired,
     (s.outcome='ok' AND JSON_VALUE(s.response_meta,'$.panelFields') IS NULL AND EXISTS (
@@ -65,7 +69,17 @@ export function panelPlan(history: RecordRow[], config: RunConfig) {
   const saved = history.findLast((r) => kind(r) === 'ok' && (!r.upgrade || r.repaired));
   const collecting = events.some((e) => e.result === 'pending');
   const errors = charged.filter((e) => ['error', 'browser', 'no-data'].includes(e.result));
-  const final = charged.length >= 2 && charged.slice(-2).every((e) => e.result === 'no-estimate');
+  // A caption failure stays an error for diagnostics and the first retry. Two
+  // independent, validated same-month zeros can still close the collection.
+  const final =
+    charged.length >= 2 &&
+    history
+      .filter((r) => !['refused', 'pending', 'old-month'].includes(kind(r)))
+      .slice(-2)
+      .every(
+        (r) =>
+          kind(r) === 'no-estimate' || (kind(r) === 'error' && (!r.issue || r.issue === 'parse') && r.zero === '1' && r.verifiedZero === 1),
+      );
   let hours = 0;
   let manual = false;
   if (last?.result === 'no-estimate') hours = CONFIRM_HOURS;
