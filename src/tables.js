@@ -489,6 +489,21 @@
   addEventListener('resize', schedule, { passive: true });
   addEventListener('traffic:tables', refresh);
   document.addEventListener('toggle', schedule, true);
+  // Keep More outside the scrolling links so it never covers a focused choice.
+  for (const row of document.querySelectorAll('#report-filter .chip-row')) {
+    const strip = document.createElement('div');
+    strip.className = 'report-options';
+    strip.append(...row.querySelectorAll('a'));
+    strip.prepend(...strip.querySelectorAll('[aria-current], .excluded'));
+    row.prepend(strip);
+    new ResizeObserver(() => strip.classList.toggle('scrollable', strip.scrollWidth > strip.clientWidth)).observe(strip);
+    strip.addEventListener('focusin', (event) => {
+      // Moving a chip on pointer-down can take it out from under the click.
+      if (event.target.matches(':focus-visible') && strip.scrollWidth > strip.clientWidth)
+        event.target.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'instant' });
+    });
+    row.querySelector('[data-chip-more]')?.setAttribute('aria-expanded', 'false');
+  }
   // 「更多」 shows the rest of a chip row and 「收合」 folds it again.
   const openMethod = () => {
     const note = document.getElementById('method');
@@ -497,8 +512,18 @@
   document.addEventListener('click', (e) => {
     const more = e.target.closest?.('[data-chip-more]');
     if (more) {
-      const open = more.closest('.chip-row').classList.toggle('open');
+      const row = more.closest('.chip-row');
+      const open = row.classList.toggle('open');
       more.textContent = open ? more.dataset.less : more.dataset.more;
+      const strip = row.querySelector('.report-options');
+      if (strip) {
+        more.setAttribute('aria-expanded', String(open));
+        if (open) {
+          const first = strip.querySelector('.extra');
+          first?.focus({ preventScroll: true });
+          first?.scrollIntoView({ inline: 'start', block: 'nearest', behavior: 'instant' });
+        } else strip.scrollLeft = 0;
+      }
     }
     if (e.target.closest?.('a[href="#method"]')) openMethod();
   });
