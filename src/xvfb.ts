@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
+import { coverageFields, validCollectionMonth } from './collection.ts';
 import { createContributorPayload, saveContributorPayload, validateContributorPayload } from './contributor.ts';
 import { type JobResult, waitForContributor } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
@@ -16,7 +17,7 @@ import {
 } from './panel-wire.ts';
 import { finishRecovery } from './provider-backoff.ts';
 import type { RunConfig } from './scheduler.ts';
-import { publicDomain, TrafficFetchError, trafficChannels } from './similarweb.ts';
+import { publicDomain, TrafficFetchError, type TrafficProfile, trafficChannels } from './similarweb.ts';
 
 export const PANEL_NODE = 'xvfb-panel';
 export { PANEL_VERSION };
@@ -121,6 +122,8 @@ function confirmedZero({ status, retryAt, shares }: PanelReply, domain: string, 
   );
 }
 
+class EarlierPanelMonth extends Error {}
+
 export function panelSummary(reply: PanelReply, domain: string, month: string) {
   const { status, retryAt, summary, shares } = reply;
   if (retryAt || (status !== null && status !== 200)) throw Error('No successful Similarweb panel response');
@@ -130,7 +133,17 @@ export function panelSummary(reply: PanelReply, domain: string, month: string) {
     /^(?:Weekly usage: \d+\/\d+ )?(?:Sign up to get an extra \d+ per week )?([\p{L}\p{N}.-]+) (?:Similarweb platform )?Visits Over Time No data available(?: Get the full picture of your competitive landscape\. Get started with Similarweb Web Intelligence\. Try it now)?( \[sections\])?$/iu.exec(
       text,
     );
-  if (empty && publicDomain(empty[1]) === domain) {
+  const matchedEmpty = empty && publicDomain(empty[1]) === domain;
+  if (
+    status === 200 &&
+    (!text || matchedEmpty) &&
+    shares?.domain === domain &&
+    validCollectionMonth(shares.month) &&
+    shares.month < month &&
+    (confirmedZero(reply, domain, shares.month) || (!shares.noEstimate && validPanelMetrics(shares.fallback)))
+  )
+    throw new EarlierPanelMonth('面板回應僅有舊月份。');
+  if (matchedEmpty) {
     if (!empty[2] || confirmedZero(reply, domain, month)) return null;
     throw Error('Unconfirmed empty panel');
   }
@@ -138,6 +151,7 @@ export function panelSummary(reply: PanelReply, domain: string, month: string) {
   const fallback = shares?.domain === domain && shares.month === month ? validPanelMetrics(shares.fallback) : undefined;
   if (!text && fallback) return { payload: fallback, source: 'response' };
   const panel = parsePanelFields(summary, domain);
+  if (panel.month < month) throw new EarlierPanelMonth('面板月份為 ' + panel.month + '，請確認目標月份。');
   if (panel.month !== month) throw Error('面板月份為 ' + panel.month + '，請確認目標月份。');
   const shown = panel.payload;
   if (fallback && (!shown.visits || matchesVisits(panel.fields.visits!, shown.visits, fallback.visits))) {
@@ -178,7 +192,19 @@ export function panelObservation(reply: PanelReply & { fetchedAt?: string }, dom
     }
   }
   if (!checked.ok) throw Error('Invalid Similarweb panel observation');
-  return { observation: checked.payload, source: metrics.source };
+  const accepted = checked.payload.payload;
+  const { missing } = coverageFields(accepted.visits ?? null, [accepted as Partial<TrafficProfile>]);
+  const gaps: Record<string, string> = {};
+  // Agents filter malformed shares before sending them. Absent keys alone
+  // cannot distinguish a provider omission from a value rejected upstream.
+  for (const key of missing) {
+    if (key === 'countries') {
+      if (matched && !shares.noEstimate && shares.countries?.length) gaps[key] = 'parse-error';
+    } else if (key.startsWith('channels.')) {
+      if (matched && !shares.noEstimate && shares.channels && Object.hasOwn(shares.channels, key.slice(9))) gaps[key] = 'parse-error';
+    } else if (/N\/A/i.test(reply.summary)) gaps[key] = 'unavailable';
+  }
+  return { observation: checked.payload, source: metrics.source, gaps, complete: !missing.length };
 }
 
 // A zero estimate cannot be published as traffic. Keep measured channel shares on the charged send only.
@@ -204,7 +230,19 @@ export async function collectPanel(
   config: RunConfig,
 ) {
   if (publicDomain(domain) !== domain) throw Error('Invalid panel domain');
-  const reply = await read();
+  const issue = async (reason: string) => {
+    await pool.query(
+      "UPDATE sends SET response_meta=JSON_SET(response_meta,'$.panelIssue',?) WHERE id=? AND outcome IN ('pending','error')",
+      [reason, sendId],
+    );
+  };
+  let reply: Awaited<ReturnType<typeof read>>;
+  try {
+    reply = await read();
+  } catch (error) {
+    await issue('browser');
+    throw error;
+  }
   const { status, retryAt, summary } = reply;
   const retry = retryAt ? new Date(retryAt) : null;
   const usage = /Weekly usage:\s*(\d+)\s*\/\s*(\d+)/i.exec(summary);
@@ -215,6 +253,7 @@ export async function collectPanel(
   await pool.query('UPDATE sends SET http_status=?,response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?', [
     status,
     JSON.stringify({
+      panelIssue: null,
       panelRemaining: remaining,
       panelLimit: limited ? 1 : undefined,
       panelNoEstimate: noEstimate ? 1 : undefined,
@@ -229,7 +268,13 @@ export async function collectPanel(
   if (limited || (remaining === 0 && !/Monthly Visits|Visits Over Time\s+No data available/i.test(summary)))
     throw Error('Panel weekly limit');
   const observed = now();
-  const result = panelObservation(reply, domain, month, observed);
+  let result: ReturnType<typeof panelObservation>;
+  try {
+    result = panelObservation(reply, domain, month, observed);
+  } catch (error) {
+    await issue(error instanceof EarlierPanelMonth ? 'old-month' : status === null ? 'browser' : status === 200 ? 'parse' : 'http');
+    throw error;
+  }
   if (result) await saveContributorPayload(pool, result.observation, observed);
   // Commit the send and its recovery credit together. An outbox replay must
   // neither double-count a probe nor override a later send or refusal.
@@ -257,6 +302,8 @@ export async function collectPanel(
         result
           ? {
               targetMonthSaved: true,
+              targetMonthComplete: result.complete,
+              panelGaps: result.gaps,
               panelSummarySource: result.source,
               panelFields: result.observation.fields.length,
               latestMonth: month,

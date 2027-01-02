@@ -16,13 +16,7 @@ try {
     now = new Date(),
     month = collectionMonth(config, now);
   const collection = await loadCollection(pool, config, month, now);
-  const throughput = await loadThroughput(
-    pool,
-    month,
-    collection.summary.total - collection.summary.complete,
-    collection.summary.missingVisits,
-    now,
-  );
+  const throughput = await loadThroughput(pool, collection, now);
   const topicRows = (await managedSites(pool)).flatMap((s) => s.topics.map((topic) => ({ domain: s.domain, topic })));
   const tags = [...new Set(topicRows.map((r) => r.topic))].sort().map((tag) => {
     const domains = new Set(topicRows.filter((r) => r.topic === tag).map((r) => r.domain));
@@ -40,12 +34,14 @@ try {
     const previous = JSON.parse(await readFile(previousFile, 'utf8')) as {
       at: string;
       month: string;
+      summary?: typeof collection.summary;
       entries: typeof entries;
       throughput: typeof throughput;
     };
     const elapsedDays = (now.getTime() - Date.parse(previous.at)) / 86400000;
     const sameCohort =
       previous.month === month &&
+      !!previous.summary?.panelMode === collection.summary.panelMode &&
       previous.entries
         .map((e) => e.domain)
         .sort()
@@ -54,9 +50,12 @@ try {
           .map((e) => e.domain)
           .sort()
           .join(',');
-    const observedNetCompletions = collection.summary.complete - previous.entries.filter((e) => e.complete).length;
+    const observedNetCompletions = collection.summary.panelMode
+      ? previous.throughput.remainingDomains - throughput.remainingDomains
+      : collection.summary.complete - previous.entries.filter((e) => e.complete).length;
     const predictedCompletions = sameCohort ? expectedProgress(previous.throughput, elapsedDays) : null;
     comparison = {
+      basis: collection.summary.panelMode ? 'remaining-automatic' : 'complete',
       previousAt: previous.at,
       elapsedHours: elapsedDays * 24,
       atLeast24Hours: elapsedDays >= 1,

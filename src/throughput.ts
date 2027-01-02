@@ -1,3 +1,4 @@
+import type { Collection } from './collection.ts';
 import { type Pool, rows } from './db.ts';
 export interface ThroughputEvent {
   domain: string;
@@ -34,12 +35,18 @@ export function throughputReport(events: ThroughputEvent[], month: string, remai
   const eta = (left: number, successes: number) =>
     !left ? now.toISOString() : successes ? new Date(now.getTime() + (left / successes) * 86_400_000).toISOString() : null;
   const last = since(1);
+  const conversion = (batch: ThroughputEvent[]) => {
+    const saved = batch.filter(usable).length;
+    return { requests: batch.length, saved, rate: batch.length ? saved / batch.length : null };
+  };
   return {
     month,
     remainingDomains: remaining,
     missingVisits,
     success24h,
     complete24h: count(1, 'complete'),
+    first7d: conversion(since(7).filter((e) => e.lane === 'missing' || e.lane === 'partial')),
+    retry7d: conversion(since(7).filter((e) => e.lane === 'retry')),
     success7d,
     complete7d,
     conditionalCompletionAt: eta(remaining, success24h),
@@ -86,7 +93,10 @@ export function expectedProgress(
   return Math.min(previous.remainingDomains, perDay * elapsedDays);
 }
 
-export async function loadThroughput(pool: Pool, month: string, remaining: number, missingVisits: number, now = new Date()) {
+export async function loadThroughput(pool: Pool, { month, summary }: Collection, now = new Date()) {
+  const { panelMode } = summary;
+  const remaining = panelMode ? summary.remainingAutomatic : summary.total - summary.complete;
+  const missingVisits = panelMode ? summary.remainingVisits : summary.missingVisits;
   const events = await rows<{
     domain: string;
     at: Date;
@@ -107,9 +117,15 @@ export async function loadThroughput(pool: Pool, month: string, remaining: numbe
     JSON_VALUE(response_meta,'$.reason') AS reason,
     JSON_VALUE(response_meta,'$.quotaExceeded') AS quota_exceeded,
     JSON_VALUE(response_meta,'$.exceeded') AS exceeded,
-    JSON_VALUE(queue_decision,'$.policy.lane') AS lane
-    FROM sends WHERE at >= ? AND at <= ?`,
-    [new Date(now.getTime() - 7 * 86_400_000), now],
+    ${
+      panelMode
+        ? `CASE WHEN JSON_VALUE(response_meta,'$.httpClient')='xvfb' THEN
+    IF(ROW_NUMBER() OVER (PARTITION BY domain,JSON_VALUE(response_meta,'$.httpClient') ORDER BY at,id)>1,'retry','missing')
+    ELSE JSON_VALUE(queue_decision,'$.policy.lane') END`
+        : "JSON_VALUE(queue_decision,'$.policy.lane')"
+    } AS lane
+    FROM sends WHERE target_month=? AND at <= ? ${panelMode ? '' : 'AND at >= ?'}`,
+    [month, now, ...(panelMode ? [] : [new Date(now.getTime() - 7 * 86_400_000)])],
   );
   const flag = (value: unknown) => value === true || value === 1 || value === 'true' || value === '1';
   return throughputReport(

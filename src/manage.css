@@ -54,6 +54,29 @@
 .status-collection .status-next strong {
   font-size: 15px;
 }
+.status-monthly {
+  display: grid;
+  gap: 6px;
+  font-size: 14px;
+  color: var(--muted);
+  margin-top: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.status-monthly > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  justify-content: space-between;
+}
+.status-monthly b {
+  color: var(--ink);
+}
+.status-monthly .status-month-links {
+  border-top: 1px solid var(--ring);
+  padding-top: 8px;
+  margin-top: 4px;
+  justify-content: flex-start;
+}
 .status-waits {
   display: flex;
   flex-wrap: wrap;

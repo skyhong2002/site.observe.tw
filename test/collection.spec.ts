@@ -620,18 +620,19 @@ describe.skipIf(!url)('monthly collection database', () => {
   });
   it('shows only current, shared no-data waits in the progress card and its drill-down', async () => {
     const now = new Date(Math.floor(Date.now() / 1000) * 1000);
-    const options = { ...config(), distributedCollectors: true, xvfbDir: '/panel', collectionRetryHours: 4 };
+    const options = { ...config(), distributedCollectors: true, xvfbDir: '/panel', targetMonth: '202610' };
     const month = collectionMonth(options, now);
     await pool.query("UPDATE collector_control SET mode='distributed',continuous_at=?", [now]);
-    await watch('empty.tw', 'parse.tw', 'uncertain.tw', 'filled.tw', 'expired.tw', 'refused.tw', 'old.tw', 'browser.tw');
+    await watch('final.tw', 'empty.tw', 'parse.tw', 'uncertain.tw', 'filled.tw', 'expired.tw', 'refused.tw', 'old.tw', 'browser.tw');
     await save('filled.tw', month, 50, null);
     for (const [domain, outcome, age, verified] of [
-      ['empty.tw', 'no-data', 3, 1],
+      ['final.tw', 'no-data', 180, 1],
+      ['final.tw', 'no-data', 1, 1],
       ['empty.tw', 'no-data', 1, 1],
       ['parse.tw', 'error', 2, 1],
       ['uncertain.tw', 'no-data', 1, 0],
       ['filled.tw', 'no-data', 1, 1],
-      ['expired.tw', 'no-data', 4, 1],
+      ['expired.tw', 'no-data', 168, 1],
       ['refused.tw', 'refused', 1, 1],
       ['old.tw', 'no-data', 1, 1],
       ['browser.tw', 'error', 1, 0],
@@ -645,15 +646,25 @@ describe.skipIf(!url)('monthly collection database', () => {
         age === 1 ? 'local' : 'test-node',
       ]);
     }
+    await pool.query(
+      `INSERT INTO sends(domain,target_month,at,outcome,http_status,response_meta,node_id)
+      VALUES ('filled.tw',?,?,'ok',200,'{"httpClient":"xvfb","panelFields":3,"panelGaps":{"countries":"parse-error"}}','local')`,
+      [month, now],
+    );
     const app = buildApp(pool, { config: options, logger: false, login: null });
     try {
       const $ = load((await app.inject('/status/')).body);
+      const parseLink = $('.status-monthly a[href*="needs=panel-parse"]');
+      expect(parseLink.text()).toContain('解析失敗 1');
+      const parseList = load((await app.inject(parseLink.attr('href')!)).body);
+      expect(parseList('tr[data-domain]')).toHaveLength(1);
+      expect(parseList('tr[data-domain="filled.tw"] .collection-missing').text()).toContain('國家占比 · 解析失敗');
       const card = $('.status-collection .status-waits');
-      expect(card.text()).toContain('暫時跳過 3 站');
+      expect(card.text()).toContain('暫時跳過 4 站');
       expect(card.text()).toContain('無估算 1');
-      expect(card.text()).toContain('面板錯誤 1');
+      expect(card.text()).toContain('面板錯誤 2');
       expect(card.text()).toContain('無有效資料 1');
-      expect(card.find('time').attr('datetime')).toBe(new Date(now.getTime() + 2 * 3600000).toISOString());
+      expect(card.find('time').attr('datetime')).toBe(new Date(now.getTime() + 4 * 3600000).toISOString());
       const list = load((await app.inject(card.find('a').attr('href')!)).body);
       const rows = list('#collection-entries tbody tr');
       expect(
@@ -661,15 +672,20 @@ describe.skipIf(!url)('monthly collection database', () => {
           .map((_, el) => list(el).attr('data-domain'))
           .get()
           .sort(),
-      ).toEqual(['empty.tw', 'parse.tw', 'uncertain.tw']);
+      ).toEqual(['browser.tw', 'empty.tw', 'parse.tw', 'uncertain.tw']);
       expect(rows.first().attr('data-domain')).toBe('parse.tw');
       expect(rows.first().find('.collection-status').text()).toContain('面板錯誤');
       expect(list('[data-domain="empty.tw"] .compact-state time').first().attr('datetime')).toBe(
-        new Date(now.getTime() + 3 * 3600000).toISOString(),
+        new Date(now.getTime() + 167 * 3600000).toISOString(),
       );
       expect(list('select[name=needs] option:selected').val()).toBe('panel-wait');
       const status = await serviceStatus(pool, options, now);
-      expect(status.watched).toBe(8);
+      expect(status.watched).toBe(9);
+      expect(status.collection?.noEstimateFinal).toBe(1);
+      expect(status.queue.map((e) => e.domain)).not.toContain('final.tw');
+      const finalList = load((await app.inject($('.status-monthly a[href*="state=no-estimate-final"]').attr('href')!)).body);
+      expect(finalList('tr[data-domain="final.tw"] .collection-status').text()).toContain('本月無估算');
+      expect(finalList('tr[data-domain]')).toHaveLength(1);
       expect(status.collection?.waitingRetry).toBe(4);
       expect(status.queue.map((entry) => entry.domain)).toContain('expired.tw');
       expect(status.queue.some((entry) => ['parse.tw', 'empty.tw', 'uncertain.tw', 'filled.tw'].includes(entry.domain))).toBe(false);
@@ -680,11 +696,11 @@ describe.skipIf(!url)('monthly collection database', () => {
           status: 'retry-wait',
           panelWait: 'no-estimate',
           automatic: false,
-          nextAttemptAt: new Date(now.getTime() + 3 * 3600000).toISOString(),
+          nextAttemptAt: new Date(now.getTime() + 167 * 3600000).toISOString(),
         }),
       );
-      expect((await loadCollection(pool, options, month, now)).summary.waitingRetry).toBe(0);
-      const later = await serviceStatus(pool, options, new Date(now.getTime() + 3 * 3600000));
+      expect((await loadCollection(pool, options, month, now)).summary.waitingRetry).toBe(4);
+      const later = await serviceStatus(pool, options, new Date(now.getTime() + 167 * 3600000));
       expect(load(statusPage(later))('.status-waits')).toHaveLength(0);
     } finally {
       await app.close();

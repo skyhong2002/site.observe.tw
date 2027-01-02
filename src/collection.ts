@@ -4,8 +4,8 @@ import { type Pool, rows } from './db.ts';
 import { collectorControl } from './distributed-collectors.ts';
 import { loadManualMonths, manualProfile } from './manual.ts';
 import { monthView, shiftMonth } from './metrics.ts';
-import { baselineQueue, DISTRIBUTED_CYCLE, distributedQueue, optimizedQueue, queueDecision } from './queue-plan.ts';
-import { sharedPanelWait, statusOutcome } from './request-diagnostics.ts';
+import { panelHistory, panelPlan } from './panel-tracking.ts';
+import { baselineQueue, DISTRIBUTED_CYCLE, distributedQueue, optimizedQueue, panelOrder, queueDecision } from './queue-plan.ts';
 import type { RunConfig } from './scheduler.ts';
 import { type TrafficProfile, trafficChannels } from './similarweb.ts';
 import { displaySiteName } from './site-names.ts';
@@ -42,7 +42,8 @@ export function collectionCycle(now: Date, releaseDay = DEFAULT_SIMILARWEB_RELEA
   const calendarMonth = local.toISOString().slice(0, 7).replace('-', '');
   const monthsBack = local.getUTCDate() < releaseDay ? 1 : 0;
   const startsAt = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() - monthsBack, releaseDay) - TAIPEI_OFFSET_MS);
-  return { month: shiftMonth(calendarMonth, -1 - monthsBack), startsAt, calendarMonth };
+  const nextStart = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth() - monthsBack + 1, releaseDay) - TAIPEI_OFFSET_MS);
+  return { month: shiftMonth(calendarMonth, -1 - monthsBack), startsAt, calendarMonth, nextStart };
 }
 
 export function collectionMonth(config: Pick<RunConfig, 'targetMonth' | 'similarwebReleaseDay'>, now = new Date()) {
@@ -97,13 +98,9 @@ export async function collectionMonths(pool: Pool, config: RunConfig, now = new 
     .reverse();
 }
 
-export async function loadCollection(
-  pool: Pool,
-  config: RunConfig,
-  month = collectionMonth(config),
-  now = new Date(),
-  view: 'queue' | 'status' = 'queue',
-) {
+export const hasParseError = (entry: { fieldStates: Record<string, string> }) => Object.values(entry.fieldStates).includes('parse-error');
+
+export async function loadCollection(pool: Pool, config: RunConfig, month = collectionMonth(config), now = new Date()) {
   const currentMonth = collectionMonth(config, now);
   const [canary] = config.queueOptimization
     ? await rows<{ rolled_back_at: Date | null; expires_at: Date }>(
@@ -162,23 +159,14 @@ export async function loadCollection(
       loadCommunity(pool, [month]),
     ]);
   const distributed = config.distributedCollectors && (await collectorControl(pool)).mode === 'distributed';
-  // The worker applies this hold under its allocation lock. Mirror it only for status reads.
-  const panelWaits = new Map<string, { reason: 'no-estimate' | 'error' | 'no-data'; until: number }>();
-  if (view === 'status' && distributed && month === currentMonth) {
-    const delay = config.collectionRetryHours * 3_600_000;
-    const recent = await rows<{ domain: string; at: Date; outcome: string; display: string }>(
-      pool,
-      `SELECT s.domain,s.at,s.outcome,${statusOutcome} AS display FROM sends s
-       WHERE s.target_month=? AND s.at>? AND s.at<=? AND JSON_VALUE(s.response_meta,'$.httpClient')='xvfb'
-         AND ${sharedPanelWait} ORDER BY s.at,s.id`,
-      [month, new Date(now.getTime() - delay), now],
-    );
-    for (const r of recent)
-      panelWaits.set(r.domain, {
-        reason: r.outcome === 'error' ? 'error' : r.display === 'no-estimate' ? 'no-estimate' : 'no-data',
-        until: r.at.getTime() + delay,
-      });
-  }
+  const panelMode = !!(
+    distributed &&
+    config.xvfbDir &&
+    (!config.collectorNode || config.collectorNode === 'local' || config.xvfbContributors)
+  );
+  const rollover = collectionCycle(now, config.similarwebReleaseDay).nextStart;
+  const nextCycle = panelMode && !config.targetMonth && month === currentMonth ? rollover.toISOString() : null;
+  const histories = panelMode ? await panelHistory(pool, month, now) : null;
   const communityRows = new Map(community.map((r) => [r.domain, r]));
   const visits = new Map(traffic.map((r) => [r.domain, Number(r.visits)]));
   const profile = new Map(profiles.map((r) => [r.domain, parse<Partial<TrafficProfile>>(r.profile)]));
@@ -225,8 +213,14 @@ export async function loadCollection(
       ]);
       const attempt = tried.get(domain);
       const request = lastRequests.get(domain);
-      const count = Number(attempt?.attempts ?? 0);
-      const budgetAttempts = count - Number(attempt?.old_month_attempts ?? 0);
+      const panelRows = histories?.get(domain);
+      const panel = panelRows && panelPlan(panelRows, config);
+      const directCount = Number(attempt?.attempts ?? 0);
+      const count = directCount + (panel?.attempts ?? 0);
+      const directBudget = directCount - Number(attempt?.old_month_attempts ?? 0);
+      const budgetAttempts = directBudget + (panel?.budget ?? 0);
+      const panelLast =
+        panel?.last && (!attempt?.last_attempt_at || Date.parse(panel.last.at) >= attempt.last_attempt_at.getTime()) ? panel.last : null;
       // A newer month on another domain does not prove this domain has advanced.
       const latestMonth = latest.get(domain);
       const unavailable = !coverage.fields.visits
@@ -235,6 +229,7 @@ export async function loadCollection(
       const complete = coverage.missing.length === 0;
       const updated = Math.max(Date.parse(trafficAt.get(domain) ?? '') || 0, Date.parse(profileAt.get(domain) ?? '') || 0);
       const refresh =
+        !panelMode &&
         optimized &&
         complete &&
         !hand &&
@@ -243,22 +238,44 @@ export async function loadCollection(
         now.getTime() - updated >= config.collectionRefreshHours * 3_600_000 &&
         (!latestMonth || latestMonth <= month) &&
         budgetAttempts < config.collectionMaxAttempts;
-      const manualNeeded = !complete && (unavailable || budgetAttempts >= config.collectionMaxAttempts);
+      const manualNeeded = unavailable || directBudget >= config.collectionMaxAttempts || panel?.manual;
       const retryHours = !targetPublished && attempt?.last_result === 'old-month' ? config.probeIntervalHours : config.collectionRetryHours;
-      const retryAt = count && attempt?.last_attempt_at ? new Date(attempt.last_attempt_at.getTime() + retryHours * 3_600_000) : null;
-      const wait = sources && !complete && !manualNeeded ? panelWaits.get(domain) : undefined;
-      const nextAt = Math.max(next.get(domain)?.getTime() ?? 0, retryAt?.getTime() ?? 0, wait?.until ?? 0);
+      const retryAt = directCount && attempt?.last_attempt_at ? attempt.last_attempt_at.getTime() + retryHours * 3_600_000 : 0;
+      const nextAt = Math.max(next.get(domain)?.getTime() ?? 0, retryAt, panel?.until ?? 0);
       const priority = pinned.get(domain) ?? (core.has(domain) ? 2 : domestic(domain) ? 3 : 4);
       const expeditedAt = attempt?.expedited_at;
-      const status = complete
-        ? ('complete' as const)
-        : manualNeeded
-          ? ('manual-needed' as const)
-          : nextAt > now.getTime()
-            ? ('retry-wait' as const)
-            : count
-              ? ('retry' as const)
-              : ('pending' as const);
+      const active = !panelMode || (!!sources && month === currentMonth);
+      const status = (() => {
+        if (complete) return 'complete';
+        if (panel?.collecting) return 'collecting';
+        if (panel?.saved || panel?.final) {
+          if (coverage.fields.visits) return 'partial';
+          return panel.saved ? 'manual-needed' : 'no-estimate-final';
+        }
+        if (manualNeeded) return 'manual-needed';
+        if (!active) return 'inactive';
+        if (nextCycle && nextAt >= rollover.getTime()) return 'deferred';
+        if (nextAt > now.getTime()) return 'retry-wait';
+        if (panel?.latest?.result === 'refused') return 'refused';
+        return count ? 'retry' : 'pending';
+      })();
+      const wait = status === 'retry-wait' && panel && panel.until > now.getTime() ? panel.last?.result : undefined;
+      const canSend = status === 'pending' || status === 'retry' || status === 'refused' || refresh;
+      const fieldStates = Object.fromEntries(
+        Object.entries(coverage.fields).map(([key, ok]) => [
+          key,
+          ok
+            ? 'present'
+            : (panel?.gaps[key] ??
+              (key === 'visits' && panel?.last?.result === 'no-estimate'
+                ? 'unavailable'
+                : panel?.parseError && key === 'visits'
+                  ? 'parse-error'
+                  : count
+                    ? 'unknown'
+                    : 'uncollected')),
+        ]),
+      );
       return {
         domain,
         month,
@@ -267,7 +284,10 @@ export async function loadCollection(
         priority,
         priorityLabel: PRIORITY_LABELS[priority],
         priorityOverride: pinned.get(domain) ?? 0,
-        expeditedAt: month === currentMonth && expeditedAt && expeditedAt <= now ? expeditedAt.toISOString() : null,
+        expeditedAt:
+          month === currentMonth && expeditedAt && expeditedAt <= now && (!panel?.last || Date.parse(panel.last.at) < expeditedAt.getTime())
+            ? expeditedAt.toISOString()
+            : null,
         score: score(domain),
         /** Tags held by at most RARE_TAG_SITES collected sites; they multiply queueScore. */
         rareTags: rareTags(domain),
@@ -277,13 +297,15 @@ export async function loadCollection(
         ...coverage,
         complete,
         status,
-        ...(wait && !coverage.fields.visits ? { panelWait: wait.reason } : {}),
+        fieldStates,
+        panelHistory: panel?.events ?? [],
+        ...(wait && !coverage.fields.visits ? { panelWait: wait } : {}),
         attempts: count,
         budgetAttempts,
-        lastAttemptAt: attempt?.last_attempt_at?.toISOString() ?? null,
-        lastResult: attempt?.last_result ?? null,
-        nextAttemptAt: nextAt > now.getTime() && !manualNeeded && !complete ? new Date(nextAt).toISOString() : null,
-        automatic: (!complete || refresh) && !manualNeeded && nextAt <= now.getTime(),
+        lastAttemptAt: panelLast?.at ?? attempt?.last_attempt_at?.toISOString() ?? null,
+        lastResult: panelLast?.result ?? attempt?.last_result ?? null,
+        nextAttemptAt: status === 'retry-wait' ? new Date(nextAt).toISOString() : null,
+        automatic: canSend && nextAt <= now.getTime(),
         enrolledAt: attempt?.enrolled_at?.toISOString() ?? `${month.slice(0, 4)}-${month.slice(4)}-01T00:00:00Z`,
         hasAutomatic: profile.has(domain) || (visits.get(domain) ?? 0) > 0,
         hasManual: !!hand,
@@ -319,6 +341,7 @@ export async function loadCollection(
   let queue = baselineQueue(entries, Number(allocation?.n ?? 0));
   if (optimized) queue = optimizedQueue(entries, Number(allocation?.n ?? 0), now);
   if (distributed) queue = distributedQueue(entries, Number(allocation?.n ?? 0), now);
+  if (panelMode) queue.sort(panelOrder);
   queue.sort(byExpedite);
   const decisions = new Map(
     queue.map((e) => [
@@ -327,7 +350,7 @@ export async function loadCollection(
         ...queueDecision(e, now),
         policy: distributed ? 'distributed-v2' : optimized ? 'fair-v1' : 'baseline',
         canary: config.queueCanary,
-        reservedCycle: distributed ? DISTRIBUTED_CYCLE : ['missing', 'partial', 'missing', 'retry', 'refresh'],
+        reservedCycle: panelMode ? [] : distributed ? DISTRIBUTED_CYCLE : ['missing', 'partial', 'missing', 'retry', 'refresh'],
       },
     ]),
   );
@@ -341,6 +364,20 @@ export async function loadCollection(
     missingVisits: entries.filter((e) => !e.fields.visits).length,
     manualNeeded: entries.filter((e) => e.status === 'manual-needed').length,
     waitingRetry: entries.filter((e) => e.status === 'retry-wait').length,
+    panelMode,
+    nextCycle,
+    deferred: entries.filter((e) => e.status === 'deferred').length,
+    attempted: entries.filter((e) => e.attempts > 0 || e.fields.visits).length,
+    collecting: entries.filter((e) => e.status === 'collecting').length,
+    pending: entries.filter((e) => e.status === 'pending').length,
+    noEstimateFinal: entries.filter((e) => e.status === 'no-estimate-final').length,
+    partialFinal: entries.filter((e) => e.status === 'partial').length,
+    finished: entries.filter((e) => ['complete', 'partial', 'no-estimate-final', 'deferred'].includes(e.status)).length,
+    parseErrors: entries.filter(hasParseError).length,
+    errors: entries.filter((e) => ['error', 'browser', 'no-data'].includes(e.panelHistory.at(-1)?.result ?? '') && !e.complete).length,
+    remainingAutomatic: entries.filter((e) => e.automatic || e.status === 'retry-wait' || e.status === 'collecting').length,
+    remainingVisits: entries.filter((e) => !e.fields.visits && (e.automatic || e.status === 'retry-wait' || e.status === 'collecting'))
+      .length,
     eligible: queue.length,
     priorities: [1, 2, 3, 4].map((priority) => ({
       priority,
@@ -381,7 +418,7 @@ export async function recordCollectionAttempt(pool: Pool, month: string, domain:
 }
 
 export function canExpedite(entry: CollectionEntry) {
-  return !entry.complete && entry.status !== 'manual-needed';
+  return !entry.complete && (entry.automatic || entry.status === 'retry-wait');
 }
 
 export async function setCollectionExpedite(pool: Pool, month: string, domain: string, expedited: boolean, at: Date) {
@@ -414,6 +451,7 @@ export const publicCollection = (collection: Collection) => ({
   settings: collection.settings,
   entries: collection.entries.map(({ score: _score, queueScore: _queueScore, expeditedAt: _expeditedAt, fields, ...entry }) => ({
     ...entry,
+    fieldStates: Object.entries(entry.fieldStates).map(([field, state]) => ({ field, state })),
     availableFields: Object.keys(fields).filter((key) => fields[key]),
   })),
 });

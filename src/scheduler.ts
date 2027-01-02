@@ -1,4 +1,5 @@
 import {
+  type Collection,
   type CollectionEntry,
   collectionCycle,
   collectionMonth,
@@ -191,7 +192,12 @@ export const catchUpQuota = (share: MonthShare, budget: number) =>
 
 const time = (d: Date | null) => d?.getTime() ?? 0;
 
-export async function loadCandidates(pool: Pool, config: RunConfig, now = new Date()): Promise<Candidate[]> {
+export async function loadCandidates(
+  pool: Pool,
+  config: RunConfig,
+  now = new Date(),
+  snapshot?: Promise<Collection> | null,
+): Promise<Candidate[]> {
   const list = await rows<{
     domain: string;
     requester: string;
@@ -229,7 +235,7 @@ export async function loadCandidates(pool: Pool, config: RunConfig, now = new Da
     out.set(r.domain, c);
   }
   if (!config.collectionEnabled) return [...out.values()];
-  const collection = await loadCollection(pool, config, collectionMonth(config, now), now);
+  const collection = await (snapshot ?? loadCollection(pool, config, collectionMonth(config, now), now));
   const enriched: Candidate[] = [];
   // Preserve the collection's importance/first-pass/retry allocation order.
   for (const entry of [...collection.queue, ...collection.entries.filter((e) => !e.automatic)]) {
@@ -246,6 +252,9 @@ export async function loadCandidates(pool: Pool, config: RunConfig, now = new Da
     enriched.push({ ...candidate, collection: entry });
     out.delete(entry.domain);
   }
+  // Panel replies are valid only for the active target. Do not replace a held
+  // candidate with another month's work or forecast lookup-only domains.
+  if (collection.summary.panelMode) return enriched;
   // The live response can still fill older visits. Older missing profiles stay
   // visible for manual entry once the provider has advanced to another month.
   const oldest = shiftMonth(collectionCycle(now, config.similarwebReleaseDay).month, -2);
@@ -322,7 +331,9 @@ export async function fetchProblems(pool: Pool, config: RunConfig, now = new Dat
           pool,
           `SELECT id FROM sends WHERE at>=? AND JSON_VALUE(response_meta,'$.panelRunId') IN (?)
              AND http_status=200 AND JSON_VALUE(response_meta,'$.panelCacheHttpStatus') IS NULL
-             AND ${statusOutcome}='no-estimate' LIMIT 1`,
+             AND (${statusOutcome}='no-estimate' OR (${statusOutcome}='error'
+                AND JSON_VALUE(response_meta,'$.httpClient')='xvfb' AND JSON_VALUE(response_meta,'$.panelIssue')='old-month'
+                AND JSON_VALUE(response_meta,'$.panelLimit') IS NULL)) LIMIT 1`,
           [new Date(Math.min(...candidates.map((r) => r.started_at.getTime()))), candidates.map((r) => r.id)],
         )
       : [];
@@ -390,34 +401,15 @@ export async function runOnce(
     // Re-read under the allocator lock so different nodes cannot repeat a saved panel.
     const eligible = async (db: Pool, list: Candidate[]) => {
       if (!config.collectorNode) return list;
-      const recentPanels = new Set(
-        (
-          await rows<{ domain: string; target_month: string }>(
-            db,
-            // An old four-field success may need one upgrade. Cache backfills
-            // add richer observations, and new successes record panelFields
-            // even when the provider has no shares. Historical repairs annotate
-            // the charged error without rewriting the original outcome.
-            // Share confirmed no-data waits across nodes, not browser failures.
-            `SELECT s.domain,s.target_month FROM sends s WHERE JSON_VALUE(s.response_meta,'$.httpClient')='xvfb'
-             AND ((s.at>? AND ${sharedPanelWait})
-               OR (s.target_month=? AND (
-               JSON_VALUE(s.response_meta,'$.panelBackfilled')=1 OR (s.outcome='ok' AND (JSON_VALUE(s.response_meta,'$.panelFields') IS NOT NULL OR NOT EXISTS (
-               SELECT 1 FROM contributor_observations o
-               WHERE o.domain=s.domain AND o.target_month=s.target_month AND o.source_node='xvfb-panel'
-               GROUP BY o.domain, o.target_month HAVING MAX(JSON_LENGTH(o.fields))=4
-             ))) OR (s.node_id=? AND s.outcome IN ('error','pending') AND s.at>?))))`,
-            [
-              new Date(started.getTime() - config.collectionRetryHours * 3600000),
-              panelDir ? activeMonth : null,
-              config.collectorNode,
-              new Date(started.getTime() - DAY),
-            ],
-          )
-        ).map((r) => r.target_month + ':' + r.domain),
-      );
-      list = list.filter((c) => !recentPanels.has((c.collection?.month ?? activeMonth) + ':' + c.domain));
-      if (!panelDir) return list;
+      if (!panelDir) {
+        const recent = await rows<{ domain: string; target_month: string }>(
+          db,
+          `SELECT s.domain,s.target_month FROM sends s WHERE JSON_VALUE(s.response_meta,'$.httpClient')='xvfb' AND s.at>? AND ${sharedPanelWait}`,
+          [new Date(started.getTime() - config.collectionRetryHours * 3600000)],
+        );
+        const held = new Set(recent.map((s) => s.target_month + ':' + s.domain));
+        return list.filter((c) => !held.has((c.collection?.month ?? activeMonth) + ':' + c.domain));
+      }
       return list.filter(
         (c) =>
           c.watched &&
@@ -752,6 +744,13 @@ export async function runOnce(
       tally.note,
       run.insertId,
     ]);
+    if (panelDir && !tally.due) {
+      const retry = candidates
+        .map((c) => c.collection?.nextAttemptAt)
+        .filter((v): v is string => !!v)
+        .sort()[0];
+      return { ...tally, idleRetry: retry ?? null };
+    }
     return tally;
   } finally {
     if (allocationTransaction) await conn.rollback().catch(() => undefined);

@@ -6,6 +6,7 @@ import { type Pool, rows } from './db.ts';
 import { distributedStatus } from './distributed-collectors.ts';
 import { egressExperimentStatus } from './egress-experiment.ts';
 import { type FetchPolicy, fetchPolicy } from './fetch-policy.ts';
+import { CONFIRM_HOURS } from './panel-tracking.ts';
 import { radarConfig } from './radar.ts';
 import { releaseRevision } from './release.ts';
 import { recentRequestDiagnostics, statusOutcome } from './request-diagnostics.ts';
@@ -94,11 +95,12 @@ export async function loadQueue(pool: Pool, config: RunConfig, now = new Date())
 
 /** Worker health for /status/ and /api/v1/status. */
 export async function serviceStatus(pool: Pool, config: RunConfig, now = new Date()) {
+  const snapshot = config.collectionEnabled ? loadCollection(pool, config, collectionMonth(config, now), now) : null;
   const [
     runs,
     watchers,
     sends,
-    allCandidates,
+    candidates,
     cooling,
     share,
     refused,
@@ -131,12 +133,12 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     rows<{ bucket: string; n: number }>(pool, `SELECT ${statusOutcome} AS bucket, COUNT(*) AS n FROM sends WHERE at >= ? GROUP BY bucket`, [
       new Date(now.getTime() - 86_400_000),
     ]),
-    loadCandidates(pool, config, now),
+    loadCandidates(pool, config, now, snapshot),
     coolingDown(pool, config, now),
     lastMonthShare(pool, now, config.similarwebReleaseDay),
     refusedSince(pool),
     fetchPolicy(pool, config, now),
-    config.collectionEnabled ? loadCollection(pool, config, collectionMonth(config, now), now, 'status') : null,
+    snapshot,
     rows<{ at: Date | null }>(pool, 'SELECT MAX(at) AS at FROM sends'),
     rows<{ at: Date | null; domains: number }>(
       pool,
@@ -155,8 +157,6 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     contributorStatus(pool, now, config),
   ]);
   const waits = collection?.entries.filter((e) => e.panelWait) ?? [];
-  const held = new Set(collection?.entries.filter((e) => e.status === 'retry-wait').map((e) => e.domain));
-  const candidates = allCandidates.filter((c) => c.collection?.month !== collection?.month || !held.has(c.domain));
   const distributedState = await distributedStatus(pool, config, now);
   const distributed = distributedState
     ? await collectorForecastStatus(pool, distributedState, candidates, now, config.similarwebReleaseDay)
@@ -178,15 +178,7 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     sourceCommit: releaseRevision(),
     distributed,
     contributors,
-    throughput: collection
-      ? await loadThroughput(
-          pool,
-          collection.month,
-          collection.summary.total - collection.summary.complete,
-          collection.summary.missingVisits,
-          now,
-        )
-      : null,
+    throughput: collection ? await loadThroughput(pool, collection, now) : null,
     activities: {
       similarweb: {
         label: 'Similarweb 流量資料',
@@ -248,10 +240,11 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
             ? {
                 total: waits.length,
                 noEstimate: waits.filter((e) => e.panelWait === 'no-estimate').length,
-                errors: waits.filter((e) => e.panelWait === 'error').length,
+                errors: waits.filter((e) => e.panelWait === 'error' || e.panelWait === 'browser').length,
+                oldMonth: waits.filter((e) => e.panelWait === 'old-month').length,
                 noData: waits.filter((e) => e.panelWait === 'no-data').length,
                 earliestRetryAt: waits.map((e) => e.nextAttemptAt!).sort()[0],
-                hours: config.collectionRetryHours,
+                confirmHours: CONFIRM_HOURS,
               }
             : null,
           // Waiting sites aren't in the ready queue yet. Manual and complete sites never delay automatic completion.
@@ -268,7 +261,7 @@ export async function serviceStatus(pool: Pool, config: RunConfig, now = new Dat
     coolingDownUntil: distributed?.mode === 'distributed' ? effectivePolicy.coolingDownUntil : (cooling?.toISOString() ?? null),
     refusedSince: refused?.toISOString() ?? null,
     lastMonth: { ...share, catchUpPerRun: catchUpQuota(share, config.budget) },
-    watched: allCandidates.length,
+    watched: candidates.length,
     due: queue.length,
     queue,
     watchers: watchers.map((w) => ({ requester: w.requester, kind: w.kind, domains: Number(w.n) })),

@@ -1,4 +1,5 @@
 import './env.ts';
+import { collectionMonth } from './collection.ts';
 import { CollectorClocks } from './collector-clocks.ts';
 import { advanceRateTrial } from './collector-rate.ts';
 import { collectorSchedule } from './collector-schedule.ts';
@@ -7,7 +8,7 @@ import { configuredNodes } from './contributor-jobs.ts';
 import { expirePendingSends, recoverContributorRefusals } from './contributor-recovery.ts';
 import { contributorTransport } from './contributor-transport.ts';
 import { cruxConfig, runCrux } from './crux.ts';
-import { createPool } from './db.ts';
+import { createPool, rows } from './db.ts';
 import { advanceCollectorMode, collectorControl, collectorEnabled, collectorGate, collectorIds } from './distributed-collectors.ts';
 import { experimentalRequest } from './egress-experiment.ts';
 import { fetchPolicy } from './fetch-policy.ts';
@@ -17,7 +18,7 @@ import { releaseRevision } from './release.ts';
 import { runConfig, runOnce } from './scheduler.ts';
 import { browserFetcher } from './tech-browser.ts';
 import { runTech, techConfig } from './tech-scan.ts';
-import { nextPacedRun } from './worker-timing.ts';
+import { nextNodeWake, nextPacedRun } from './worker-timing.ts';
 import { PANEL_NODE } from './xvfb.ts';
 
 // Similarweb sends are paced only while eligible; long waits keep an hourly database-only heartbeat.
@@ -85,7 +86,7 @@ const log = <T>(job: string, work: Promise<T>) =>
     })
     .catch((error) => console.error(JSON.stringify({ at: new Date().toISOString(), job, error: String(error?.stack ?? error) })));
 
-type NodeResult = { sent: number; ok: number; failed: number; due: number; rechecked?: boolean };
+type NodeResult = { sent: number; ok: number; failed: number; due: number; rechecked?: boolean; idleRetry?: string | null };
 const nodeClocks = new CollectorClocks<NodeResult>(
   async (node, recheck) => {
     const work = async (): Promise<NodeResult> => {
@@ -120,17 +121,19 @@ const nodeClocks = new CollectorClocks<NodeResult>(
         ok: 'ok' in r ? (r.ok ?? 0) : 0,
         failed: 'failed' in r ? (r.failed ?? 0) : 0,
         due: 'due' in r ? (r.due ?? 0) : 0,
+        idleRetry: 'idleRetry' in r ? r.idleRetry : undefined,
       };
     };
     return (await log('similarweb:' + node, work())) ?? { sent: 0, ok: 0, failed: 0, due: 0 };
   },
   async (node, result) => {
     await advanceRateTrial(pool, runConfig(), collectorIds());
-    await scheduleNode(node, result?.due === 0 && !result.rechecked);
+    await scheduleNode(node, result?.due === 0 && !result.rechecked, result?.idleRetry);
   },
 );
 
-const scheduleNode = async (node: string, idle = false) => {
+const idlePanels = new Set<string>();
+const scheduleNode = async (node: string, idle = false, retry?: string | null) => {
   if (stopping) return;
   const config = { ...runConfig(), collectorNode: node };
   const now = new Date();
@@ -141,9 +144,9 @@ const scheduleNode = async (node: string, idle = false) => {
     collectorControl(pool),
   ]);
   const schedule = collectorSchedule(policy, gate, enabled, control.expires_at, now, !!control.continuous_at);
-  const next = schedule.restartAt
-    ? new Date(Math.max(now.getTime() + 1000, Date.parse(schedule.restartAt), idle ? nextRun(now).getTime() : 0))
-    : null;
+  if (idle && retry !== undefined && schedule.restartAt) idlePanels.add(node);
+  else idlePanels.delete(node);
+  const next = nextNodeWake(config, now, nextRun(now), schedule.restartAt, idle, retry);
   nodeClocks.schedule(node, schedule.recheckAt ? new Date(schedule.recheckAt) : next, !!schedule.recheckAt);
 };
 
@@ -163,7 +166,7 @@ const schedulePaced = async (idle = false) => {
         await advanceRateTrial(pool, config, activeNodes);
       }
       if ((await collectorControl(pool)).mode === 'distributed') {
-        await Promise.all(collectorIds().map((node) => scheduleNode(node)));
+        if (!idle) await Promise.all(collectorIds().map((node) => scheduleNode(node)));
         return;
       } else next = nextPacedRun(config, await fetchPolicy(pool, config));
     } else next = nextPacedRun(config, await fetchPolicy(pool, config));
@@ -242,7 +245,27 @@ async function tick() {
   schedule();
 }
 
+// A new watch need not wait an hour. Only the allocator may reserve it.
+let checkingWatches: Promise<void> | undefined;
+const watchTimer = setInterval(() => {
+  if (stopping || !idlePanels.size || checkingWatches) return;
+  checkingWatches = (async () => {
+    const [fresh] = await rows(
+      pool,
+      `SELECT 1 FROM watches w WHERE w.kind='watch' AND NOT EXISTS
+      (SELECT 1 FROM collection_domains d WHERE d.month=? AND d.domain=w.domain) LIMIT 1`,
+      [collectionMonth(initial)],
+    );
+    if (fresh && !stopping) await Promise.all([...idlePanels].map((node) => scheduleNode(node)));
+  })()
+    .catch(() => console.error('Unable to check new panel watches'))
+    .finally(() => {
+      checkingWatches = undefined;
+    });
+}, 60_000);
+
 const stop = async () => {
+  clearInterval(watchTimer);
   stopping = true;
   clearTimeout(timer);
   clearTimeout(pacedTimer);
@@ -250,6 +273,7 @@ const stop = async () => {
   await nodeClocks.stop();
   await running;
   await pacedRunning;
+  await checkingWatches;
   await pool.end();
   process.exit(0);
 };
