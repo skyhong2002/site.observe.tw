@@ -272,7 +272,7 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
           ok
             ? 'present'
             : (panel?.gaps[key] ??
-              (key === 'visits' && panel?.last?.result === 'no-estimate'
+              (key === 'visits' && (panel?.last?.result === 'no-estimate' || panel?.final)
                 ? 'unavailable'
                 : panel?.parseError && key === 'visits'
                   ? 'parse-error'
