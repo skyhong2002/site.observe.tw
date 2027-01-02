@@ -63,6 +63,35 @@ it('recognizes only explicit empty panels for the requested site', () => {
   expect(read(summary.replace('500', 'N/A').replace('35.76%', 'N/A').replace('1.02', 'N/A'), response({ Visits: '0' }))).toBeNull();
 });
 
+it('recognizes same-site older-month zero probes before interpreting empty captions', () => {
+  const shares = { domain, month: '202610', noEstimate: true as const, countries: [], channels: {} };
+  for (const caption of ['', domain + ' Visits Over Time No data available', domain + ' Visits Over Time No data available [sections]']) {
+    expect(() => read(caption, shares)).toThrow('僅有舊月份');
+  }
+  expect(() => read('other.org Visits Over Time No data available', shares)).not.toThrow('僅有舊月份');
+  expect(() => read('', { ...shares, month: '202600' })).not.toThrow('僅有舊月份');
+});
+it('leaves filtered country and channel values unknown and reports rejected supplied shares', () => {
+  const observed = new Date('2026-12-20');
+  const shares = panelShares(
+    {
+      SiteName: domain,
+      Engagments: { Year: 2026, Month: 11, Visits: '500' },
+      EstimatedMonthlyVisits: { '2026-11-01': 500 },
+      TopCountryShares: [{ CountryCode: 'TW', Value: 2 }],
+      TrafficSources: { GenAi: -1 },
+    },
+    domain,
+    observed,
+  )!;
+  expect(shares).toMatchObject({ countries: [], channels: {} });
+  const reply = { status: 200, retryAt: null, summary, shares };
+  expect(panelObservation(reply, domain, month, observed)?.gaps).toEqual({ timeOnSite: 'unavailable' });
+  expect(
+    panelObservation({ ...reply, shares: { ...shares, countries: [{ code: 'TW', share: 2 }] } }, domain, month, observed)?.gaps,
+  ).toMatchObject({ countries: 'parse-error' });
+});
+
 it('keeps keyword text separate from a quota notice in the summary', () => {
   const keyword = panelText(summary + ' Top Keywords quota exceeded', domain);
   expect(read(keyword)?.source).toBe('mixed');

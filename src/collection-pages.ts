@@ -1,4 +1,12 @@
-import { type Collection, type CollectionEntry, canExpedite, coverageFields, FIELD_LABELS, PRIORITY_LABELS } from './collection.ts';
+import {
+  type Collection,
+  type CollectionEntry,
+  canExpedite,
+  coverageFields,
+  FIELD_LABELS,
+  hasParseError,
+  PRIORITY_LABELS,
+} from './collection.ts';
 import { collectionTags, comparisonNeeds, matchesComparison, splitTags } from './collection-filters.ts';
 import type { CollectionReport } from './collection-report.ts';
 import { cruxLabel } from './crux.ts';
@@ -40,10 +48,17 @@ export const collectionLine = (
 const STATUS: Record<string, string> = {
   complete: '已齊',
   pending: '待收集',
+  'no-estimate-final': '本月無估算',
+  partial: '部分資料已存',
+  collecting: '收集中',
+  refused: '上游拒絕',
+  inactive: '未排程',
+  deferred: '等候下期',
   retry: '可立即重試',
   'retry-wait': '等待重試時間',
   'manual-needed': '需要補登',
 };
+export const validCollectionState = (state = '') => (state === 'missing' || Object.hasOwn(STATUS, state) ? state : 'all');
 const SOURCES = [
   ['all', '全部來源'],
   ['automatic', '含自動資料'],
@@ -73,6 +88,8 @@ const NEEDS = [
   ['all', '全部狀況'],
   ['empty', '完全無資料'],
   ['panel-wait', '暫時跳過'],
+  ['panel-error', '最近一次收集失敗'],
+  ['panel-parse', '面板解析失敗'],
   ['partial', '缺部分欄位'],
   ...comparisonNeeds.map(([value, label]) => [value, label.replace('比較月', '上月')]),
 ];
@@ -159,34 +176,67 @@ function sourceCell(e: CollectionEntry) {
   return `<details class="collection-source"><summary><span class="collection-source-label ${e.hasManual ? 'has-manual' : ''}">${glyph(kind)}${label}</span></summary>${details || '<div>更新時間未記錄。</div>'}</details>`;
 }
 
+const panelLabels = {
+  ok: '已存資料',
+  'no-estimate': '無估算',
+  'no-data': '無有效資料',
+  error: '面板錯誤',
+  browser: '瀏覽器失敗',
+  'old-month': '僅舊月份',
+  refused: '拒絕或額度限制',
+  pending: '收集中',
+};
 function requestCell(e: CollectionEntry) {
   if (!e.lastRequestAt) return '<span class="collection-muted" title="無本月送出紀錄">—</span>';
+  const latest = e.panelHistory.at(-1);
   const outcome =
-    (
-      { ok: '已存資料', refused: '上游拒絕', 'old-month': '僅舊月份', error: '失敗', 'no-data': '無可用資料', pending: '處理中' } as Record<
-        string,
-        string
-      >
-    )[e.lastRequestOutcome ?? ''] ??
-    e.lastRequestOutcome ??
-    '結果未記錄';
+    latest && latest.at === e.lastRequestAt
+      ? panelLabels[latest.result]
+      : ((
+          {
+            ok: '已存資料',
+            refused: '上游拒絕',
+            'old-month': '僅舊月份',
+            error: '失敗',
+            'no-data': '無可用資料',
+            pending: '處理中',
+          } as Record<string, string>
+        )[e.lastRequestOutcome ?? ''] ??
+        e.lastRequestOutcome ??
+        '結果未記錄');
   const code = e.lastRequestHttpStatus;
   const badge =
     code && code !== 200
       ? `<span class="collection-http ${e.lastRequestOutcome === 'refused' || e.lastRequestOutcome === 'error' ? 'is-error' : ''}">${code}</span>`
       : '';
-  return `<details class="collection-request"><summary title="${html(outcome)}">${stamp(e.lastRequestAt)}${badge}</summary><div>${html(outcome)}${badge ? ` · HTTP ${code}` : ''}</div></details>`;
+  const history = e.panelHistory.length
+    ? `<div>面板紀錄（新到舊）</div>${e.panelHistory
+        .slice()
+        .reverse()
+        .map((r) => `<div>${stamp(r.at)} · ${panelLabels[r.result]}${r.httpStatus ? ' · HTTP ' + Number(r.httpStatus) : ''}</div>`)
+        .join('')}`
+    : '';
+  return `<details class="collection-request"><summary title="${html(outcome)}">${stamp(e.lastRequestAt)}${badge}</summary><div>${html(outcome)}${badge ? ` · HTTP ${code}` : ''}</div>${history}</details>`;
 }
 
 function missingCell(e: CollectionEntry) {
   if (e.complete) return `<span class="collection-status is-complete">${glyph('complete')}已齊</span>`;
-  const reason = e.panelWait && { 'no-estimate': '無估算', error: '面板錯誤', 'no-data': '無有效資料' }[e.panelWait];
+  const reason = e.panelWait && panelLabels[e.panelWait];
   const status =
     reason && e.nextAttemptAt
       ? `<span class="collection-wait"><span class="collection-status">${glyph('pending')}${reason} · 暫時跳過</span><small>${stamp(e.nextAttemptAt)} 後可重試</small></span>`
       : `<span class="collection-status is-${e.status}">${glyph(e.status === 'manual-needed' ? 'manual' : 'pending')}${e.status === 'retry-wait' && e.nextAttemptAt ? `${stamp(e.nextAttemptAt)} 後重試` : STATUS[e.status]}</span>`;
   const count = `<span class="collection-missing-count">${e.status === 'pending' && !Object.values(e.fields).some(Boolean) ? '無資料 · ' : ''}缺 ${e.missing.length}／${Object.keys(e.fields).length}</span>`;
-  const fields = e.missing.map(fieldLabel);
+  const reasons: Record<string, string> = {
+    unavailable: '來源未提供',
+    'parse-error': '解析失敗',
+    uncollected: '尚未收集',
+    unknown: '原因未確認',
+  };
+  const fields = e.missing.map(
+    (key) => fieldLabel(key) + (e.panelHistory.length ? ' · ' + (reasons[e.fieldStates[key]] ?? '原因未確認') : ''),
+  );
+
   return `<details class="collection-missing"><summary>${status}${count}</summary><ul>${fields.map((name) => `<li>${html(name)}</li>`).join('')}</ul></details>
     <div class="phone-gap">${status}<div>${count}<p>${html(fields.join('、'))}</p></div></div>`;
 }
@@ -259,6 +309,8 @@ export function collectionPage(
     if (!wanted.every((tag) => row?.topics.includes(tag)) || excluded.some((tag) => row?.topics.includes(tag))) return false;
     if (!params.needs) return true;
     const empty = !Object.values(e.fields).some(Boolean);
+    if (params.needs === 'panel-parse') return hasParseError(e);
+    if (params.needs === 'panel-error') return !e.complete && ['error', 'browser', 'no-data'].includes(e.panelHistory.at(-1)?.result ?? '');
     if (params.needs === 'panel-wait') return !!e.panelWait;
     if (params.needs === 'empty') return empty;
     if (params.needs === 'partial') return !empty && !e.complete;
@@ -375,7 +427,7 @@ export function collectionPage(
   const progress = collection.entries.length
     ? `<div class="collection-info"><details class="collection-counts"><summary>進度說明</summary><p>統計當月全部追蹤網站。還缺欄位的 ${summary.total - summary.complete} 站中，${summary.missingVisits} 站缺造訪量，${summary.partial} 站有造訪量但缺其他欄位。需人工補登是指無法再自動補齊的網站，可能已有部分資料。時間均為台北時間。</p></details>${editor ? priorities : ''}${schedulingNote(policy, nodes)}</div>`
     : '';
-  const method = `${monthTools}${progress}<p>上月台灣、本月台灣為 ${shiftMonth(month, -1)} 和 ${month} 的台灣造訪估算。公開版僅顯示每次篩選前 30 站的流量。完全無資料與部分缺漏依全部 11 欄判定，兩期比較依報表 4 欄判定。</p><h3>資料來源與時間</h3><p>自動抓取與人工補登皆為 Similarweb 資料。來源筆數套用目前的月份、搜尋與其他篩選。來源依該月已存紀錄判定。含人工補登也包含自動與人工都有資料的網域，兩類數字不可相加。點開來源可分別查看自動流量、自動組成、人工與社群更新時間。最近送出只列明確記有目標月份的請求，包含拒絕；無紀錄不等於從未抓過。預設依最新更新時間由新到舊排列，取當月自動流量、自動組成、人工補登與可信社群的最近更新；最近抓取則只看實際請求時間，失敗不算資料更新。未記錄時間的網域排在最後。畫面排序不影響抓取優先順序。所有時間為台北時間。</p><h3>完整資料與收集順序</h3><p>完整需有正數造訪量、Direct／Search Organic／Social Organic／Referrals／Display Ads／AI 六個渠道的明確值、國家占比及跳出率／每次頁數／停留時間；搜尋廣告、社群廣告、電子郵件、聯盟行銷常在小網站沒有可測值，因此不列為缺漏。未知不當作零。自動資料與人工補登可合併滿足不同欄位，原始資料各自保留。</p><p>平台若顯示 &lt;0.1%，渠道欄位請留白表示未知；若要保存界線值，可在平台詳細分布填寫 &lt;0.1%，不把它誤記成確切的 0。</p><p>核心名單依上月台灣流量取前 ${collection.settings.coreDomains} 個${editor ? '，管理員可指定必抓或調整優先級' : ''}。同級先擴大覆蓋，每五個可送名額保留一個重試；一般重試間隔 ${collection.settings.retryHours} 小時，最多計入 ${collection.settings.maxAttempts} 次後列為需補登。</p>${editor && expedite.enabled ? '<p>管理員可為本期尚待自動收集的網站插隊。已插隊的網站依登記先後優先抓取，仍受重試間隔與收集限速約束。一次非拒絕的抓取完成後，網站回到一般收集順序。</p>' : ''}<p>只收到舊月份的回應不耗目標月份重試次數，尚未取得新月份資料時依探查間隔等候。舊月份缺漏不刪除，端點已不再提供的組成列為需補登。最早可重試僅反映逐站等待，仍受全域冷卻及限速約束；不是預約時間。實際送出結果請看<a href="/status/">資料更新狀態</a>。</p>`;
+  const method = `${monthTools}${progress}<p>上月台灣、本月台灣為 ${shiftMonth(month, -1)} 和 ${month} 的台灣造訪估算。公開版僅顯示每次篩選前 30 站的流量。完全無資料與部分缺漏依全部 11 欄判定，兩期比較依報表 4 欄判定。</p><h3>資料來源與時間</h3><p>自動抓取與人工補登皆為 Similarweb 資料。來源筆數套用目前的月份、搜尋與其他篩選。來源依該月已存紀錄判定。含人工補登也包含自動與人工都有資料的網域，兩類數字不可相加。點開來源可分別查看自動流量、自動組成、人工與社群更新時間。最近送出只列明確記有目標月份的請求，包含拒絕；無紀錄不等於從未抓過。預設依最新更新時間由新到舊排列，取當月自動流量、自動組成、人工補登與可信社群的最近更新；最近抓取則只看實際請求時間，失敗不算資料更新。未記錄時間的網域排在最後。畫面排序不影響抓取優先順序。所有時間為台北時間。</p><h3>完整資料與收集順序</h3><p>完整需有正數造訪量、Direct／Search Organic／Social Organic／Referrals／Display Ads／AI 六個渠道的明確值、國家占比及跳出率／每次頁數／停留時間；搜尋廣告、社群廣告、電子郵件、聯盟行銷常在小網站沒有可測值，因此不列為缺漏。未知不當作零。自動資料與人工補登可合併滿足不同欄位，原始資料各自保留。</p><p>平台若顯示 &lt;0.1%，渠道欄位請留白表示未知；若要保存界線值，可在平台詳細分布填寫 &lt;0.1%，不把它誤記成確切的 0。</p><p>核心名單依上月台灣流量取前 ${collection.settings.coreDomains} 個${editor ? '，管理員可指定必抓或調整優先級' : ''}。${summary.panelMode ? '同級優先收集新站。確認無估算後等 7 天，連續兩次就停止當月重試。解析失敗依序等待 6、24 小時，瀏覽器失敗等待 30 分鐘、6、24 小時，仍失敗再人工檢查。已存部分資料的站只在有可補欄位時升級。' : `同級先擴大覆蓋，每五個可送名額保留一個重試；一般重試間隔 ${collection.settings.retryHours} 小時，最多計入 ${collection.settings.maxAttempts} 次後列為需補登。`}</p>${editor && expedite.enabled ? '<p>管理員可為本期尚待自動收集的網站插隊。已插隊的網站依登記先後優先抓取，仍受重試間隔與收集限速約束。一次非拒絕的抓取完成後，網站回到一般收集順序。</p>' : ''}<p>只收到舊月份的回應不耗目標月份重試次數，尚未取得新月份資料時依探查間隔等候。舊月份缺漏不刪除，端點已不再提供的組成列為需補登。最早可重試僅反映逐站等待，仍受全域冷卻及限速約束；不是預約時間。實際送出結果請看<a href="/status/">資料更新狀態</a>。</p>`;
   const feedback =
     expedite.notice === 'add'
       ? `已將 ${html(saved)} 加入優先抓取。`

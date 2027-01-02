@@ -2006,35 +2006,76 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
   const remaining = collection ? collection.total - collection.complete : 0;
   const estimate = () => {
     if (!remaining) return '已全部完成';
+    if (collection?.panelMode && !collection.remainingAutomatic)
+      return collection.manualNeeded ? '本月自動收集已結束，仍有網站需人工檢查' : '本月自動收集已結束';
     if (remaining === collection?.manualNeeded) return '剩餘網站均需人工補登';
     if (refused || repeated403 || paused || needsReview || offline) return '自動收集暫停，無法估算完成時間';
     if (policy.reason === 'waiting-for-month') return '尚未取得新月份資料，無法估算完成時間';
     const eta = status.throughput?.conditionalCompletionAt;
     if (!eta) return '近 24 小時未存到目標月份資料，無法估算完成時間';
-    // The rate covers every unfinished site; those waiting for a person are not part of what finishes by itself.
+    // The panel ETA already excludes manual work. Older collectors report all incomplete sites.
     const counted = Date.parse(status.throughput!.hourly.at(-1)!.endingAt);
     const automatic = remaining - (collection?.manualNeeded ?? 0);
     const earliest = Math.max(
-      counted + Math.round(((Date.parse(eta) - counted) * automatic) / remaining),
+      collection?.panelMode ? Date.parse(eta) : counted + Math.round(((Date.parse(eta) - counted) * automatic) / remaining),
       collection?.latestRetryAt ? Date.parse(collection.latestRetryAt) : 0,
       next ? Date.parse(next) : 0,
     );
     const at = new Date(Math.ceil(earliest / 60000) * 60000).toISOString();
-    return `自動收集最快 ${time(at)} 後完成`;
+    if (collection?.nextCycle && at >= collection.nextCycle) return '依目前速度，預估將跨越下次換月';
+    return collection?.panelMode ? `本期剩餘任務最快 ${time(at)} 後完成` : `自動收集最快 ${time(at)} 後完成`;
   };
   const wait = collection?.panelWait;
   const waitBreakdown = wait
-    ? [wait.noEstimate && '無估算 ' + wait.noEstimate, wait.errors && '面板錯誤 ' + wait.errors, wait.noData && '無有效資料 ' + wait.noData]
+    ? [
+        wait.noEstimate && '無估算 ' + wait.noEstimate,
+        wait.errors && '面板錯誤 ' + wait.errors,
+        wait.noData && '無有效資料 ' + wait.noData,
+        wait.oldMonth && '僅舊月份 ' + wait.oldMonth,
+      ]
         .filter(Boolean)
         .join(' · ')
     : '';
+  const monthly =
+    collection?.panelMode && collection.total
+      ? `<div class="status-monthly">
+    ${[
+      ['已有造訪量', collection.withVisits],
+      ['已取得資料或嘗試收集', collection.attempted],
+    ]
+      .map(
+        ([label, n]) =>
+          `<div><span>${label}</span><b>${n.toLocaleString('en-US')} · ${((Number(n) * 100) / collection.total).toFixed(1)}%</b></div>`,
+      )
+      .join('')}
+    <div class="status-month-links">
+      <span>本月已結束 ${collection.finished} 站 · 自動收集剩 ${collection.remainingAutomatic} 站</span>
+      ${(
+        [
+          ['state=pending', '待收集', collection.pending],
+          ['state=collecting', '收集中', collection.collecting],
+          ['state=retry-wait', '等待重試', collection.waitingRetry],
+          ['state=partial', '已存部分資料', collection.partialFinal],
+          ['state=no-estimate-final', '本月無估算', collection.noEstimateFinal],
+          ['state=deferred', '等候下期', collection.deferred],
+          ['needs=panel-error', '最近失敗', collection.errors],
+          ['needs=panel-parse', '解析失敗', collection.parseErrors],
+        ] as const
+      )
+        .map(([key, label, n]) => (n ? `<a href="${collectionHref}&amp;${key}">${label} ${n}</a>` : ''))
+        .join('')}
+    </div>
+    ${status.throughput ? `<small>近 7 天入庫／預留 · 首次 ${status.throughput.first7d.saved}／${status.throughput.first7d.requests} · 重試 ${status.throughput.retry7d.saved}／${status.throughput.retry7d.requests}</small>` : ''}
+    ${collection.nextCycle ? `<small>下期切換 ${time(collection.nextCycle)} · 台北時間</small>` : ''}
+  </div>`
+      : '';
   const progress = collection?.total
     ? `<section class="status-collection" aria-labelledby="collection-heading">
       <header class="status-heading"><h2 id="collection-heading">${monthLabel(collection.month)} 收集進度</h2><a href="${collectionHref}">逐站資料 ${icon('arrow')}</a></header>
       <div class="status-progress-number"><strong>${collection.complete.toLocaleString('en-US')}</strong><span> / ${collection.total.toLocaleString('en-US')} 站完整</span><b>${Math.floor((collection.complete / collection.total) * 100)}%</b></div>
       <progress max="${collection.total}" value="${collection.complete}" aria-label="${monthLabel(collection.month)} 完整網域">${collection.complete} / ${collection.total}</progress>
-      <div class="status-next"><strong>${estimate()}</strong></div>
-      ${wait ? `<div class="status-waits"><a href="${collectionHref}&amp;needs=panel-wait&amp;sort=retry-asc">暫時跳過 ${wait.total} 站 ${icon('arrow')}</a><span>${waitBreakdown}</span><div>各站等待 ${wait.hours} 小時，最早 ${time(wait.earliestRetryAt)} 可重試</div></div>` : ''}
+      ${monthly}<div class="status-next"><strong>${estimate()}</strong></div>
+      ${wait ? `<div class="status-waits"><a href="${collectionHref}&amp;needs=panel-wait&amp;sort=retry-asc">暫時跳過 ${wait.total} 站 ${icon('arrow')}</a><span>${waitBreakdown}</span><div>最早 ${time(wait.earliestRetryAt)} 可重試 · 無估算等 7 天，連續兩次即停止本月重試</div></div>` : ''}
       ${collection.manualNeeded ? `<a class="status-manual" href="${collectionHref}&state=manual-needed">${collection.manualNeeded} 站需人工補登，不會自動完成 ${icon('arrow')}</a>` : ''}
       <form class="status-find" action="/status/collection/" method="get"><input type="hidden" name="month" value="${collection.month}">${domainSearch()}</form>
       ${remaining ? `<div class="status-links"><a class="manage-action" href="${collectionHref}&state=missing">查看還不完整的 ${remaining} 站 ${icon('arrow')}</a></div>` : ''}

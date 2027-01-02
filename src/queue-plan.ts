@@ -203,6 +203,11 @@ export const DISTRIBUTED_CYCLE: QueueLane[] = [
   'missing',
   'missing',
 ];
+// Preserve the existing score order on ties. Explicit expedites are applied last.
+export function panelOrder(a: QueueSite, b: QueueSite) {
+  return a.priority - b.priority || Number(a.attempts > 0) - Number(b.attempts > 0) || Number(a.fields.visits) - Number(b.fields.visits);
+}
+
 export function distributedQueue<T extends QueueSite>(entries: T[], ordinal: number, now: Date) {
   const pending = entries.filter((e) => !e.complete);
   const pins = pending.filter((e) => e.priority === 1);

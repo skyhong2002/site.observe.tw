@@ -14,7 +14,14 @@ import {
   syncCollections,
   validCollectionMonth,
 } from './collection.ts';
-import { collectionPage, collectionSearchText, comparisonParams, validCollectionSort, validCollectionSource } from './collection-pages.ts';
+import {
+  collectionPage,
+  collectionSearchText,
+  comparisonParams,
+  validCollectionSort,
+  validCollectionSource,
+  validCollectionState,
+} from './collection-pages.ts';
 import { type CollectionReportQuery, collectionReportPage, prepareCollectionReport } from './collection-report.ts';
 import {
   communityEnabled,
@@ -1318,7 +1325,7 @@ export function buildApp(
       shortReport && validCollectionMonth(request.query.from) && request.query.from < month ? request.query.from : shiftMonth(month, -1);
     // The report uses the ranking cache. Collection priority uses the original source figures.
     const [collection, months, editor, collectors, current, previous, metadata] = await Promise.all([
-      loadCollection(pool, config, month, new Date(), 'status'),
+      loadCollection(pool, config, month),
       collectionMonths(pool, config),
       editors.currentEditor(request),
       distributedStatus(pool, config),
@@ -1327,9 +1334,7 @@ export function buildApp(
       tagContext(),
     ]);
     const entries = prepareCollectionReport(collection, current, previous, [...metadata.sites.values()]);
-    const state = ['all', 'missing', 'pending', 'retry', 'retry-wait', 'manual-needed', 'complete'].includes(request.query.state ?? '')
-      ? request.query.state!
-      : 'all';
+    const state = validCollectionState(request.query.state);
     reply.type('text/html; charset=utf-8');
     if (shortReport) {
       return collectionReportPage(
@@ -1418,9 +1423,7 @@ export function buildApp(
         return reply.code(400).send({ error: 'unknown domain' });
       }
     }
-    const state = ['all', 'missing', 'pending', 'retry', 'retry-wait', 'manual-needed', 'complete'].includes(request.body?.state ?? '')
-      ? request.body.state!
-      : 'all';
+    const state = validCollectionState(request.body?.state);
     const filterPriority = Math.max(0, Math.min(4, Math.floor(Number(request.body?.filterPriority) || 0)));
     const page = Number.isFinite(Number(request.body?.page)) ? Math.max(1, Math.floor(Number(request.body?.page))) : 1;
     const source = validCollectionSource(request.body?.source);
@@ -1820,7 +1823,7 @@ export function buildApp(
   app.get<{ Querystring: { month?: string } }>('/api/v1/collection', async (request, reply) => {
     const month = request.query.month ?? collectionMonth(config);
     if (!validCollectionMonth(month)) return reply.code(400).send({ error: 'invalid month' });
-    return publicCollection(await loadCollection(pool, config, month, new Date(), 'status'));
+    return publicCollection(await loadCollection(pool, config, month));
   });
 
   // Services on this machine (auth.ts). The /internal/similarweb pair keeps the

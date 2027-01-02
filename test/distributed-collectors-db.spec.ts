@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { load } from 'cheerio';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../src/app.ts';
+import { loadCollection } from '../src/collection.ts';
 import { continueCollectorDispatch } from '../src/collector-continuation.ts';
 import { collectorForecastStatus } from '../src/collector-forecast.ts';
 import { collectorSchedule } from '../src/collector-schedule.ts';
@@ -315,6 +316,13 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(await rows(pool, 'SELECT attempts FROM collection_domains WHERE attempts>0')).toEqual([]);
     expect(await rows(pool, 'SELECT * FROM fetch_state')).toEqual([]);
     expect(request).not.toHaveBeenCalled();
+    const waiting = await loadCollection(pool, options.config, '202610', at);
+    expect(waiting.entries.find((e) => e.domain === 'a.tw')).toMatchObject({ attempts: 1, budgetAttempts: 0, panelWait: 'old-month' });
+    expect((await fetchPolicy(pool, options.config, at)).reason).toBe('waiting-for-month');
+    for (let i = 0; i < 2; i++) await pool.query('INSERT INTO runs(started_at,finished_at,budget,sent,failed) VALUES(?,?,1,1,1)', [at, at]);
+    expect(await fetchProblems(pool, options.config, at)).toEqual([]);
+    await pool.query("UPDATE sends SET response_meta=JSON_SET(response_meta,'$.panelIssue','parse')");
+    expect(await fetchProblems(pool, options.config, at)).toHaveLength(1);
   });
   it('saves a low-traffic partial panel once, including genuine zero shares', async () => {
     vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');
@@ -335,6 +343,17 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     ).toEqual([{ visits: '43', ai: '0', duration: 0, n: 5 }]);
     await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3600000) });
     expect(panelReader).toHaveBeenCalledTimes(1);
+    const collection = await loadCollection(pool, paired(), '202610', at);
+    expect(collection.entries.find((e) => e.domain === 'a.tw')).toMatchObject({
+      status: 'partial',
+      automatic: false,
+      attempts: 1,
+      fieldStates: { 'channels.GenAi': 'present', 'channels.DisplayAds': 'unknown', timeOnSite: 'unavailable', visits: 'present' },
+    });
+    expect(collection.summary).toMatchObject({ finished: 1, partialFinal: 1, remainingAutomatic: 1 });
+    const status = await serviceStatus(pool, paired(), at);
+    expect(status.throughput).toMatchObject({ remainingDomains: 1, first7d: { requests: 1, saved: 1, rate: 1 } });
+    expect(status.queue.map((e) => e.domain)).toEqual(['b.tw']);
   });
   it('shares a confirmed empty result across nodes for the configured retry window only', async () => {
     const config = { ...paired(), collectionRetryHours: 3 };
@@ -361,6 +380,111 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(panelReader).toHaveBeenCalledTimes(1);
     await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 3 * 3600000) });
     expect(panelReader).toHaveBeenCalledTimes(2);
+  });
+  const afterHours = (hours: number) => new Date(+at + hours * 3600000);
+  it('stops verified empty panels across collectors after one recheck and starts fresh at Taipei rollover', async () => {
+    await pool.query('UPDATE collector_control SET continuous_at=?', [at]);
+    const opts = { ...paired(), xvfbContributors: true };
+    const panelReader = vi.fn(async (_: string, domain: string) => ({
+      status: 200,
+      retryAt: null,
+      summary: domain + ' Visits Over Time No data available',
+      shares: { domain, month: '202610', countries: [], channels: {}, noEstimate: true as const },
+    }));
+    const run = (h: number) => runOnce(pool, { config: opts, only: ['a.tw'], panelReader, now: () => afterHours(h) });
+    const state = async (h: number) =>
+      (await loadCollection(pool, { ...opts, collectorNode: 'node-a' }, '202610', afterHours(h))).entries.find((e) => e.domain === 'a.tw');
+    expect(await run(0)).toMatchObject({ sent: 1, failed: 0 });
+    expect(await state(1)).toMatchObject({ attempts: 1, status: 'retry-wait', nextAttemptAt: afterHours(168).toISOString() });
+    await run(167);
+    expect(panelReader).toHaveBeenCalledTimes(1);
+    const ready = await loadCollection(pool, opts, '202610', afterHours(168));
+    expect(ready.queue.map((e) => e.domain)).toEqual(['b.tw', 'a.tw']);
+    expect(await run(168)).toMatchObject({ sent: 1 });
+    expect(await state(169)).toMatchObject({ attempts: 2, status: 'no-estimate-final', automatic: false, nextAttemptAt: null });
+    await run(336);
+    expect(panelReader).toHaveBeenCalledTimes(2);
+    expect(await rows(pool, 'SELECT id FROM contributor_observations')).toHaveLength(0);
+    const status = await serviceStatus(pool, opts, afterHours(169));
+    expect(status.throughput).toMatchObject({ first7d: { requests: 0 }, retry7d: { requests: 1, saved: 0 }, remainingDomains: 1 });
+    const next = await loadCollection(pool, opts, '202611', new Date('2026-12-06T16:00:00Z'));
+    expect(next.entries.find((e) => e.domain === 'a.tw')).toMatchObject({ status: 'pending', attempts: 0, automatic: true });
+    await pool.query("DELETE FROM watches WHERE domain='b.tw'");
+    expect(await runOnce(pool, { config: opts, panelReader, now: () => afterHours(337) })).toMatchObject({ idleRetry: null, sent: 0 });
+    await pool.query("INSERT INTO watches(requester,domain,kind,requested_at) VALUES ('tag','new.tw','watch',?)", [afterHours(338)]);
+    expect(await runOnce(pool, { config: opts, panelReader, now: () => afterHours(338) })).toMatchObject({ sent: 1 });
+    expect(panelReader.mock.calls.at(-1)?.[1]).toBe('new.tw');
+    expect((await loadCollection(pool, opts, '202610', afterHours(338))).entries.find((e) => e.domain === 'new.tw')).toMatchObject({
+      status: 'deferred',
+      automatic: false,
+    });
+  });
+  it.each([
+    ['browser', [0.5, 6, 24]],
+    ['parse', [6, 24]],
+  ] as const)('bounds %s failures even across nodes', async (issue, delays) => {
+    const opts = { ...paired(), xvfbContributors: true };
+    const panelReader = async () => {
+      if (issue === 'browser') throw Error('timeout');
+      return { status: 200, retryAt: null, summary: 'bad caption' };
+    };
+    await runOnce(pool, { config: opts, only: ['a.tw'], panelReader, now: () => at });
+    const state = async (h: number) =>
+      (await loadCollection(pool, { ...opts, collectorNode: 'node-a' }, '202610', afterHours(h))).entries.find((e) => e.domain === 'a.tw');
+    let elapsed = 0;
+    for (const [i, delay] of delays.entries()) {
+      expect(await state(elapsed)).toMatchObject({
+        status: 'retry-wait',
+        attempts: i + 1,
+        nextAttemptAt: afterHours(elapsed + delay).toISOString(),
+        fieldStates: { visits: issue === 'browser' ? 'unknown' : 'parse-error' },
+      });
+      elapsed += delay;
+      expect(await state(elapsed)).toMatchObject({ automatic: true });
+      await pool.query(
+        "INSERT INTO sends(domain,node_id,target_month,at,outcome,http_status,response_meta) VALUES('a.tw','node-a','202610',?,'error',?,?)",
+        [afterHours(elapsed), issue === 'browser' ? null : 200, JSON.stringify({ httpClient: 'xvfb', panelIssue: issue })],
+      );
+    }
+    expect(await state(100)).toMatchObject({ status: 'manual-needed', nextAttemptAt: null, automatic: false });
+  });
+  it('uses category delays and the shared error cap for mixed panel failures', async () => {
+    for (const [hour, issue] of [
+      [0, 'browser'],
+      [1, 'browser'],
+      [7, 'parse'],
+      [13, 'no-data'],
+    ] as const) {
+      await pool.query(
+        "INSERT INTO sends(domain,node_id,target_month,at,outcome,http_status,response_meta) VALUES('a.tw','node-a','202610',?,?,?,?)",
+        [
+          afterHours(hour),
+          issue === 'no-data' ? 'no-data' : 'error',
+          issue === 'browser' ? null : 200,
+          JSON.stringify({ httpClient: 'xvfb', panelIssue: issue }),
+        ],
+      );
+    }
+    const state = async (h: number) =>
+      (await loadCollection(pool, paired(), '202610', afterHours(h))).entries.find((e) => e.domain === 'a.tw');
+    expect(await state(7)).toMatchObject({ attempts: 3, status: 'retry-wait', nextAttemptAt: afterHours(13).toISOString() });
+    expect(await state(13)).toMatchObject({ attempts: 4, status: 'manual-needed', automatic: false });
+  });
+  it('holds open reservations and counts late replies once without charging refusals or old-month probes', async () => {
+    await pool.query(
+      `INSERT INTO sends(domain,node_id,target_month,at,outcome,http_status,response_meta) VALUES
+      ('a.tw','node-a','202610',?,'error',200,'{"httpClient":"xvfb","panelIssue":"old-month"}'),
+      ('a.tw','node-a','202610',?,'refused',429,'{"httpClient":"xvfb"}'),
+      ('a.tw','local','202610',?,'pending',null,'{"httpClient":"xvfb"}')`,
+      [at, afterHours(2), afterHours(3)],
+    );
+    const state = async () => (await loadCollection(pool, paired(), '202610', afterHours(4))).entries.find((e) => e.domain === 'a.tw');
+    expect(await state()).toMatchObject({ status: 'collecting', automatic: false, attempts: 1, budgetAttempts: 0 });
+    await pool.query(
+      `UPDATE sends SET outcome='no-data',http_status=200,response_meta='{"httpClient":"xvfb","panelNoEstimate":1}' WHERE outcome='pending'`,
+    );
+    for (let i = 0; i < 2; i++)
+      expect(await state()).toMatchObject({ status: 'retry-wait', attempts: 2, budgetAttempts: 1, panelWait: 'no-estimate' });
   });
   it('shares a verified zero-estimate wait and preserves only useful shares without publishing zero visits', async () => {
     const panelReader = vi.fn(async (_: string, domain: string) => ({
@@ -480,7 +604,7 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect($('#status-requests .status-result').first().text()).toContain('無估算');
     expect($('#status-requests .status-result').first().hasClass('down')).toBe(false);
   });
-  it('keeps ambiguous captions as errors but shares the wait only for verified zero estimates', async () => {
+  it('holds ambiguous captions as parse failures across nodes even without a zero flag', async () => {
     const panelReader = vi.fn(async (_: string, domain: string) => ({
       status: 200,
       retryAt: null,
@@ -496,6 +620,8 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(panelReader).toHaveBeenCalledTimes(1);
     await pool.query("UPDATE sends SET response_meta=JSON_REMOVE(response_meta,'$.panelNoEstimate')");
     await runOnce(pool, { ...options, now: later });
+    expect(panelReader).toHaveBeenCalledTimes(1);
+    await runOnce(pool, { ...options, now: () => new Date(at.getTime() + 6 * 3600000) });
     expect(panelReader).toHaveBeenCalledTimes(2);
   });
   it('does not end recovery with a historical backfill after the current target was published', async () => {

@@ -482,12 +482,12 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'collection',
         type: 'object | null',
-        desc: '月份收集摘要：month、total、complete、withVisits、partial、missingVisits、manualNeeded、waitingRetry、panelWait（暫時跳過且缺造訪量的站數、原因分類、等待時數及最早可重試時間，沒有時為 null）、latestRetryAt（等待自動重試的網站中，最晚的可重試時間，ISO 時間或 null）、eligible、priorities（各級 total、complete）',
+        desc: '月份收集摘要：month、total、complete、withVisits、partial、missingVisits、manualNeeded、waitingRetry、attempted（已取得造訪量或嘗試過）、collecting、finished（含本期停止重試與遞延）、partialFinal、noEstimateFinal、deferred、errors、parseErrors、remainingAutomatic、nextCycle、panelWait（暫時跳過且缺造訪量的站數、原因分類、無估算確認間隔 confirmHours 及最早可重試時間，沒有時為 null）、latestRetryAt（等待自動重試的網站中，最晚的可重試時間，ISO 時間或 null）、eligible、priorities（各級 total、complete）',
       },
       {
         name: 'throughput',
         type: 'object | null',
-        desc: 'success24h 是近 24 小時成功儲存目標月份資料的相異站數。conditionalCompletionAt 以全部未完整站數除以此速度估算，沒有進度時為 null，不含重試或限速等待。狀態頁另考慮 latestRetryAt 和可恢復時間，需人工補登的網站不會自動完成。',
+        desc: 'success24h 是近 24 小時成功儲存目標月份資料的相異站數。first7d 與 retry7d 分列本期近七天首次與重試的請求數、已存數和比率。conditionalCompletionAt 以剩餘自動任務數（非面板模式採所有未完整站數）除以此速度估算，沒有進度時為 null，不含重試或限速等待。狀態頁另考慮 latestRetryAt 和可恢復時間，需人工補登的網站不會自動完成。',
       },
       { name: 'coolingDownUntil', type: 'string (ISO 時間) | null', desc: '被 Similarweb 拒絕後暫停到何時' },
       {
@@ -589,7 +589,7 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'entries',
         type: 'object[]',
-        desc: 'domain、name、month、priority（1 必抓／2 核心／3 台灣／4 其他）、priorityOverride（0 自動）、priorityLabel、status（complete／pending／retry／retry-wait／manual-needed）、complete、missing、availableFields、attempts（總嘗試）、budgetAttempts（不含只收到舊月份的嘗試）、lastAttemptAt、lastResult、nextAttemptAt、panelWait（暫時跳過的原因，no-estimate／error／no-data）、automatic、hasAutomatic、hasManual、sources、cruxRank、rareTags（至多 20 個收集網站才有的標籤；同優先級內，有稀有標籤的網站以 10 倍台灣流量排序）；nextAttemptAt 不含全域冷卻，實際政策請讀 status',
+        desc: 'domain、name、month、priority（1 必抓／2 核心／3 台灣／4 其他）、priorityOverride（0 自動）、priorityLabel、status（complete／pending／collecting／partial／retry／retry-wait／no-estimate-final／manual-needed／refused／inactive／deferred）、complete、missing、availableFields、attempts（總嘗試）、budgetAttempts（不含只收到舊月份的嘗試）、lastAttemptAt、lastResult、nextAttemptAt、panelWait（暫時跳過的原因，no-estimate／browser／error／no-data／old-month）、panelHistory（依預留時間排列的面板結果與 HTTP 狀態）、fieldStates（field、state，含 present、unavailable、parse-error、uncollected、unknown）、automatic、hasAutomatic、hasManual、sources、cruxRank、rareTags（至多 20 個收集網站才有的標籤；同優先級內，有稀有標籤的網站以 10 倍台灣流量排序）；nextAttemptAt 不含全域冷卻，實際政策請讀 status',
       },
     ],
   },
