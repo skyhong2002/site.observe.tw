@@ -178,20 +178,31 @@ it.skipIf(!available)('switches to the screenshot month while preserving the out
   }, stock);
 });
 
-it.skipIf(!available)('fits the saved-month label and Taiwan example without clipping on phones and desktops', async () => {
+it.skipIf(!available)('fits the saved-month label and numeric examples across manual form layouts', async () => {
   await run(async (page) => {
-    for (const width of [1440, 768, 390, 320]) {
+    await page.locator('.manual-form details').evaluateAll((sections) => {
+      for (const section of sections) section.setAttribute('open', '');
+    });
+    for (const width of [1440, 1100, 981, 980, 768, 701, 700, 390, 320]) {
       await page.setViewportSize({ width, height: 844 });
       expect(await page.locator('#manual-month').evaluate((el) => el.clientWidth)).toBeGreaterThanOrEqual(180);
-      expect(
-        await page.locator('#manual-taiwan').evaluate((el) => {
-          const style = el.ownerDocument.defaultView.getComputedStyle(el);
-          const context = el.ownerDocument.createElement('canvas').getContext('2d')!;
-          context.font = style.font;
-          const text = context.measureText(el.placeholder);
-          return el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) >= text.width;
-        }),
-      ).toBe(true);
+      expect(await page.locator(':is(#manual-taiwan, #manual-visits, #manual-search, #manual-ai):visible').count()).toBe(4);
+      const clipped = await page.locator('.manual-form input[placeholder]:visible').evaluateAll((inputs) => {
+        const context = inputs[0].ownerDocument.createElement('canvas').getContext('2d')!;
+        return inputs
+          .filter((el) => {
+            const style = el.ownerDocument.defaultView.getComputedStyle(el);
+            // The font shorthand can be empty with tabular numerals. Measure the actual text and border box.
+            context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+            const inset = [style.paddingLeft, style.paddingRight, style.borderLeftWidth, style.borderRightWidth].reduce(
+              (sum, value) => sum + parseFloat(value),
+              0,
+            );
+            return el.getBoundingClientRect().width - inset < context.measureText(el.placeholder).width;
+          })
+          .map((el) => el.id);
+      });
+      expect(clipped, `clipped at ${width}px`).toEqual([]);
       expect(await page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')).toBe(true);
     }
   });
