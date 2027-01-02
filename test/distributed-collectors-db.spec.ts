@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { load } from 'cheerio';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { buildApp } from '../src/app.ts';
+import { buildApp, siteData } from '../src/app.ts';
 import { loadCollection } from '../src/collection.ts';
 import { continueCollectorDispatch } from '../src/collector-continuation.ts';
 import { collectorForecastStatus } from '../src/collector-forecast.ts';
@@ -19,7 +19,8 @@ import { backoffState, finishRecovery, refuseProvider } from '../src/provider-ba
 import { fetchProblems, loadCandidates, runConfig, runOnce } from '../src/scheduler.ts';
 import { TrafficFetchError, trafficChannels } from '../src/similarweb.ts';
 import { serviceStatus } from '../src/status.ts';
-import { panelText } from '../tools/xvfb-panel.ts';
+import { backfillPanel } from '../tools/backfill-panel.ts';
+import { panelShares, panelText } from '../tools/xvfb-panel.ts';
 
 const url = process.env.SITE_TEST_DB_URL;
 const at = new Date('2026-11-20T00:00:00Z');
@@ -324,6 +325,56 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     await pool.query("UPDATE sends SET response_meta=JSON_SET(response_meta,'$.panelIssue','parse')");
     expect(await fetchProblems(pool, options.config, at)).toHaveLength(1);
   });
+  it('backfills matching permits once and separates resolved omissions from measured values', async () => {
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');
+    const shares = panelShares(
+      {
+        SiteName: 'a.tw',
+        Engagments: { Year: 2026, Month: 10, Visits: '3210000000', TimeOnSite: '184.2' },
+        EstimatedMonthlyVisits: { '2026-10-01': 3210000000, '2026-09-01': 143, '2026-08-01': 0 },
+        TrafficSources: { ...Object.fromEntries(trafficChannels.map((k) => [k, 0])), DisplayAds: null },
+        TopCountryShares: [],
+        GlobalRank: { Rank: 17 },
+        CountryRank: { CountryCode: 'TW', Rank: 2 },
+        CategoryRank: { Category: 'News', Rank: '1' },
+        Category: 'News',
+        Title: 'Title',
+        TopKeywords: [{ Name: 'word', Volume: 42 }],
+      },
+      'a.tw',
+      at,
+    )!;
+    const options = {
+      config: paired(),
+      only: ['a.tw'],
+      now: () => at,
+      panelReader: async () => ({ status: 200, retryAt: null, summary: summary('a.tw').replace('54.21%', 'N/A') }),
+    };
+    expect(await runOnce(pool, options)).toMatchObject({ ok: 1 });
+    await pool.query("UPDATE sends SET permit_at=?,response_meta=JSON_SET(response_meta,'$.panelProfile','01')", [at]);
+    const [row] = await rows<{ id: number }>(pool, 'SELECT id FROM sends');
+    const hit = { ...row, node: 'local', p: '01', date: at.getTime(), shares };
+    expect(await backfillPanel(pool, { ...hit, p: '02' }, true)).toBe('mismatch');
+    expect(await backfillPanel(pool, hit)).toBe('enriched');
+    expect(await backfillPanel(pool, hit, true)).toBe('enriched');
+    expect(await backfillPanel(pool, hit, true)).toBe('existing');
+    const site = await siteData(pool, 'a.tw');
+    expect(site?.profile).toMatchObject({ globalRank: 17, countryRank: { rank: 2 }, categoryRank: { rank: 1 }, timeOnSite: 184.2 });
+    expect(site?.panelRecords?.[0]).toMatchObject({ title: 'Title', display: { visits: 3200000000 }, keywords: [{ Name: 'word' }] });
+    expect(site?.profile?.pagesPerVisit).toBe(3.25);
+    expect(site?.panelRecords?.[0].precision?.pagesPerVisit).toBe('display');
+    expect(site?.months[0].provenance?.adopted).toBe(true);
+    expect(site?.months.map((m) => m.community)).toEqual([143 / 1e6, 3210]);
+    const collection = await loadCollection(pool, paired(), '202610', at);
+    expect(collection.summary).toMatchObject({ unavailable: 1, resolved: 1, complete: 0 });
+    expect(collection.entries.find((e) => e.domain === 'a.tw')).toMatchObject({
+      automatic: false,
+      status: 'unavailable',
+      fieldStates: { countries: 'unavailable', 'channels.DisplayAds': 'unavailable', bounceRate: 'unavailable' },
+    });
+    const happy = await serviceStatus(pool, paired(), at);
+    expect(load(statusPage(happy))('.status-progress-number').text()).toContain('50.0%');
+  });
   it('saves a low-traffic partial panel once, including genuine zero shares', async () => {
     vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');
     const panelReader = vi.fn(async (_: string, domain: string) => ({
@@ -416,7 +467,12 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     expect(panelReader.mock.calls.at(-1)?.[1]).toBe('new.tw');
     expect((await loadCollection(pool, opts, '202610', afterHours(338))).entries.find((e) => e.domain === 'new.tw')).toMatchObject({
       status: 'deferred',
+      resolved: true,
       automatic: false,
+    });
+    expect((await loadCollection(pool, opts, '202610', new Date('2026-12-08'))).entries.find((e) => e.domain === 'new.tw')).toMatchObject({
+      status: 'deferred',
+      resolved: true,
     });
   });
   it.each([
@@ -485,6 +541,29 @@ describe.skipIf(!url)('distributed collectors isolation and accounting', () => {
     );
     for (let i = 0; i < 2; i++)
       expect(await state()).toMatchObject({ status: 'retry-wait', attempts: 2, budgetAttempts: 1, panelWait: 'no-estimate' });
+  });
+  it('retains evidence on blank zero panels while preserving the error and only publishing prior positive visits', async () => {
+    vi.stubEnv('SITE_CONTRIBUTOR_TRUST', 'xvfb-panel:1');
+    const shares = panelShares(
+      {
+        SiteName: 'a.tw',
+        Engagments: { Year: 2026, Month: 10, Visits: '0' },
+        EstimatedMonthlyVisits: { '2026-10-01': 0, '2026-09-01': 42 },
+        TopCountryShares: [{ CountryCode: 'TW', Value: 1 }],
+      },
+      'a.tw',
+      at,
+    );
+    await runOnce(pool, {
+      config: paired(),
+      only: ['a.tw'],
+      now: () => at,
+      panelReader: async () => ({ summary: '', status: 200, retryAt: null, shares }),
+    });
+    expect(
+      await rows(pool, "SELECT outcome,JSON_VALUE(response_meta,'$.panelEvidence.signals.countries[0].code') code FROM sends"),
+    ).toEqual([{ outcome: 'error', code: 'TW' }]);
+    expect(await rows(pool, 'SELECT target_month FROM contributor_observations')).toEqual([{ target_month: '202609' }]);
   });
   it('shares a verified zero-estimate wait and preserves only useful shares without publishing zero visits', async () => {
     const panelReader = vi.fn(async (_: string, domain: string) => ({

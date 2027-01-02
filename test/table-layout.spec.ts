@@ -28,6 +28,7 @@ const entries: Collection['entries'] = Array.from({ length: 121 }, (_, i) => ({
   ...coverage,
   fieldStates: {},
   panelHistory: [],
+  resolved: false,
   complete: false,
   status: 'retry-wait',
   attempts: 10,
@@ -64,6 +65,8 @@ const collection: Collection = {
     noEstimateFinal: 0,
     partialFinal: 0,
     finished: 0,
+    resolved: 0,
+    unavailable: 0,
     errors: 0,
     parseErrors: 0,
     remainingAutomatic: 121,
@@ -76,7 +79,13 @@ const collection: Collection = {
     manualNeeded: 0,
     waitingRetry: 121,
     eligible: 0,
-    priorities: [2, 100, 10, 9].map((total, i) => ({ priority: i + 1, label: ['必抓', '核心', '台灣', '其他'][i], total, complete: 0 })),
+    priorities: [2, 100, 10, 9].map((total, i) => ({
+      priority: i + 1,
+      label: ['必抓', '核心', '台灣', '其他'][i],
+      total,
+      resolved: 0,
+      complete: 0,
+    })),
   },
 };
 

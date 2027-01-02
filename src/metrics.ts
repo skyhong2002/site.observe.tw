@@ -1,4 +1,4 @@
-import { communityProfile, contributorTrust, loadCommunity } from './contributor.ts';
+import { communityProfile, contributorTrust, historyOnly, loadCommunity } from './contributor.ts';
 import { loadCrowd, shownTags } from './crowd.ts';
 import { type Pool, rows } from './db.ts';
 import { loadManualMonths, mergeManualProfile } from './manual.ts';
@@ -40,6 +40,9 @@ export function resolveProfile(
     if ([...primary.countries, ...extra].reduce((s, c) => s + c.share, 0) > 1.001) extra = extra.filter((c) => c.share === 0);
     profile = {
       ...primary,
+      globalRank: primary.globalRank ?? community.globalRank,
+      countryRank: primary.countryRank ?? community.countryRank,
+      categoryRank: primary.categoryRank ?? community.categoryRank,
       channels,
       countries: [...primary.countries, ...extra].sort((a, b) => b.share - a.share),
       bounceRate: primary.bounceRate ?? community.bounceRate,
@@ -47,6 +50,9 @@ export function resolveProfile(
       timeOnSite: primary.timeOnSite ?? community.timeOnSite,
     };
     adopted =
+      profile.globalRank !== primary.globalRank ||
+      profile.countryRank !== primary.countryRank ||
+      profile.categoryRank !== primary.categoryRank ||
       extra.length > 0 ||
       Object.keys(channels).length > Object.keys(primary.channels).length ||
       profile.bounceRate !== primary.bounceRate ||
@@ -196,9 +202,9 @@ export async function monthView(pool: Pool, month: string, purpose: 'report' | '
     const automatic = sw === undefined ? undefined : profile.get(`${domain} ${m}`);
     const hand = manual.get(`${domain} ${m}`);
     const contribution = communityRows.get(`${domain} ${m}`);
-    const cp = contribution ? communityProfile(contribution) : undefined;
+    const cp = contribution && !historyOnly(contribution) ? communityProfile(contribution) : undefined;
     const primary = mergeManualProfile(automatic, hand);
-    const { profile: p, shares } = resolveProfile(primary, cp, sw !== undefined, sh);
+    const { profile: p, shares } = resolveProfile(primary, cp, sw !== undefined, sw === undefined && contribution ? undefined : sh);
     // The ranking omits engagement metrics and countries other than Taiwan.
     const adopted =
       (sw === undefined && !hand) ||

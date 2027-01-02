@@ -32,7 +32,12 @@ export interface PanelReply {
   status: number | null;
   retryAt: string | null;
   summary: string;
-  shares?: Pick<TrafficProfile, 'month' | 'countries' | 'channels'> & { domain: string; fallback?: PanelMetrics; noEstimate?: true };
+  shares?: Pick<TrafficProfile, 'month' | 'countries' | 'channels'> & {
+    domain: string;
+    fallback?: PanelMetrics;
+    evidence?: import('./panel-evidence.ts').PanelEvidence;
+    noEstimate?: true;
+  };
 }
 
 // Validate again after IPC and copy only the four summary fields.
@@ -64,10 +69,13 @@ export function encodePanel(panel: PanelReply) {
   const headers: Record<string, string> = { 'content-type': 'text/plain' };
   if (panel.retryAt) headers['retry-after'] = panel.retryAt;
   if (panel.status === null) headers['x-panel-no-response'] = '1';
-  const body =
+  let body =
     panel.shares && panel.status === 200 && !panel.retryAt
       ? detailed + JSON.stringify({ summary: panel.summary, shares: panel.shares })
       : prefix + panel.summary;
+  if (body.length > 32768 && panel.shares?.evidence) {
+    body = detailed + JSON.stringify({ summary: panel.summary, shares: { ...panel.shares, evidence: undefined } });
+  }
   return { status: panel.status ?? 204, headers, body };
 }
 

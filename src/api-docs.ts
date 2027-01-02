@@ -263,6 +263,11 @@ export const ENDPOINTS: Endpoint[] = [
         desc: '最新月份組成（各欄免費資料優先，缺值由同月份平台補登補足；組成全由人工補登時 source=manual）：month、countries（code、share）、channels（Direct、SearchOrganic、SearchPaid、SocialOrganic、SocialPaid、Referrals、Mail、DisplayAds、GenAi、Affiliate 的占比）、bounceRate、pagesPerVisit、timeOnSite（秒）、globalRank、countryRank、categoryRank。未知渠道不補零。',
       },
       {
+        name: 'panelRecords',
+        type: 'object[]',
+        desc: '僅管理員。每月相符的 Similarweb 回應摘要，含排名、網站分類、標題、描述、相似網站、熱門關鍵字、最近三個月的原始造訪估算、面板顯示值、欄位精度及缺值原因。造訪量為原始次數，0 表示沒有估算。無估算時的占比獨立存於 signals，不換算造訪量。EstimatedValue 不代表占比。',
+      },
+      {
         name: 'manualProfiles',
         type: 'object[]',
         desc: '僅管理員：所有手動補登月份的完整 profile，免費估算存在時仍保留。breakdowns 含 Social、Referral 來源網站/產業、連出目的地/廣告主、Display 刊登網站及各渠道總占比。明細 share 為 {value: 0–1, bound: lt | gt | null}，name=null 表示未公開名稱，change 保留平台字串（如 >5000%、New）；各表分母不同。',
@@ -482,7 +487,7 @@ export const ENDPOINTS: Endpoint[] = [
       {
         name: 'collection',
         type: 'object | null',
-        desc: '月份收集摘要：month、total、complete、withVisits、partial、missingVisits、manualNeeded、waitingRetry、attempted（已取得造訪量或嘗試過）、collecting、finished（含本期停止重試與遞延）、partialFinal、noEstimateFinal、deferred、errors、parseErrors、remainingAutomatic、nextCycle、panelWait（暫時跳過且缺造訪量的站數、原因分類、無估算確認間隔 confirmHours 及最早可重試時間，沒有時為 null）、latestRetryAt（等待自動重試的網站中，最晚的可重試時間，ISO 時間或 null）、eligible、priorities（各級 total、complete）',
+        desc: '月份收集摘要：month、total、resolved（收集完成，含來源確認缺值）、unavailable（有造訪量且剩餘缺值皆確認未提供）、complete（必填數值已齊）、withVisits、partial、missingVisits、manualNeeded、waitingRetry、attempted（已取得造訪量或嘗試過）、collecting、finished（含本期停止重試與遞延）、partialFinal、noEstimateFinal、deferred、errors、parseErrors、remainingAutomatic、nextCycle、panelWait（暫時跳過且缺造訪量的站數、原因分類、無估算確認間隔 confirmHours 及最早可重試時間，沒有時為 null）、latestRetryAt（等待自動重試的網站中，最晚的可重試時間，ISO 時間或 null）、eligible、priorities（各級 total、complete）',
       },
       {
         name: 'throughput',
