@@ -605,7 +605,6 @@
     column-gap: 12px;
   }
   .manual-workspace .manual-form .field-grid > .field {
-    grid-template-columns: minmax(0, 1fr) 87px;
     gap: 4px;
   }
   .ocr-country-row,
@@ -622,6 +621,18 @@
 @media (min-width: 701px) {
   .manual-workspace .form-actions > .note {
     display: none;
+  }
+}
+@media (max-width: 980px) {
+  .manual-workspace .manual-form .field-grid {
+    gap: 10px 14px;
+  }
+  .manual-workspace .manual-form .field-grid > .field {
+    display: block;
+  }
+  .manual-workspace .manual-form .field-grid > .field > label {
+    display: block;
+    margin-bottom: 5px;
   }
 }
 @media (max-width: 700px) {
@@ -671,16 +682,6 @@
   .manual-workspace .manual-form :is(input, select, textarea) {
     font-size: 16px;
     min-height: 44px;
-  }
-  .manual-workspace .manual-form .field-grid {
-    gap: 10px 14px;
-  }
-  .manual-workspace .manual-form .field-grid > .field {
-    display: block;
-  }
-  .manual-workspace .manual-form .field-grid > .field > label {
-    display: block;
-    margin-bottom: 5px;
   }
   .manual-country-values {
     grid-template-columns: minmax(0, 1fr);
