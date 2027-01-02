@@ -164,7 +164,9 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
     config.xvfbDir &&
     (!config.collectorNode || config.collectorNode === 'local' || config.xvfbContributors)
   );
-  const rollover = collectionCycle(now, config.similarwebReleaseDay).nextStart;
+  const rollover = new Date(
+    Date.UTC(Number(month.slice(0, 4)), Number(month.slice(4)) + 1, config.similarwebReleaseDay) - TAIPEI_OFFSET_MS,
+  );
   const nextCycle = panelMode && !config.targetMonth && month === currentMonth ? rollover.toISOString() : null;
   const histories = panelMode ? await panelHistory(pool, month, now) : null;
   const communityRows = new Map(community.map((r) => [r.domain, r]));
@@ -249,9 +251,12 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
         if (complete) return 'complete';
         if (panel?.collecting) return 'collecting';
         if (panel?.saved || panel?.final) {
-          if (coverage.fields.visits) return 'partial';
+          if (coverage.fields.visits)
+            return panel.saved && coverage.missing.every((key) => panel.gaps[key] === 'unavailable') ? 'unavailable' : 'partial';
           return panel.saved ? 'manual-needed' : 'no-estimate-final';
         }
+        if (!config.targetMonth && month < currentMonth && panel?.last?.result === 'no-estimate' && panel.until >= rollover.getTime())
+          return 'deferred';
         if (manualNeeded) return 'manual-needed';
         if (!active) return 'inactive';
         if (nextCycle && nextAt >= rollover.getTime()) return 'deferred';
@@ -296,6 +301,11 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
         cruxRank: crux.get(domain) ?? null,
         ...coverage,
         complete,
+        resolved:
+          complete ||
+          status === 'unavailable' ||
+          status === 'no-estimate-final' ||
+          (status === 'deferred' && panel?.last?.result === 'no-estimate'),
         status,
         fieldStates,
         panelHistory: panel?.events ?? [],
@@ -371,8 +381,10 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
     collecting: entries.filter((e) => e.status === 'collecting').length,
     pending: entries.filter((e) => e.status === 'pending').length,
     noEstimateFinal: entries.filter((e) => e.status === 'no-estimate-final').length,
+    resolved: entries.filter((e) => e.resolved).length,
+    unavailable: entries.filter((e) => e.status === 'unavailable').length,
     partialFinal: entries.filter((e) => e.status === 'partial').length,
-    finished: entries.filter((e) => ['complete', 'partial', 'no-estimate-final', 'deferred'].includes(e.status)).length,
+    finished: entries.filter((e) => ['complete', 'unavailable', 'partial', 'no-estimate-final', 'deferred'].includes(e.status)).length,
     parseErrors: entries.filter(hasParseError).length,
     errors: entries.filter((e) => ['error', 'browser', 'no-data'].includes(e.panelHistory.at(-1)?.result ?? '') && !e.complete).length,
     remainingAutomatic: entries.filter((e) => e.automatic || e.status === 'retry-wait' || e.status === 'collecting').length,
@@ -383,6 +395,7 @@ export async function loadCollection(pool: Pool, config: RunConfig, month = coll
       priority,
       label: PRIORITY_LABELS[priority],
       total: entries.filter((e) => e.priority === priority).length,
+      resolved: entries.filter((e) => e.priority === priority && e.resolved).length,
       complete: entries.filter((e) => e.priority === priority && e.complete).length,
     })),
   };

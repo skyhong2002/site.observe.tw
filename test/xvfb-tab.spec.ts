@@ -51,7 +51,7 @@ it('extracts only the requested site and all reported collection shares, includi
     channels,
   });
   const TopCountryShares = [
-    { CountryCode: 'TW', Value: 1 + Number.EPSILON },
+    { CountryCode: 'TW', Value: 1 + 2 * Number.EPSILON },
     { CountryCode: 'US', Value: 1.01 },
   ];
   expect(panelShares({ ...data, TopCountryShares }, 'example.org', now)?.countries).toEqual([{ code: 'TW', share: 1 }]);

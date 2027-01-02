@@ -86,7 +86,11 @@ it('leaves filtered country and channel values unknown and reports rejected supp
   )!;
   expect(shares).toMatchObject({ countries: [], channels: {} });
   const reply = { status: 200, retryAt: null, summary, shares };
-  expect(panelObservation(reply, domain, month, observed)?.gaps).toEqual({ timeOnSite: 'unavailable' });
+  expect(panelObservation(reply, domain, month, observed)?.gaps).toEqual({
+    timeOnSite: 'unavailable',
+    countries: 'parse-error',
+    'channels.GenAi': 'parse-error',
+  });
   expect(
     panelObservation({ ...reply, shares: { ...shares, countries: [{ code: 'TW', share: 2 }] } }, domain, month, observed)?.gaps,
   ).toMatchObject({ countries: 'parse-error' });
@@ -158,4 +162,50 @@ it('keeps validated shares as diagnostics without attaching zero-estimate shares
   expect(noEstimateChannels({ ...reply, shares: { ...shares, channels: { Direct: 0 } } }, domain, month)).toBeUndefined();
   expect(noEstimateChannels({ ...reply, shares: { ...shares, channels: { Direct: 1, GenAi: 0.5 } } }, domain, month)).toBeUndefined();
   expect(panelObservation(reply, domain, month, new Date('2026-12-20'))?.observation.payload).not.toHaveProperty('channels');
+});
+it('preserves precision only for a verified matching estimate and filters extra fields at both boundaries', () => {
+  const data = {
+    SiteName: domain,
+    Engagments: { Year: 2026, Month: 11, Visits: '3184527', TimeOnSite: '0', PagePerVisit: '1.021', BounceRate: '0.35758' },
+    EstimatedMonthlyVisits: { '2026-11-01': 3184527, '2026-10-01': 31, '2026-09-01': 0, '2026-08-01': 88 },
+    TopCountryShares: [],
+    TrafficSources: { DisplayAds: null, Direct: 0, GenAi: 'bad' },
+    Category: 'test',
+    Competitors: { TopSimilarityCompetitors: [{ Domain: 'test.org', Similarity: 0.95 }, domain, 'localhost'] },
+    TopKeywords: ['private', { Name: 'sample', EstimatedValue: 12, Volume: 0, Cpc: null, extra: 'private' }],
+    AiTrafficDetails: { TopPrompts: ['private'] },
+  };
+  const now = new Date('2026-12-20');
+  const shares = panelShares(data, domain, now)!;
+  expect(JSON.stringify(shares)).not.toContain('private');
+  const make = (visits: string) =>
+    panelObservation({ status: 200, retryAt: null, shares, summary: summary.replace('500', visits) }, domain, month, now);
+  const result = make('3.2M')!;
+  expect(result.observation.payload).toMatchObject({
+    visits: 3184527,
+    bounceRate: 0.35758,
+    pagesPerVisit: 1.021,
+    timeOnSite: 0,
+    channels: { Direct: 0 },
+  });
+  expect(result.evidence).toMatchObject({
+    display: { visits: 3200000 },
+    precision: { visits: 'response' },
+    competitors: [{ Domain: 'test.org', Similarity: 0.95 }],
+    keywords: [{ Name: 'sample', EstimatedValue: 12, Volume: 0 }],
+  });
+  expect(result.evidence?.visits).toEqual({ 202611: 3184527, 202610: 31, 202609: 0 });
+  expect(result.gaps).toMatchObject({ 'channels.DisplayAds': 'unavailable', 'channels.GenAi': 'parse-error', countries: 'unavailable' });
+  expect(make('4.2M')?.evidence).toBeUndefined();
+  expect(panelShares({ ...data, SnapshotDate: '2026-10-01' }, domain, now)?.evidence).toBeUndefined();
+});
+
+it('keeps identifiable mixed legacy display readings without attributing equal values', () => {
+  const result = panelObservation({ status: 200, retryAt: null, summary: '', shares: response() }, domain, month, new Date('2026-12-20'), {
+    source: 'mixed',
+    gaps: {},
+    payload: { visits: 500, bounceRate: 0.3576, pagesPerVisit: 1.02, timeOnSite: 0 },
+  });
+  expect(result?.evidence?.display).toEqual({ bounceRate: 0.3576, pagesPerVisit: 1.02 });
+  expect(result?.observation.payload).toMatchObject({ visits: 500, bounceRate: 0.35758, pagesPerVisit: 1.021, timeOnSite: 0 });
 });

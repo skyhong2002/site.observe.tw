@@ -9,7 +9,7 @@ import {
   observationHash,
   PANEL_VERSION,
 } from './contributor-payload.ts';
-import { type Pool, rows } from './db.ts';
+import { inTransaction, type Pool, rows } from './db.ts';
 import { type DomainTraffic, publicDomain, type TrafficChannel, type TrafficProfile, trafficChannels } from './similarweb.ts';
 
 export {
@@ -178,6 +178,8 @@ export interface ContributorObservation extends ContributorPayload {
   id: number;
   acceptedAt: string;
 }
+export const historyOnly = (p: ContributorPayload) => p.sourceNode === 'xvfb-panel' && p.sourceVersion === 'xvfb-history';
+const precise = (p: ContributorPayload) => p.sourceNode === 'xvfb-panel' && p.sourceVersion === 'xvfb-response';
 export function selectCanonicalContributor<T extends ContributorPayload>(list: T[], trust = contributorTrust()): T | null {
   return (
     [...list]
@@ -185,8 +187,10 @@ export function selectCanonicalContributor<T extends ContributorPayload>(list: T
       .sort(
         (a, b) =>
           Number(isPanel(a)) - Number(isPanel(b)) ||
+          Number(historyOnly(a)) - Number(historyOnly(b)) ||
           (trust[b.sourceNode] ?? 0) - (trust[a.sourceNode] ?? 0) ||
           b.fields.length - a.fields.length ||
+          Number(precise(b)) - Number(precise(a)) ||
           Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt) ||
           a.sourceNode.localeCompare(b.sourceNode) ||
           a.payloadHash.localeCompare(b.payloadHash),
@@ -232,62 +236,54 @@ export async function contributorObservations(
   ).map(decode);
 }
 export async function saveContributorPayload(pool: Pool, p: ContributorPayload, acceptedAt = new Date()) {
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-    // Acquire the exclusive row lock before concurrent replays can take shared INSERT IGNORE locks.
-    await conn.query(
-      `INSERT INTO contributor_canonical (domain, target_month, observation_id, reason, updated_at) VALUES (?, ?, NULL, ?, ?)
+  return inTransaction(pool, (conn) => saveObservation(conn, p, acceptedAt));
+}
+
+export async function saveObservation(conn: Pick<Pool, 'query'>, p: ContributorPayload, acceptedAt: Date) {
+  // Acquire the exclusive row lock before concurrent replays can take shared INSERT IGNORE locks.
+  await conn.query(
+    `INSERT INTO contributor_canonical (domain, target_month, observation_id, reason, updated_at) VALUES (?, ?, NULL, ?, ?)
        ON DUPLICATE KEY UPDATE domain = VALUES(domain)`,
-      [p.domain, p.targetMonth, 'no trusted valid observation', acceptedAt],
-    );
-    await conn.query('SELECT domain FROM contributor_canonical WHERE domain = ? AND target_month = ? FOR UPDATE', [
-      p.domain,
-      p.targetMonth,
-    ]);
-    const old = await rows<{ id: number }>(
-      conn,
-      'SELECT id FROM contributor_observations WHERE source_node = ? AND domain = ? AND target_month = ? AND payload_hash = ?',
-      [p.sourceNode, p.domain, p.targetMonth, p.payloadHash],
-    );
-    if (!old.length)
-      await conn.query(
-        'INSERT INTO contributor_observations (source_node, domain, target_month, fetched_at, source_version, schema_version, response_status, fields, payload_hash, payload, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [
-          p.sourceNode,
-          p.domain,
-          p.targetMonth,
-          new Date(p.fetchedAt),
-          p.sourceVersion,
-          p.schemaVersion,
-          p.responseStatus,
-          JSON.stringify(p.fields),
-          p.payloadHash,
-          JSON.stringify(p.payload),
-          acceptedAt,
-        ],
-      );
-    const choice = selectCanonicalContributor(await contributorObservations(conn, p.domain, p.targetMonth));
-    const reason = choice
-      ? `${isPanel(choice) ? 'manual-panel; ' : ''}trusted=${contributorTrust()[choice.sourceNode]}; fields=${choice.fields.length}; fetchedAt=${choice.fetchedAt}; tie=node,hash`
-      : 'no trusted valid observation';
+    [p.domain, p.targetMonth, 'no trusted valid observation', acceptedAt],
+  );
+  await conn.query('SELECT domain FROM contributor_canonical WHERE domain = ? AND target_month = ? FOR UPDATE', [p.domain, p.targetMonth]);
+  const old = await rows<{ id: number }>(
+    conn,
+    'SELECT id FROM contributor_observations WHERE source_node = ? AND domain = ? AND target_month = ? AND payload_hash = ?',
+    [p.sourceNode, p.domain, p.targetMonth, p.payloadHash],
+  );
+  if (!old.length)
     await conn.query(
-      'UPDATE contributor_canonical SET observation_id = ?, reason = ?, updated_at = ? WHERE domain = ? AND target_month = ?',
-      [choice?.id ?? null, reason, acceptedAt, p.domain, p.targetMonth],
+      'INSERT INTO contributor_observations (source_node, domain, target_month, fetched_at, source_version, schema_version, response_status, fields, payload_hash, payload, accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [
+        p.sourceNode,
+        p.domain,
+        p.targetMonth,
+        new Date(p.fetchedAt),
+        p.sourceVersion,
+        p.schemaVersion,
+        p.responseStatus,
+        JSON.stringify(p.fields),
+        p.payloadHash,
+        JSON.stringify(p.payload),
+        acceptedAt,
+      ],
     );
-    await conn.commit();
-    return {
-      idempotencyKey: `${p.sourceNode}:${p.domain}:${p.targetMonth}:${p.payloadHash}`,
-      duplicate: old.length > 0,
-      canonicalId: choice?.id ?? null,
-      reason,
-    };
-  } catch (error) {
-    await conn.rollback();
-    throw error;
-  } finally {
-    conn.release();
-  }
+  const choice = selectCanonicalContributor(await contributorObservations(conn, p.domain, p.targetMonth));
+  const reason = choice
+    ? `${isPanel(choice) ? 'manual-panel; ' : ''}trusted=${contributorTrust()[choice.sourceNode]}; fields=${choice.fields.length}; fetchedAt=${choice.fetchedAt}; tie=node,hash`
+    : 'no trusted valid observation';
+  await conn.query(
+    'UPDATE contributor_canonical SET observation_id = ?, reason = ?, updated_at = ? WHERE domain = ? AND target_month = ?',
+    [choice?.id ?? null, reason, acceptedAt, p.domain, p.targetMonth],
+  );
+
+  return {
+    idempotencyKey: `${p.sourceNode}:${p.domain}:${p.targetMonth}:${p.payloadHash}`,
+    duplicate: old.length > 0,
+    canonicalId: choice?.id ?? null,
+    reason,
+  };
 }
 export async function loadCommunity(pool: Pool, months?: string[], domains?: string[]) {
   if (!communityEnabled() || months?.length === 0 || domains?.length === 0) return [] as ContributorObservation[];

@@ -28,6 +28,7 @@ import {
   communityProfile,
   contributorObservations,
   contributorTrust,
+  historyOnly,
   loadCommunity,
   saveContributorPayload,
   validateContributorPayload,
@@ -99,6 +100,7 @@ import {
   watchPage,
   whoSlot,
 } from './pages.ts';
+import { sitePanelRecords } from './panel-record.ts';
 import { lastRadarRun, loadRadar } from './radar.ts';
 import { releaseRevision } from './release.ts';
 import { reportComparison } from './report-comparison.ts';
@@ -2119,6 +2121,11 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
     custom ? 'editor' : 'sheet',
   );
   const contributions = new Map(community.map((r) => [r.targetMonth, r]));
+  const records =
+    communityEnabled() && contributorTrust()['xvfb-panel'] > 0
+      ? await sitePanelRecords(pool, domain, contributions)
+      : new Map<string, import('./panel-record.ts').PanelRecord>();
+  const panelRecords = [...records.values()].sort((a, b) => b.month.localeCompare(a.month));
   const byHand = new Map(manual.map((m) => [m.month, m]));
   const sheetByMonth = new Map<string, (typeof labels)[number]>();
   for (const l of labels) if (!sheetByMonth.has(l.month) || sheetByMonth.get(l.month)?.adjusted) sheetByMonth.set(l.month, l);
@@ -2131,10 +2138,17 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
       const hasAutomatic = !!t?.monthly.some((m) => m.month === month && estimated(m.visits));
       const contribution = contributions.get(month);
       const primary = mergeManualProfile(hasAutomatic ? profiles[month] : undefined, byHand.get(month));
-      return [
-        month,
-        resolveProfile(primary, contribution ? communityProfile(contribution) : undefined, hasAutomatic, sheetByMonth.get(month)),
-      ];
+      const cp = contribution && !historyOnly(contribution) ? communityProfile(contribution) : undefined;
+      const r = records.get(month);
+      if (cp && r?.payloadHash) {
+        cp.globalRank = r.global.Rank ?? null;
+        if (r.country.CountryCode && r.country.Rank) cp.countryRank = { code: r.country.CountryCode, rank: r.country.Rank };
+        if (r.industry.Category && r.industry.Rank) cp.categoryRank = { category: r.industry.Category, rank: r.industry.Rank };
+      }
+      const historyAdopted = !!contribution && historyOnly(contribution) && !hasAutomatic && !byHand.has(month);
+      const resolved = resolveProfile(primary, cp, hasAutomatic, historyAdopted ? undefined : sheetByMonth.get(month));
+      if (historyAdopted) resolved.adopted = true;
+      return [month, resolved];
     }),
   );
   const profiled = [...resolvedProfiles.values()].flatMap((r) => (r.profile ? [r.profile] : []));
@@ -2146,7 +2160,11 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
     'SELECT similar, grade FROM similarsites_edges WHERE domain = ? ORDER BY similarity_rank',
     [domain],
   );
-  const similarSites = similarEdges.length ? similarEdges.map((e) => e.similar) : (summary?.similarSites ?? []);
+  const similarSites = similarEdges.length
+    ? similarEdges.map((e) => e.similar)
+    : summary?.similarSites?.length
+      ? summary.similarSites
+      : (panelRecords.find((r) => r.competitors.length)?.competitors.map((c) => c.Domain) ?? []);
   return {
     domain,
     name: displaySiteName(domain, metadata.get(domain)?.name, labels.at(-1)?.name),
@@ -2182,7 +2200,8 @@ export async function siteData(pool: Pool, domain: string): Promise<SitePage | n
     profile: profiled.at(-1) ?? null,
     profiles: profiled,
     manualProfiles: manual.map(manualProfile),
-    category: summary?.category ?? null,
+    panelRecords,
+    category: summary?.category ?? panelRecords.find((r) => r.category)?.category ?? null,
     similarSites,
     similarGrades: Object.fromEntries(similarEdges.map((e) => [e.similar, Number(e.grade)])),
     trackedSimilar: [...(await loadTraffic(pool, similarSites)).keys()],

@@ -966,6 +966,7 @@ ${
 }
 
 export interface SitePage {
+  panelRecords?: import('./panel-record.ts').PanelRecord[];
   domain: string;
   name: string;
   topics: string[];
@@ -1705,6 +1706,16 @@ export function sitePage(
         )
       : ''
   }`;
+  const record = site.panelRecords?.[0];
+  const evidence = record
+    ? section(
+        'Similarweb 回應明細',
+        `<p>${monthLabel(record.month)} · ${record.payloadHash ? '有造訪量估算' : '本月無估算，以下資料不換算為造訪量'}</p>
+  ${record.title ? `<h3>${html(record.title)}</h3>` : ''}${record.description ? `<p>${html(record.description)}</p>` : ''}
+  ${record.display?.visits != null ? `<p>面板顯示 ${record.display.visits.toLocaleString('en-US')} · 回應估算 ${record.visits[record.month].toLocaleString('en-US')}</p>` : ''}
+  ${record.keywords.length ? table('<th class="l">熱門搜尋關鍵字</th><th>估計值</th><th>搜尋量</th><th>CPC</th><th>占比</th>', record.keywords.map((k) => `<tr><td class="l">${html(k.Name)}</td><td>${k.EstimatedValue ?? '—'}</td><td>${k.Volume ?? '—'}</td><td>${k.Cpc ?? '—'}</td><td>${k.Share == null ? '—' : pct(k.Share, 2)}</td></tr>`).join(''), '', 5) : ''}`,
+      )
+    : '';
   const numbers = section(
     '逐月數字',
     `${
@@ -1798,6 +1809,7 @@ ${breakdowns}
 ${desktop}
 ${trends}
 ${numbers}
+${evidence}
 ${popularity}
 ${tech}
 ${tagged}
@@ -2003,7 +2015,9 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       .map(([label, at]) => `<div><dt>${label}</dt><dd>${at ?? '尚無資料'}</dd></div>`)
       .join('')}</dl>
   </section>`;
-  const remaining = collection ? collection.total - collection.complete : 0;
+  const done = collection ? (collection.panelMode ? collection.resolved : collection.complete) : 0;
+  const remaining = collection ? collection.total - done : 0;
+  const percent = (n: number, total: number) => (n === total ? '100' : Math.min(99.9, (n * 100) / total).toFixed(1));
   const estimate = () => {
     if (!remaining) return '已全部完成';
     if (collection?.panelMode && !collection.remainingAutomatic)
@@ -2041,21 +2055,19 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       ? `<div class="status-monthly">
     ${[
       ['已有造訪量', collection.withVisits],
-      ['已取得資料或嘗試收集', collection.attempted],
+      ['必填數值已齊', collection.complete],
     ]
-      .map(
-        ([label, n]) =>
-          `<div><span>${label}</span><b>${n.toLocaleString('en-US')} · ${((Number(n) * 100) / collection.total).toFixed(1)}%</b></div>`,
-      )
+      .map(([label, n]) => `<div><span>${label}</span><b>${n.toLocaleString('en-US')} · ${percent(Number(n), collection.total)}%</b></div>`)
       .join('')}
     <div class="status-month-links">
-      <span>本月已結束 ${collection.finished} 站 · 自動收集剩 ${collection.remainingAutomatic} 站</span>
+      <span>本月已結束自動收集 ${collection.finished} 站 · 自動收集剩 ${collection.remainingAutomatic} 站</span>
       ${(
         [
           ['state=pending', '待收集', collection.pending],
           ['state=collecting', '收集中', collection.collecting],
           ['state=retry-wait', '等待重試', collection.waitingRetry],
-          ['state=partial', '已存部分資料', collection.partialFinal],
+          ['state=unavailable', '已完成 · 來源未提供', collection.unavailable],
+          ['state=partial', '部分資料待確認', collection.partialFinal],
           ['state=no-estimate-final', '本月無估算', collection.noEstimateFinal],
           ['state=deferred', '等候下期', collection.deferred],
           ['needs=panel-error', '最近失敗', collection.errors],
@@ -2072,13 +2084,13 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
   const progress = collection?.total
     ? `<section class="status-collection" aria-labelledby="collection-heading">
       <header class="status-heading"><h2 id="collection-heading">${monthLabel(collection.month)} 收集進度</h2><a href="${collectionHref}">逐站資料 ${icon('arrow')}</a></header>
-      <div class="status-progress-number"><strong>${collection.complete.toLocaleString('en-US')}</strong><span> / ${collection.total.toLocaleString('en-US')} 站完整</span><b>${Math.floor((collection.complete / collection.total) * 100)}%</b></div>
-      <progress max="${collection.total}" value="${collection.complete}" aria-label="${monthLabel(collection.month)} 完整網域">${collection.complete} / ${collection.total}</progress>
+      <div class="status-progress-number"><strong>${done.toLocaleString('en-US')}</strong><span> / ${collection.total.toLocaleString('en-US')} 站完成</span><b>${percent(done, collection.total)}%</b></div>
+      <progress max="${collection.total}" value="${done}" aria-label="${monthLabel(collection.month)} 已完成網域">${done} / ${collection.total}</progress>
       ${monthly}<div class="status-next"><strong>${estimate()}</strong></div>
       ${wait ? `<div class="status-waits"><a href="${collectionHref}&amp;needs=panel-wait&amp;sort=retry-asc">暫時跳過 ${wait.total} 站 ${icon('arrow')}</a><span>${waitBreakdown}</span><div>最早 ${time(wait.earliestRetryAt)} 可重試 · 無估算等 7 天，連續兩次即停止本月重試</div></div>` : ''}
       ${collection.manualNeeded ? `<a class="status-manual" href="${collectionHref}&state=manual-needed">${collection.manualNeeded} 站需人工補登，不會自動完成 ${icon('arrow')}</a>` : ''}
       <form class="status-find" action="/status/collection/" method="get"><input type="hidden" name="month" value="${collection.month}">${domainSearch()}</form>
-      ${remaining ? `<div class="status-links"><a class="manage-action" href="${collectionHref}&state=missing">查看還不完整的 ${remaining} 站 ${icon('arrow')}</a></div>` : ''}
+      ${remaining ? `<div class="status-links"><a class="manage-action" href="${collectionHref}&${collection.panelMode ? 'needs=unresolved' : 'state=missing'}">查看待確認的 ${remaining} 站 ${icon('arrow')}</a></div>` : ''}
     </section>`
     : `<section><h2>${collection ? monthLabel(collection.month) + ' 尚無收集對象' : '未啟用按月收集'}</h2><p class="status-caption">目前沒有可估算的完成時間。</p><a href="${collectionHref}">查看月份收集 ${icon('arrow')}</a></section>`;
   const counts = `<dl class="status-counts"><div><dt>近 24 小時已存</dt><dd>${saved24}</dd></div><div><dt title="已確認上游未提供造訪量估算，不計入已存或失敗">無估算</dt><dd>${outcomes['no-estimate'] ?? 0}</dd></div><div><dt>拒絕</dt><dd${refused24 ? ' class="down"' : ''}>${refused24}</dd></div><div><dt title="錯誤或無法確認的回應，不含拒絕與已確認無估算">其他失敗</dt><dd>${errors24}</dd></div><div><dt title="已預留，但尚未確認有效回應">待確認</dt><dd>${pending24}</dd></div></dl>`;
@@ -2087,7 +2099,7 @@ export function statusPage(status: Awaited<ReturnType<typeof serviceStatus>>) {
       .filter((p) => p.total > 0)
       .map(
         (p) =>
-          `<a href="${collectionHref}&priority=${p.priority}"><span>${html(p.label)}</span><strong>${p.complete} <small>/ ${p.total}</small></strong></a>`,
+          `<a href="${collectionHref}&priority=${p.priority}"><span>${html(p.label)}</span><strong>${collection.panelMode ? p.resolved : p.complete} <small>/ ${p.total}</small></strong></a>`,
       )
       .join('') ?? '';
   const nodeTime = (at: string) => {

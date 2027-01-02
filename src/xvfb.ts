@@ -2,10 +2,11 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { coverageFields, validCollectionMonth } from './collection.ts';
-import { createContributorPayload, saveContributorPayload, validateContributorPayload } from './contributor.ts';
+import { type ContributorData, createContributorPayload, validateContributorPayload } from './contributor.ts';
 import { type JobResult, waitForContributor } from './contributor-jobs.ts';
 import { type Pool, rows } from './db.ts';
 import { parsePanelFields } from './extension-panel.js';
+import { recordFor, savePanelMonths } from './panel-record.ts';
 import {
   decodePanel,
   PANEL_MARKER_ERROR,
@@ -155,7 +156,7 @@ export function panelSummary(reply: PanelReply, domain: string, month: string) {
   if (panel.month !== month) throw Error('面板月份為 ' + panel.month + '，請確認目標月份。');
   const shown = panel.payload;
   if (fallback && (!shown.visits || matchesVisits(panel.fields.visits!, shown.visits, fallback.visits))) {
-    // Never replace a displayed reading. Real zero values still count as present.
+    // Keep the displayed readings for comparison before choosing precision in panelObservation.
     const payload = { ...fallback, ...shown };
     if (Object.keys(payload).length > Object.keys(shown).length)
       return { payload, source: Object.keys(shown).length ? 'mixed' : 'response' };
@@ -164,16 +165,60 @@ export function panelSummary(reply: PanelReply, domain: string, month: string) {
   return { payload: shown, source: 'display' };
 }
 
-export function panelObservation(reply: PanelReply & { fetchedAt?: string }, domain: string, month: string, observed: Date) {
+export function panelObservation(
+  reply: PanelReply & { fetchedAt?: string },
+  domain: string,
+  month: string,
+  observed: Date,
+  prior?: { payload: ContributorData; gaps: Record<string, string>; source: string },
+) {
   const metrics = panelSummary(reply, domain, month);
   if (!metrics) return null;
   const { shares, fetchedAt } = reply;
   const matched = shares?.domain === domain && shares.month === month;
-  const { payload } = metrics;
+  const payload = { ...metrics.payload };
+  const exact = validPanelMetrics(shares?.fallback);
+  const display = reply.summary.trim() ? parsePanelFields(reply.summary, domain) : undefined;
+  const evidence =
+    exact && (!display?.payload.visits || matchesVisits(display.fields.visits!, display.payload.visits, exact.visits))
+      ? recordFor(shares, domain, month, false)
+      : undefined;
+  if (evidence && exact) {
+    evidence.display = display?.payload;
+    const precision: Record<string, string> = {};
+    for (const key of ['visits', 'bounceRate', 'pagesPerVisit', 'timeOnSite'] as const) {
+      const shown = display?.payload[key],
+        value = exact[key];
+      const raw = key === 'bounceRate' ? display?.fields.bounce : display?.fields.pages;
+      const tolerance = key === 'timeOnSite' ? 1 : (0.5 * 10 ** -(raw?.split('.')[1]?.length ?? 0)) / (key === 'bounceRate' ? 100 : 1);
+      if (value !== undefined && (key === 'visits' || shown === undefined || Math.abs(shown - value) <= tolerance + Number.EPSILON)) {
+        payload[key] = value;
+        precision[key] = 'response';
+      } else if (shown !== undefined) precision[key] = 'display';
+    }
+    if (prior) {
+      const { visits, bounceRate, pagesPerVisit, timeOnSite } = prior.payload;
+      if (!prior.source || prior.source === 'display') evidence.display = { visits, bounceRate, pagesPerVisit, timeOnSite };
+      for (const key of ['visits', 'bounceRate', 'pagesPerVisit', 'timeOnSite'] as const) {
+        const original = prior.payload[key];
+        if (original === undefined) continue;
+        // A legacy mixed record retained no per-field labels. Equal values could be from either source.
+        if (prior.source === 'mixed' && original !== exact[key]) {
+          evidence.display ??= {};
+          evidence.display[key] = original;
+        }
+        if (payload[key] === undefined) {
+          payload[key] = original;
+          precision[key] = prior.source === 'response' ? 'response' : 'display';
+        }
+      }
+    }
+    evidence.precision = precision;
+  }
 
   const observation = {
     sourceNode: PANEL_NODE,
-    sourceVersion: 'xvfb-' + PANEL_VERSION,
+    sourceVersion: evidence ? 'xvfb-response' : 'xvfb-' + PANEL_VERSION,
     domain,
     targetMonth: month,
     fetchedAt: fetchedAt ?? observed.toISOString(),
@@ -186,8 +231,13 @@ export function panelObservation(reply: PanelReply & { fetchedAt?: string }, dom
     // Validate the two independent groups separately. One bad share must not
     // discard the summary or the other group. Never spread the wire envelope.
     for (const key of ['countries', 'channels'] as const) {
-      if (!checked.ok || !shares[key] || (key === 'countries' && shares.countries.length > 5)) continue;
-      const richer = validate({ ...payload, ...checked.payload.payload, [key]: shares[key] });
+      if (!checked.ok) continue;
+      const supplied = shares[key];
+      const previous = prior?.payload[key];
+      const group =
+        key === 'channels' ? { ...prior?.payload.channels, ...shares.channels } : shares.countries?.length ? supplied : previous;
+      if (!group || (key === 'countries' && Array.isArray(group) && group.length > 5)) continue;
+      const richer = validate({ ...payload, ...checked.payload.payload, [key]: group });
       if (richer.ok && richer.payload.fields.length > checked.payload.fields.length) checked = richer;
     }
   }
@@ -198,13 +248,24 @@ export function panelObservation(reply: PanelReply & { fetchedAt?: string }, dom
   // Agents filter malformed shares before sending them. Absent keys alone
   // cannot distinguish a provider omission from a value rejected upstream.
   for (const key of missing) {
+    if (prior?.gaps[key]) gaps[key] = prior.gaps[key];
+    if (evidence?.gaps[key]) gaps[key] = evidence.gaps[key];
     if (key === 'countries') {
       if (matched && !shares.noEstimate && shares.countries?.length) gaps[key] = 'parse-error';
     } else if (key.startsWith('channels.')) {
       if (matched && !shares.noEstimate && shares.channels && Object.hasOwn(shares.channels, key.slice(9))) gaps[key] = 'parse-error';
-    } else if (/N\/A/i.test(reply.summary)) gaps[key] = 'unavailable';
+    } else if (display && !gaps[key]) gaps[key] = 'unavailable';
   }
-  return { observation: checked.payload, source: metrics.source, gaps, complete: !missing.length };
+  if (evidence) {
+    evidence.payloadHash = checked.payload.payloadHash;
+    for (const key of checked.payload.fields) {
+      delete evidence.gaps[key];
+      evidence.precision![key] ??= 'response';
+    }
+    Object.assign(evidence.gaps, gaps);
+  }
+  const source = evidence ? (Object.values(evidence.precision!).some((p) => p !== 'response') ? 'mixed' : 'response') : metrics.source;
+  return { observation: checked.payload, source, gaps, complete: !missing.length, evidence };
 }
 
 // A zero estimate cannot be published as traffic. Keep measured channel shares on the charged send only.
@@ -218,6 +279,24 @@ export function noEstimateChannels(reply: PanelReply, domain: string, month: str
   );
   const sum = Object.values(channels).reduce((a, b) => a + b, 0);
   return sum > 0 && sum <= 1.001 ? channels : undefined;
+}
+
+export function zeroRecord(reply: PanelReply, domain: string, month: string) {
+  if (!confirmedZero(reply, domain, month)) return;
+  const evidence = recordFor(reply.shares, domain, month, true);
+  if (evidence) {
+    const countries = reply.shares?.countries;
+    const valid =
+      Array.isArray(countries) &&
+      countries.length <= 5 &&
+      countries.every((c) => typeof c?.code === 'string' && /^[A-Z]{2}$/.test(c.code) && Number.isFinite(c.share) && c.share >= 0) &&
+      countries.reduce((s, c) => s + c.share, 0) <= 1.001;
+    evidence.signals = {
+      channels: noEstimateChannels(reply, domain, month),
+      countries: valid ? countries.map(({ code, share }) => ({ code, share })) : undefined,
+    };
+  }
+  return evidence;
 }
 
 export async function collectPanel(
@@ -268,14 +347,17 @@ export async function collectPanel(
   if (limited || (remaining === 0 && !/Monthly Visits|Visits Over Time\s+No data available/i.test(summary)))
     throw Error('Panel weekly limit');
   const observed = now();
-  let result: ReturnType<typeof panelObservation>;
+  let result: ReturnType<typeof panelObservation> = null;
+  let parseFailure: unknown;
+  const zero = noEstimate ? zeroRecord(reply, domain, month) : undefined;
   try {
     result = panelObservation(reply, domain, month, observed);
   } catch (error) {
     await issue(error instanceof EarlierPanelMonth ? 'old-month' : status === null ? 'browser' : status === 200 ? 'parse' : 'http');
-    throw error;
+    if (!zero) throw error;
+    parseFailure = error;
   }
-  if (result) await saveContributorPayload(pool, result.observation, observed);
+  const evidence = result?.evidence ?? zero;
   // Commit the send and its recovery credit together. An outbox replay must
   // neither double-count a probe nor override a later send or refusal.
   const conn = await pool.getConnection();
@@ -287,6 +369,15 @@ export async function collectPanel(
       [sendId, config.collectorNode],
     );
     if (!send || !['pending', 'error'].includes(send.outcome)) return await conn.rollback();
+    await savePanelMonths(conn, domain, reply.fetchedAt ?? observed.toISOString(), observed, evidence, result?.observation);
+    if (parseFailure) {
+      await conn.query('UPDATE sends SET response_meta=JSON_MERGE_PATCH(response_meta,?) WHERE id=?', [
+        JSON.stringify({ panelEvidence: evidence }),
+        sendId,
+      ]);
+      await conn.commit();
+      throw parseFailure;
+    }
     if (send.recovery_probe) {
       const newer = await rows(conn, 'SELECT id FROM sends WHERE node_id=? AND id>? LIMIT 1', [config.collectorNode, sendId]);
       const state = await rows(
@@ -301,6 +392,7 @@ export async function collectPanel(
       JSON.stringify(
         result
           ? {
+              panelEvidence: evidence,
               targetMonthSaved: true,
               targetMonthComplete: result.complete,
               panelGaps: result.gaps,
@@ -309,7 +401,7 @@ export async function collectPanel(
               latestMonth: month,
               latestProfileMonth: month,
             }
-          : { reason: 'no-data', targetMonthSaved: false },
+          : { reason: 'no-data', targetMonthSaved: false, panelEvidence: evidence },
       ),
       sendId,
     ]);
@@ -317,7 +409,7 @@ export async function collectPanel(
     await conn.commit();
     return result ? 'saved' : noEstimate ? 'no-estimate' : 'no-data';
   } catch (e) {
-    await conn.rollback();
+    if (e !== parseFailure) await conn.rollback();
     throw e;
   } finally {
     conn.release();

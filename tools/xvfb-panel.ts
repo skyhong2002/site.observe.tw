@@ -2,11 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline';
-import { domainToUnicode, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { type BrowserContext, chromium, type Request } from 'playwright-core';
 import { parsePanelFields } from '../src/extension-panel.js';
-import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, PROFILE_IDS, parsePanelJob, validPanelMetrics } from '../src/panel-wire.ts';
-import { publicDomain, retryAfter, trafficProfile } from '../src/similarweb.ts';
+import { PANEL_MARKER_ERROR, PANEL_VERSION, type PanelReply, PROFILE_IDS, parsePanelJob } from '../src/panel-wire.ts';
+import { publicDomain, retryAfter } from '../src/similarweb.ts';
 
 const id = 'hoklmmgfnpapgjgcpechhaamimifchmp';
 const origin = 'chrome-extension://' + id;
@@ -25,53 +25,9 @@ export async function preparePanelTab(context: BrowserContext, target: string) {
   return page;
 }
 
-// Missing / blank engagement fields must never coerce to measured zero.
-const decimal = (value: unknown) =>
-  typeof value === 'number' || (typeof value === 'string' && /^\d+(?:\.\d+)?$/.test(value)) ? Number(value) : NaN;
+import { matchesSite, panelShares } from '../src/panel-evidence.ts';
 
-const optionalDecimal = (value: unknown) => (value == null || value === '' || value === 'N/A' ? undefined : decimal(value));
-
-function responseMetrics(data: Record<string, unknown>, month: string) {
-  const e = data.Engagments as Record<string, unknown>;
-  const visits = decimal(e.Visits);
-  const date = month.slice(0, 4) + '-' + month.slice(4) + '-01';
-  const monthly = Object.entries(data.EstimatedMonthlyVisits ?? {}).filter(
-    ([key]) => key === date || key === date + 'T00:00:00Z' || key === date + 'T00:00:00.000Z',
-  );
-  if (
-    data.exceeded ||
-    decimal(e.Year) !== Number(month.slice(0, 4)) ||
-    decimal(e.Month) !== Number(month.slice(4)) ||
-    monthly.length !== 1 ||
-    monthly[0][1] !== visits
-  )
-    return;
-  if (visits === 0) return null;
-  return validPanelMetrics({
-    visits,
-    bounceRate: optionalDecimal(e.BounceRate),
-    pagesPerVisit: optionalDecimal(e.PagePerVisit),
-    timeOnSite: optionalDecimal(e.TimeOnSite),
-  });
-}
-
-// The extension uses Unicode in the request, SiteName and visible label for IDNs.
-function matchesSite(value: unknown, domain: string) {
-  if (typeof value !== 'string') return false;
-  const name = value.toLowerCase();
-  return name === domain || (domain.includes('xn--') && name === domainToUnicode(domain));
-}
-
-// The extension owns the request. Only pass the monthly collection fields across IPC.
-export function panelShares(data: Record<string, unknown>, domain: string, now = new Date()): PanelReply['shares'] {
-  if (typeof data?.SiteName !== 'string' || !matchesSite(data.SiteName.replace(/^www\./i, ''), domain)) return;
-  const profile = trafficProfile(data, now.toISOString().slice(0, 7).replace('-', ''));
-  if (!profile) return;
-  const { month, countries, channels } = profile;
-  const fallback = responseMetrics(data, month);
-  return { domain, month, countries, channels, ...(fallback === null ? { noEstimate: true } : fallback ? { fallback } : {}) };
-}
-
+export { panelShares };
 // Never turn a truncated promo or error into a confirmed empty result.
 export function panelText(text: string, domain: string) {
   if (domain.includes('xn--')) {
@@ -180,7 +136,7 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
     if (text.trim()) sawText = true;
     result.summary = panelText(text, domain);
     if (result.summary === 'quota exceeded' || /\b(?:Oops|I agree)\b/i.test(text)) warning = true;
-    if (warning || /\bno data available\b/i.test(text)) blocked = true;
+    if (warning || /\bno data available\b/i.test(result.summary)) blocked = true;
     return true;
   };
   const until = Date.now() + 25000;
@@ -203,11 +159,12 @@ export async function openPanel(context: BrowserContext, domain: string, permit:
       if (sawText && details.fallback) {
         try {
           const panel = parsePanelFields(result.summary, domain);
-          if (panel.month !== details.month || Object.keys(panel.payload).length === 4) delete details.fallback;
+          if (panel.month !== details.month) delete details.fallback;
         } catch {
           delete details.fallback;
         }
       }
+      if (!details.fallback && !details.noEstimate) delete details.evidence;
       result.shares = details;
     }
   }

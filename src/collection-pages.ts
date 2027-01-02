@@ -47,6 +47,7 @@ export const collectionLine = (
 </script>`;
 const STATUS: Record<string, string> = {
   complete: '已齊',
+  unavailable: '完成 · 來源未提供',
   pending: '待收集',
   'no-estimate-final': '本月無估算',
   partial: '部分資料已存',
@@ -87,6 +88,8 @@ export const collectionSearchText = (value: unknown) => (typeof value === 'strin
 const NEEDS = [
   ['all', '全部狀況'],
   ['empty', '完全無資料'],
+  ['resolved', '收集完成'],
+  ['unresolved', '待確認'],
   ['panel-wait', '暫時跳過'],
   ['panel-error', '最近一次收集失敗'],
   ['panel-parse', '面板解析失敗'],
@@ -309,6 +312,8 @@ export function collectionPage(
     if (!wanted.every((tag) => row?.topics.includes(tag)) || excluded.some((tag) => row?.topics.includes(tag))) return false;
     if (!params.needs) return true;
     const empty = !Object.values(e.fields).some(Boolean);
+    if (params.needs === 'resolved') return e.resolved;
+    if (params.needs === 'unresolved') return !e.resolved;
     if (params.needs === 'panel-parse') return hasParseError(e);
     if (params.needs === 'panel-error') return !e.complete && ['error', 'browser', 'no-data'].includes(e.panelHistory.at(-1)?.result ?? '');
     if (params.needs === 'panel-wait') return !!e.panelWait;
@@ -420,12 +425,12 @@ export function collectionPage(
         `<a class="button" href="/status/collection/?month=${month}&amp;state=all">查看本月全部網站</a>`,
       )
     : emptyState('這個月還沒有追蹤網站', '尚未建立本月的收集名單。', '<a class="button" href="/watch/">查看追蹤名單</a>');
-  const priorities = `<details class="collection-overview"><summary>各優先級進度</summary>${table('<th class="l">優先級</th><th class="num">完整</th><th class="num">追蹤</th>', summary.priorities.map((p) => `<tr><td class="l" data-v="${p.priority}">${p.label}</td><td class="num">${p.complete}</td><td class="num">${p.total}</td></tr>`).join(''), '', 3, 'collection-summary', { pin: false, order: '優先級高到低' })}</details>`;
+  const priorities = `<details class="collection-overview"><summary>各優先級進度</summary>${table('<th class="l">優先級</th><th class="num">收集完成</th><th class="num">數值已齊</th><th class="num">追蹤</th>', summary.priorities.map((p) => `<tr><td class="l" data-v="${p.priority}">${p.label}</td><td class="num">${p.resolved}</td><td class="num">${p.complete}</td><td class="num">${p.total}</td></tr>`).join(''), '', 4, 'collection-summary', { pin: false, order: '優先級高到低' })}</details>`;
   const monthTools = editor
     ? `<details class="collection-tools"><summary>管理月份清單</summary><form class="month-form" method="post" action="/status/collection/month"><label>月份 <input name="month" pattern="20[0-9]{2}(0[1-9]|1[0-2])" inputmode="numeric" minlength="6" maxlength="6" size="8" placeholder="YYYYMM" required></label><button type="submit">建立</button></form></details>`
     : '';
   const progress = collection.entries.length
-    ? `<div class="collection-info"><details class="collection-counts"><summary>進度說明</summary><p>統計當月全部追蹤網站。還缺欄位的 ${summary.total - summary.complete} 站中，${summary.missingVisits} 站缺造訪量，${summary.partial} 站有造訪量但缺其他欄位。需人工補登是指無法再自動補齊的網站，可能已有部分資料。時間均為台北時間。</p></details>${editor ? priorities : ''}${schedulingNote(policy, nodes)}</div>`
+    ? `<div class="collection-info"><details class="collection-counts"><summary>進度說明</summary><p>統計當月全部追蹤網站。收集完成包含必填數值已齊、其餘必填項確認未提供、本月確認無估算或因無估算等候下期。來源未提供不填 0，原因未確認和解析失敗不算完成。還缺欄位的 ${summary.total - summary.complete} 站中，${summary.missingVisits} 站缺造訪量，${summary.partial} 站有造訪量但缺其他欄位。需人工補登是指無法再自動補齊的網站，可能已有部分資料。時間均為台北時間。</p></details>${editor ? priorities : ''}${schedulingNote(policy, nodes)}</div>`
     : '';
   const method = `${monthTools}${progress}<p>上月台灣、本月台灣為 ${shiftMonth(month, -1)} 和 ${month} 的台灣造訪估算。公開版僅顯示每次篩選前 30 站的流量。完全無資料與部分缺漏依全部 11 欄判定，兩期比較依報表 4 欄判定。</p><h3>資料來源與時間</h3><p>自動抓取與人工補登皆為 Similarweb 資料。來源筆數套用目前的月份、搜尋與其他篩選。來源依該月已存紀錄判定。含人工補登也包含自動與人工都有資料的網域，兩類數字不可相加。點開來源可分別查看自動流量、自動組成、人工與社群更新時間。最近送出只列明確記有目標月份的請求，包含拒絕；無紀錄不等於從未抓過。預設依最新更新時間由新到舊排列，取當月自動流量、自動組成、人工補登與可信社群的最近更新；最近抓取則只看實際請求時間，失敗不算資料更新。未記錄時間的網域排在最後。畫面排序不影響抓取優先順序。所有時間為台北時間。</p><h3>完整資料與收集順序</h3><p>完整需有正數造訪量、Direct／Search Organic／Social Organic／Referrals／Display Ads／AI 六個渠道的明確值、國家占比及跳出率／每次頁數／停留時間；搜尋廣告、社群廣告、電子郵件、聯盟行銷常在小網站沒有可測值，因此不列為缺漏。未知不當作零。自動資料與人工補登可合併滿足不同欄位，原始資料各自保留。</p><p>平台若顯示 &lt;0.1%，渠道欄位請留白表示未知；若要保存界線值，可在平台詳細分布填寫 &lt;0.1%，不把它誤記成確切的 0。</p><p>核心名單依上月台灣流量取前 ${collection.settings.coreDomains} 個${editor ? '，管理員可指定必抓或調整優先級' : ''}。${summary.panelMode ? '同級優先收集新站。確認無估算後等 7 天，連續兩次就停止當月重試。解析失敗依序等待 6、24 小時，瀏覽器失敗等待 30 分鐘、6、24 小時，仍失敗再人工檢查。已存部分資料的站只在有可補欄位時升級。' : `同級先擴大覆蓋，每五個可送名額保留一個重試；一般重試間隔 ${collection.settings.retryHours} 小時，最多計入 ${collection.settings.maxAttempts} 次後列為需補登。`}</p>${editor && expedite.enabled ? '<p>管理員可為本期尚待自動收集的網站插隊。已插隊的網站依登記先後優先抓取，仍受重試間隔與收集限速約束。一次非拒絕的抓取完成後，網站回到一般收集順序。</p>' : ''}<p>只收到舊月份的回應不耗目標月份重試次數，尚未取得新月份資料時依探查間隔等候。舊月份缺漏不刪除，端點已不再提供的組成列為需補登。最早可重試僅反映逐站等待，仍受全域冷卻及限速約束；不是預約時間。實際送出結果請看<a href="/status/">資料更新狀態</a>。</p>`;
   const feedback =
@@ -443,8 +448,9 @@ export function collectionPage(
     `${editor && saved ? notice('ok', feedback) : ''}${
       collection.entries.length
         ? `${fieldScope(month, 'all', { report: 4, all: Object.keys(coverageFields(null, []).fields).length }, search)}<div class="collection-totals">
-      <a href="/status/collection/?month=${month}&state=complete">已齊<strong>${summary.complete} <small>/ ${summary.total} 站</small></strong></a>
-      <a href="/status/collection/?month=${month}&state=missing">還缺欄位<strong>${summary.total - summary.complete}</strong></a>
+      ${summary.panelMode ? `<a href="/status/collection/?month=${month}&needs=resolved">收集完成<strong>${summary.resolved} <small>/ ${summary.total} 站</small></strong></a>` : ''}
+      <a href="/status/collection/?month=${month}&state=complete">數值已齊<strong>${summary.complete} <small>/ ${summary.total} 站</small></strong></a>
+      ${summary.panelMode ? '' : `<a href="/status/collection/?month=${month}&state=missing">還缺欄位<strong>${summary.total - summary.complete}</strong></a>`}
       <span>有造訪量<strong>${summary.withVisits}</strong></span>
       <a href="/status/collection/?month=${month}&state=manual-needed">需人工補登<strong>${summary.manualNeeded}</strong></a>
     </div>`
